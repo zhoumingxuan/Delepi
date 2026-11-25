@@ -16,6 +16,10 @@ extraResources:
     to: skills
   - from: main-skills
     to: main-skills
+  - from: src/main/resources/roles
+    to: roles
+    filter:
+      - "**/*"
 win:
   target:
     - target: nsis
