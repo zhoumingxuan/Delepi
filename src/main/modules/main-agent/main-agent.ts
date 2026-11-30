@@ -30,6 +30,12 @@ import {
 import { contentPartsToText } from '../../utils/chat-content';
 import { formatCurrentDateTime } from '../../utils/helper';
 import { buildMainSystemPrompt, MAIN_TOOLS, MAIN_SEND_EMAIL_TOOL_NAME } from './prompt';
+import {
+  executeMemoryTool,
+  MAIN_MEMORY_DELETE_TOOL_NAME,
+  MAIN_MEMORY_QUERY_TOOL_NAME,
+  MAIN_MEMORY_RECORD_TOOL_NAME,
+} from './memory-tools';
 import { getLatestCompletedContextCompression, runContextCompressionIfNeeded } from './context-compression-task';
 import { generateConversationTitle, truncateConversationTitle } from './title-generation';
 import { runDelegatedTask, computeTaskDurationSeconds, type RuntimeSettingsSnapshot } from '../executor-agent/executor-agent';
@@ -1624,6 +1630,52 @@ export async function runMainAgent(
         return {
           toolCall,
           status: sendEmailResult.success ? ('success' as const) : ('failed' as const),
+        };
+      } else if (
+        toolCall.function.name === MAIN_MEMORY_RECORD_TOOL_NAME ||
+        toolCall.function.name === MAIN_MEMORY_QUERY_TOOL_NAME ||
+        toolCall.function.name === MAIN_MEMORY_DELETE_TOOL_NAME
+      ) {
+       
+        const memoryToolResult = executeMemoryTool(toolCall.function.name, toolCall.function.arguments);
+        const memoryToolResultText = stringifyToolResult(memoryToolResult);
+        const memoryToolFinishedAt = new Date().toISOString();
+
+        turnMessages.push({
+          role: 'tool',
+          tool_call_id: toolCall.id,
+          content: memoryToolResultText,
+        });
+
+        eventBus.emit(MAIN_AGENT_TOOL_RESULT_EVENT, {
+          conversationId,
+          callId: toolCall.id,
+          name: toolCall.function.name,
+          result: memoryToolResultText,
+          success: memoryToolResult.success,
+        });
+       
+        toolSlotPaired[slotIndex] = true;
+       
+        pendingToolMessagePayloads.push({
+          role: 'tool',
+          payload: {
+            toolCallId: toolCall.id,
+            name: toolCall.function.name,
+            arguments: toolCall.function.arguments,
+            result: memoryToolResultText,
+            isError: !memoryToolResult.success,
+            startedAt: toolStartedAt,
+            finishedAt: memoryToolFinishedAt,
+          },
+        });
+        batchResults.push({
+          callId: toolCall.id,
+          status: memoryToolResult.success ? 'success' : 'failed',
+        });
+        return {
+          toolCall,
+          status: memoryToolResult.success ? ('success' as const) : ('failed' as const),
         };
       } else if (
         toolCall.function.name === 'read_file' ||

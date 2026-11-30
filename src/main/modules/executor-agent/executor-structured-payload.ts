@@ -216,7 +216,7 @@ function normalizeFinalOutputPayload(
   return { payload, error: null };
 }
 
-async function readDeliverable(
+export async function readDeliverable(
   finalOutputDir: string | undefined,
   filename: string,
   deliveryType: string,
@@ -298,7 +298,7 @@ function getDocumentPathFieldName(deliveryType: ExecutorDeliveryType): string | 
   }
 
   if (deliveryType === DELIVERY_TYPE_RESEARCH_REPORT) {
-    return '报告文档路径';
+    return '简报文档路径';
   }
 
   return null;

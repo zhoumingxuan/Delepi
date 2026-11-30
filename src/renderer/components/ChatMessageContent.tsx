@@ -31,6 +31,12 @@ import type { ChatMessage } from '../hooks/useChat';
 import type { ChatAttachment } from '@shared/types/chat';
 import { isImageContentType } from '@shared/utils/image-type';
 import type { AssistantMessageSegment } from '../lib/message-filter';
+// 工具显示名解析与 ToolSummary 类型统一由 lib/tool-display-names 提供（ToolCallCard 兜底路径 /
+// ToolCallGroupCard 统计路径与本组件主路径同一来源；独立模块避免 ToolCallCard ↔ ChatMessageContent 循环依赖）。
+import type { ToolSummary } from '../lib/tool-display-names';
+import { resolveToolDisplayName } from '../lib/tool-display-names';
+export type { ToolSummary } from '../lib/tool-display-names';
+export { resolveToolDisplayName } from '../lib/tool-display-names';
 // executor 进度切分（增量缓存版，cacheKey=callId 级）：thinking/progress 拆分与最新进度行提取
 import { latestToolProgressTextCached, splitLoadingToolContentCached } from '../lib/executor-thinking';
 import { isEmptyAssistantBubble } from '../lib/message-filter';
@@ -41,18 +47,6 @@ import { ExecutionElapsedTime } from '../hooks/useElapsedSeconds';
 import { EXECUTOR_RECORD_PANEL_ENABLED } from '../hooks/useExecutorTaskRecords';
 import { ExecutorTaskCard } from './ExecutorTaskCard';
 import type { ExecutorTaskChatMessage } from '../lib/executor-record-messages';
-
-/**
- * 工具摘要（用于把 toolCall.name 解析为 displayName）
- * 
- * - 由调用方传入（config?.tools）
- */
-export interface ToolSummary {
-  name: string;
-  displayName?: string;
-  description: string;
-  enabledByDefault: boolean;
-}
 
 const USER_TEXT_COLLAPSE_THRESHOLD = 600;
 
@@ -271,32 +265,6 @@ function resolveTaskDisplayTitle(options: {
   );
   const taskTitle = pickTaskTitleFromArguments(options.rawArguments);
   return taskTitle || toolDisplayName;
-}
-
-/**
- * 主智能体直接工具内置中文显示名兜底映射（read_file / fs_search 为主智能体直接调用；
- *   当前渲染端无 toolSummaries 数据源——全树仅消费侧引用、无提供方，ChatShell 未向
- *   ChatArea 传参——无匹配摘要时经本映射兜底显示中文名）。
- *   文案与主进程 src/main/constants/agent.ts 的 EXECUTOR_TOOL_PROGRESS_NAMES
- *   （read_file='文件读取' L46、fs_search='文件系统搜索' L48）保持同源一致。
- *   delegate_executor 不纳入本映射——委派链路显示行为保持零回归。
- */
-const BUILTIN_TOOL_DISPLAY_NAMES: Record<string, string> = {
-  read_file: '文件读取',
-  fs_search: '文件系统搜索',
-  fs_list: '目录列表',
-  fs_stat: '路径详情',
-  fs_append_text: '文本追加',
-  query_skill: '技能内容查询',
-};
-
-export function resolveToolDisplayName(
-  toolName: string,
-  toolSummaries?: ToolSummary[],
-): string {
-  const matchedTool = toolSummaries?.find((tool) => tool.name === toolName);
-  const displayName = matchedTool?.displayName?.trim();
-  return displayName || BUILTIN_TOOL_DISPLAY_NAMES[toolName] || toolName;
 }
 
 export function isDelegatedExecutorToolCall(toolCall: ToolCallInfo): boolean {

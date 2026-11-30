@@ -1,6 +1,6 @@
 /**
  * SQLite 数据库适配器
- * 7 张表 DDL：conversations / messages / context_compressions / settings / conversation_tags / team_members / team_member_skills
+ * 9 张表 DDL：conversations / messages / context_compressions / settings / conversation_tags / team_members / team_member_skills / memories / memory_relations
  * conversations 含列 model_profile_id（会话级模型方案绑定），
  * 存量库就地 ALTER TABLE ADD COLUMN 补建 + 存量行回填空串；不 DROP、不重建、不动既有列。
  * 值守模式的指令邮件一律不落库（不创建值守状态/已处理两张表；存量库中的
@@ -31,7 +31,7 @@ function resolveDbPath(): string {
 const SCHEMA_SQL = `-- ============================================================================
 -- SQLite 数据库 Schema
 -- 自动生成，请勿手动编辑
--- 包含 7 张表和 5 条索引，全部使用 IF NOT EXISTS
+-- 包含 9 张表和 8 条索引，全部使用 IF NOT EXISTS
 -- ============================================================================
 
 -- PRAGMA 配置（仅在新数据库创建时执行）
@@ -126,6 +126,35 @@ CREATE TABLE IF NOT EXISTS team_member_skills (
 );
 
 -- ============================================================================
+-- 8. 记忆表（编排者记忆系统）
+-- id 为记忆ID：由 settings 表游标批量预分配的整数（INTEGER PRIMARY KEY，单调递增，删除后不复用）
+-- applicable_scenes 为「适用场景」：记录时必填的非空文本（长度上限由仓储层校验）
+-- created_at / last_queried_at 为本地时区定宽字符串 "YYYY-MM-DD HH:mm:ss"（字典序即时间序）
+-- last_queried_at 允许为空：活跃记忆排序以 COALESCE(last_queried_at, created_at) 兜底
+-- 关联记忆不在本表存储：见 memory_relations（来源记忆ID + 被关联记忆ID）
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS memories (
+    id INTEGER PRIMARY KEY,
+    type TEXT NOT NULL CHECK (type IN ('知识', '沉淀经验')),
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    applicable_scenes TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_queried_at TEXT
+);
+
+-- ============================================================================
+-- 9. 记忆关联表（记忆间关联关系；按 memory_id 一次取回其全部关联记忆）
+-- 不设外键：删除记忆时由仓储在同一事务内清理该记忆作为来源与目标的全部关联记录
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS memory_relations (
+    memory_id INTEGER NOT NULL,
+    related_memory_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (memory_id, related_memory_id)
+);
+
+-- ============================================================================
 -- 索引
 -- ============================================================================
 CREATE INDEX IF NOT EXISTS idx_conversations_updated_at ON conversations(updated_at DESC, created_at DESC);
@@ -133,6 +162,9 @@ CREATE INDEX IF NOT EXISTS idx_messages_conversation_seq ON messages(conversatio
 CREATE INDEX IF NOT EXISTS idx_context_compressions_conversation_max_seq ON context_compressions(conversation_id, max_message_seq DESC);
 CREATE INDEX IF NOT EXISTS idx_context_compressions_conversation_status ON context_compressions(conversation_id, status);
 CREATE INDEX IF NOT EXISTS idx_conversation_tags_conversation ON conversation_tags(conversation_id);
+CREATE INDEX IF NOT EXISTS idx_memories_active ON memories(COALESCE(last_queried_at, created_at) DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_memories_created_at ON memories(created_at);
+CREATE INDEX IF NOT EXISTS idx_memory_relations_related ON memory_relations(related_memory_id);
 `;
 
 /**
@@ -190,6 +222,48 @@ CREATE TABLE IF NOT EXISTS team_member_skills (
     created_at TEXT DEFAULT (datetime('now','localtime'))
 );
 `;
+
+/**
+ * memories / memory_relations 建表 DDL（存量库就地补建用，CREATE TABLE / CREATE INDEX 与 SCHEMA_SQL 内定义逐字一致）
+ * 背景：getDb 的 needsInit 仅检查 conversations 表，存量库会跳过全量 SCHEMA_SQL，
+ *       新表必须在此单独补建（IF NOT EXISTS，幂等，重复执行安全）
+ */
+const MEMORIES_DDL = `CREATE TABLE IF NOT EXISTS memories (
+    id INTEGER PRIMARY KEY,
+    type TEXT NOT NULL CHECK (type IN ('知识', '沉淀经验')),
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    applicable_scenes TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_queried_at TEXT
+);
+CREATE TABLE IF NOT EXISTS memory_relations (
+    memory_id INTEGER NOT NULL,
+    related_memory_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (memory_id, related_memory_id)
+);
+CREATE INDEX IF NOT EXISTS idx_memories_active ON memories(COALESCE(last_queried_at, created_at) DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_memories_created_at ON memories(created_at);
+CREATE INDEX IF NOT EXISTS idx_memory_relations_related ON memory_relations(related_memory_id);
+`;
+
+/**
+ * memories 缺列补建清单（存量库就地补列用）
+ * 背景：getDb 的 needsInit 仅检查 conversations 表，存量库不会执行全量 SCHEMA_SQL；
+ *       更旧版本创建的 memories 表缺少后续新增列，列表/检索 SQL 会报 no such column。
+ * 逐列 PRAGMA table_info 检测，缺哪列补哪列；ADD COLUMN 带 NOT NULL DEFAULT（可空列除外），
+ * 存量行由默认值回填；id 为主键列，ADD COLUMN 不能补主键，不纳入清单。
+ * 不删列、不改既有列、不重建表、不动索引。
+ */
+const MEMORIES_COLUMN_MIGRATIONS: ReadonlyArray<{ column: string; ddl: string }> = [
+  { column: 'type', ddl: `ALTER TABLE memories ADD COLUMN type TEXT NOT NULL DEFAULT '知识';` },
+  { column: 'title', ddl: `ALTER TABLE memories ADD COLUMN title TEXT NOT NULL DEFAULT '';` },
+  { column: 'content', ddl: `ALTER TABLE memories ADD COLUMN content TEXT NOT NULL DEFAULT '';` },
+  { column: 'applicable_scenes', ddl: `ALTER TABLE memories ADD COLUMN applicable_scenes TEXT NOT NULL DEFAULT '';` },
+  { column: 'created_at', ddl: `ALTER TABLE memories ADD COLUMN created_at TEXT NOT NULL DEFAULT '';` },
+  { column: 'last_queried_at', ddl: `ALTER TABLE memories ADD COLUMN last_queried_at TEXT;` },
+];
 
 /**
  * 默认种子人员（team_members 全空时注入）
@@ -296,6 +370,27 @@ function columnExists(db: Database.Database, tableName: string, columnName: stri
 }
 
 /**
+ * memories 缺列就地补齐（PRAGMA table_info 逐列检测，缺哪列补哪列）
+ * 幂等：列已存在即跳过，连续多次初始化不会重复加列；整段补列在单一事务内执行，
+ * 任一补列失败则回滚，不留下半补齐状态。
+ */
+function ensureMemoriesColumns(db: Database.Database): void {
+  const pending = MEMORIES_COLUMN_MIGRATIONS.filter(
+    (migration) => !columnExists(db, 'memories', migration.column),
+  );
+  if (pending.length === 0) {
+    return;
+  }
+  const upgrade = db.transaction(() => {
+    for (const migration of pending) {
+      db.exec(migration.ddl);
+      console.log(`[SQLite] memories.${migration.column} column added (in-place upgrade)`);
+    }
+  });
+  upgrade();
+}
+
+/**
  * 检查指定表是否存在
  */
 function tableExists(db: Database.Database, tableName: string): boolean {
@@ -342,7 +437,7 @@ export function getDb(): Database.Database {
     } else {
       console.log(`[SQLite] Database file existed but tables missing, re-initialized at: ${dbPath}`);
     }
-    console.log(`[SQLite] Tables: conversations, messages, context_compressions, settings, conversation_tags, team_members, team_member_skills`);
+    console.log(`[SQLite] Tables: conversations, messages, context_compressions, settings, conversation_tags, team_members, team_member_skills, memories, memory_relations`);
   } else {
     console.log(`[SQLite] Database already exists, skipping DDL/PRAGMA: ${dbPath}`);
 
@@ -370,6 +465,24 @@ export function getDb(): Database.Database {
       dbInstance.exec(TEAM_MEMBER_SKILLS_DDL);
       console.log('[SQLite] team_member_skills table created (in-place upgrade)');
     }
+
+    // 记忆表与记忆关联表就地补建（needsInit 仅检查 conversations 表，既有库不会执行全量 SCHEMA_SQL；
+    // IF NOT EXISTS 幂等：只补建缺失的表与索引，不删表、不改既有表结构、不重建表）
+    const hadMemoriesTable = tableExists(dbInstance, 'memories');
+    const hadMemoryRelationsTable = tableExists(dbInstance, 'memory_relations');
+    dbInstance.exec(MEMORIES_DDL);
+    if (!hadMemoriesTable) {
+      console.log('[SQLite] memories table created (in-place upgrade)');
+    }
+    if (!hadMemoryRelationsTable) {
+      console.log('[SQLite] memory_relations table created (in-place upgrade)');
+    }
+  }
+
+  // memories 缺列补齐（覆盖存量库：memories 表存在但缺 applicable_scenes / last_queried_at
+  // 等列；列齐全时零操作，连续初始化幂等）
+  if (tableExists(dbInstance, 'memories')) {
+    ensureMemoriesColumns(dbInstance);
   }
 
   // 人员数据全为空（首次建库 / 存量库表为空）→ 注入默认种子人员（5 角色各 1 名 + 技能绑定）

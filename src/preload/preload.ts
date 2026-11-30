@@ -6,7 +6,7 @@
  */
 
 import { contextBridge, ipcRenderer } from 'electron';
-import { IPC_CHAT, IPC_CONFIG, IPC_CONV, IPC_EXECUTOR, IPC_FILE, IPC_PYTHON, IPC_DIALOG, IPC_SKILLS, IPC_TEAM, IPC_TOOLS, IPC_LOG, IPC_WATCH, IPC_UPDATE } from '@shared/ipc-channels';
+import { IPC_CHAT, IPC_CONFIG, IPC_CONV, IPC_EXECUTOR, IPC_FILE, IPC_PYTHON, IPC_DIALOG, IPC_SKILLS, IPC_TEAM, IPC_MEMORY, IPC_TOOLS, IPC_LOG, IPC_WATCH, IPC_UPDATE } from '@shared/ipc-channels';
 import { GET_LAST_ACTIVE_CONVERSATION } from '@shared/last-active-conversation';
 import type { ConversationCleanupOptions } from '@shared/types/conversation-cleanup';
 import type {
@@ -15,6 +15,13 @@ import type {
   UpdateInstallParams,
   UpdateStateSnapshot,
 } from '@shared/types/update';
+import type {
+  MemoryDeleteParams,
+  MemoryListParams,
+  MemoryQueryParams,
+  MemoryRecordParams,
+  MemoryReferencesParams,
+} from '@shared/types/memory';
 
 const electronAPI = {
   chat: {
@@ -93,6 +100,20 @@ const electronAPI = {
     delete: (params: { nickname: string }) => ipcRenderer.invoke(IPC_TEAM.DELETE, params),
     /** 基础技能标签可选项（主进程固定返回内置基础技能集合 BUILTIN_EXECUTOR_TASK_TAGS 的数组副本） */
     listSkillTags: () => ipcRenderer.invoke(IPC_TEAM.SKILL_TAGS),
+    /** 人员专属沉淀技能清单（只读；roles/<昵称>/skills 扫描结果） */
+    listMemberSkills: (nickname: string) => ipcRenderer.invoke(IPC_TEAM.MEMBER_SKILLS, { nickname }),
+  },
+  memory: {
+    /** 记忆列表（只读 SQL：类型/记忆ID或标题关键字/创建时间范围/创建时间排序/分页） */
+    list: (params?: MemoryListParams) => ipcRenderer.invoke(IPC_MEMORY.LIST, params),
+    /** 按记忆ID查询（命中会更新最近查询时间并写读取日志；未命中ID进 missing_ids） */
+    query: (params: MemoryQueryParams) => ipcRenderer.invoke(IPC_MEMORY.QUERY, params),
+    /** 手动批量记录记忆（整批 fail-fast；记忆ID由服务端预分配） */
+    record: (params: MemoryRecordParams) => ipcRenderer.invoke(IPC_MEMORY.RECORD, params),
+    /** 删除前引用预览（纯只读；返回 referencedBy） */
+    references: (params: MemoryReferencesParams) => ipcRenderer.invoke(IPC_MEMORY.REFERENCES, params),
+    /** 删除记忆（物理删除；同一事务内清理其全部关联记录，回显删除前 referenced_by） */
+    delete: (params: MemoryDeleteParams) => ipcRenderer.invoke(IPC_MEMORY.DELETE, params),
   },
   tools: {
     /** 重载动态工具：先注销全部动态注册再重扫 userData/dyn-tools 目录（内置3工具锁定不受影响） */

@@ -113,6 +113,23 @@ export interface ElectronAPI {
     /** 保存内置技能模板覆写（content=null 恢复默认并删除覆写文件；fileName 白名单校验在主进程） */
     saveBuiltinOverride: (params: unknown) => Promise<{ success: boolean; error?: string }>;
   };
+  memory: {
+    /** 记忆列表（只读 SQL：类型/记忆ID或标题关键字/创建时间范围/创建时间排序/分页） */
+    list: (params?: import('@shared/types/memory').MemoryListParams) =>
+      Promise<import('@shared/types/memory').MemoryListResult>;
+    /** 按记忆ID查询（命中会更新最近查询时间并写读取日志；未命中ID进 missing_ids） */
+    query: (params: import('@shared/types/memory').MemoryQueryParams) =>
+      Promise<import('@shared/types/memory').MemoryQueryResult>;
+    /** 手动批量记录记忆（整批 fail-fast；记忆ID由服务端预分配） */
+    record: (params: import('@shared/types/memory').MemoryRecordParams) =>
+      Promise<import('@shared/types/memory').MemoryRecordResult>;
+    /** 删除前引用预览（纯只读；返回 referencedBy） */
+    references: (params: import('@shared/types/memory').MemoryReferencesParams) =>
+      Promise<import('@shared/types/memory').MemoryReferencesResult>;
+    /** 删除记忆（物理删除；同一事务内清理其全部关联记录，回显删除前 referenced_by） */
+    delete: (params: import('@shared/types/memory').MemoryDeleteParams) =>
+      Promise<import('@shared/types/memory').MemoryDeleteResult>;
+  };
   /**
    * 渲染端日志转发：渲染→主 invoke，主进程 writeMainLog 写入
    * userData/logs/main.log 持久日志。渲染端上传失败等异常经此通道落 ERROR 记录，

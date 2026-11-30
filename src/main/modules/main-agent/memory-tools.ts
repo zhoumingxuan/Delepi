@@ -4,20 +4,21 @@
  * 边界：
  * - 仅注册进主智能体工具清单（prompt.ts buildMainTools），不注册进 EXECUTOR_TOOLS，执行子智能体不可见。
  * - 参数解析、错误归一与结果结构统一收口在 executeMemoryTool 内；执行分发链见 main-agent.ts。
- * - 记忆ID 由服务端批量预分配，工具入参不接收 id 字段。
+ * - 记忆ID 由大模型显式录入：memories 元素必带 id，缺失或非法整批报错不写入。
+ * - 查询结果的中文键名与中文类型值只在本层组装，仓储层与 SQL 查询保持数据库英文字段。
  */
 
 import {
   MEMORY_ERR,
   MEMORY_TYPE_LABELS,
   MEMORY_TYPE_VALUES,
-  MAX_MEMORY_QUERY_RESULTS,
   deleteMemories,
   describeMemoryValueType,
   queryMemoriesByIds,
   queryMemoriesByTimeRange,
   recordMemories,
   type MemoryQueryOutcome,
+  type MemoryRecordView,
 } from '../../db';
 import { buildToolResult, type ToolResult } from '../../tools/result';
 import { ensureErrorMessage } from '../../utils';
@@ -42,7 +43,7 @@ function buildMainMemoryRecordDescription(): string {
 【记忆】录入器
 # 知识产生规则
 \`\`\`
-- 录入的【知识】必须由已证实的【结论】并辅以【其他任何类型的知识】产生。
+- 录入的【知识】必须由已证实的【知识】并辅以【其他任何类型的知识】产生。
 \`\`\`
 
 # 记忆关联规则（**内部规则，必须严格遵守**）
@@ -56,7 +57,7 @@ function buildMainMemoryRecordDescription(): string {
 
 function buildMainMemoryQueryDescription(): string {
   return `
-【记忆】查询器，按【记忆ID】或【创建时间范围】查询记忆。
+【记忆】查询器，按【记忆ID】或【创建时间范围】查询记忆；时间范围跨度不超过一天。
 同时也是【回忆】的有效手段。
 `;
 }
@@ -72,7 +73,7 @@ function buildMainMemoryDeleteDescription(): string {
 // 参数 Schema
 // ============================================================
 
-/** 记忆记录工具参数 Schema：memories 数组批量入参，元素不含 id（服务端预分配） */
+/** 记忆记录工具参数 Schema：memories 数组批量入参，元素必含 id（大模型显式录入） */
 function buildMainMemoryRecordToolParameters(): ToolSchema {
   return {
     type: 'object',
@@ -84,6 +85,12 @@ function buildMainMemoryRecordToolParameters(): ToolSchema {
         items: {
           type: 'object',
           properties: {
+            id: {
+              type: 'integer',
+              minimum: 1,
+              description:
+                '记忆ID，正整数，不得与记忆库中已有记忆ID或同批次其它元素重复',
+            },
             type: {
               type: 'string',
               enum: [...MEMORY_TYPE_VALUES],
@@ -114,7 +121,7 @@ function buildMainMemoryRecordToolParameters(): ToolSchema {
                 '关联记忆ID数组，依据【记忆关联规则】填入',
             },
           },
-          required: ['type', 'title', 'content', 'applicable_scenes'],
+          required: ['id', 'type', 'title', 'content', 'applicable_scenes'],
           additionalProperties: false,
         },
       },
@@ -124,7 +131,7 @@ function buildMainMemoryRecordToolParameters(): ToolSchema {
   } satisfies ToolSchema;
 }
 
-/** 记忆查询工具参数 Schema：ids 与 start_time/end_time 全部选填，二选一由执行层强制 */
+/** 记忆查询工具参数 Schema：ids 与 start_time/end_time 二选一；时间范围两端必填且跨度不超过 24 小时 */
 function buildMainMemoryQueryToolParameters(): ToolSchema {
   return {
     type: 'object',
@@ -142,15 +149,19 @@ function buildMainMemoryQueryToolParameters(): ToolSchema {
       start_time: {
         type: 'string',
         description:
-          '时间范围起点（含），格式 "YYYY-MM-DD HH:mm:ss"；缺省表示不设下界',
+          '时间范围起点（含），格式 "YYYY-MM-DD HH:mm:ss"；按时间范围查询时必填',
       },
       end_time: {
         type: 'string',
         description:
-          '时间范围终点（含），格式 "YYYY-MM-DD HH:mm:ss"；缺省表示不设上界',
+          '时间范围终点（含），格式 "YYYY-MM-DD HH:mm:ss"；按时间范围查询时必填，与起点跨度不超过 24 小时',
       },
     },
     additionalProperties: false,
+    oneOf: [
+      { required: ['ids'] },
+      { required: ['start_time', 'end_time'] },
+    ],
   } satisfies ToolSchema;
 }
 
@@ -229,31 +240,35 @@ function parseMemoryToolArguments(rawArguments: string): Record<string, unknown>
   return { ...(parsed as Record<string, unknown>) };
 }
 
-function failTool(code: string, message: string, field: string): ToolResult {
-  return buildToolResult({ success: false, code, message, data: { index: -1, field } });
+function failTool(code: string, message: string, field: string, index: number = -1): ToolResult {
+  return buildToolResult({ success: false, code, message, data: { index, field } });
 }
 
 const MEMORY_TIME_HOUR_PATTERN = /^(\d{4})-(\d{2})-(\d{2}) (\d{2})$/;
 const MEMORY_TIME_SECOND_PATTERN = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/;
 const MEMORY_HOUR_BOUNDARY_LAST_UNIT = 59;
 
-type MemoryTimeParseResult = { ok: true; value: string } | { ok: false; reason: string };
+const MEMORY_TIME_RANGE_MAX_SPAN_MS = 24 * 60 * 60 * 1000;
+
+type MemoryTimeParseResult =
+  | { ok: true; value: string; epochMs: number }
+  | { ok: false; reason: string };
 
 /**
  * 解析时间边界：只接受 "YYYY-MM-DD HH" 与 "YYYY-MM-DD HH:mm:ss"；
  * 整小时按边界侧展开（起点 :00:00 / 终点 :59:59），并用 Date 回环校验非法日历值（如 02-30）。
- * 缺省或空串返回 ''，表示该端不设边界。
+ * 缺省或空串返回 ''，由调用方判定该端是否缺失。
  */
 function parseMemoryTimeBound(raw: unknown, isEnd: boolean): MemoryTimeParseResult {
   if (raw === undefined || raw === null) {
-    return { ok: true, value: '' };
+    return { ok: true, value: '', epochMs: 0 };
   }
   if (typeof raw !== 'string') {
     return { ok: false, reason: `时间参数必须是字符串，实际为 ${describeMemoryValueType(raw)}` };
   }
   const text = raw.trim();
   if (text === '') {
-    return { ok: true, value: '' };
+    return { ok: true, value: '', epochMs: 0 };
   }
   const hourMatch = MEMORY_TIME_HOUR_PATTERN.exec(text);
   const secondMatch = MEMORY_TIME_SECOND_PATTERN.exec(text);
@@ -285,6 +300,7 @@ function parseMemoryTimeBound(raw: unknown, isEnd: boolean): MemoryTimeParseResu
   return {
     ok: true,
     value: `${year}-${pad(month)}-${pad(day)} ${pad(hour)}:${pad(minute)}:${pad(second)}`,
+    epochMs: probe.getTime(),
   };
 }
 
@@ -319,7 +335,26 @@ function parseMemoryIds(raw: unknown, field: string): { ok: true; ids: number[] 
 }
 
 function executeRecordMemories(args: Record<string, unknown>): ToolResult {
-  const outcome = recordMemories(args['memories'] as readonly unknown[]);
+  const memories = args['memories'];
+  if (Array.isArray(memories)) {
+    for (let index = 0; index < memories.length; index += 1) {
+      const element = memories[index];
+      if (
+        element &&
+        typeof element === 'object' &&
+        !Array.isArray(element) &&
+        (element as Record<string, unknown>)['id'] === undefined
+      ) {
+        return failTool(
+          MEMORY_ERR.MEMORY_RECORD_INVALID,
+          `第${index + 1}个元素的记忆ID缺失`,
+          'id',
+          index,
+        );
+      }
+    }
+  }
+  const outcome = recordMemories(memories as readonly unknown[]);
   if (!outcome.ok) {
     return buildToolResult({
       success: false,
@@ -339,12 +374,32 @@ function executeRecordMemories(args: Record<string, unknown>): ToolResult {
         type_label: MEMORY_TYPE_LABELS[record.type],
         title: record.title,
         applicable_scenes: record.applicable_scenes,
-        related_ids: record.related_ids,
+        related_memories: record.related_memories,
         created_at: record.created_at,
-        last_queried_at: record.last_queried_at,
       })),
     },
   });
+}
+
+/**
+ * 单条记忆的展示视图：中文键名与中文类型值仅在本层组装。
+ * query_memories 工具输出与主智能体系统提示的记忆注入块共用本函数，保证两侧单条记忆字段逐字一致；
+ * 关联记忆项与外层单条记忆使用同一套中文键名（记忆ID / 记忆标题 / 适用条件），与仓储层英文字段一一对应。
+ */
+export function toMemoryDisplayItem(record: MemoryRecordView) {
+  return {
+    记忆ID: record.id,
+    记忆类型: MEMORY_TYPE_LABELS[record.type],
+    记忆标题: record.title,
+    记忆内容: record.content,
+    适用条件: record.applicable_scenes,
+    关联记忆项: record.related_memories.map((item) => ({
+      记忆ID: item.id,
+      记忆标题: item.title,
+      适用条件: item.applicable_scenes,
+    })),
+    记忆创建时间: record.created_at,
+  };
 }
 
 function executeQueryMemories(args: Record<string, unknown>): ToolResult {
@@ -384,15 +439,33 @@ function executeQueryMemories(args: Record<string, unknown>): ToolResult {
     if (!end.ok) {
       return failTool(MEMORY_ERR.MEMORY_ARGUMENT_INVALID, end.reason, 'end_time');
     }
-    if (start.value !== '' && end.value !== '' && start.value > end.value) {
+    if (start.value === '' || end.value === '') {
+      return failTool(
+        MEMORY_ERR.MEMORY_ARGUMENT_INVALID,
+        '时间范围查询必须同时给出 start_time 与 end_time',
+        start.value === '' ? 'start_time' : 'end_time',
+      );
+    }
+    if (start.value > end.value) {
       return failTool(
         MEMORY_ERR.MEMORY_ARGUMENT_INVALID,
         `时间范围非法：起点 ${start.value} 晚于终点 ${end.value}`,
         'start_time',
       );
     }
+    if (end.epochMs - start.epochMs > MEMORY_TIME_RANGE_MAX_SPAN_MS) {
+      const spanHours = ((end.epochMs - start.epochMs) / 3600000).toFixed(2);
+      return failTool(
+        MEMORY_ERR.MEMORY_ARGUMENT_INVALID,
+        `时间范围跨度非法：start_time 与 end_time 间隔不得超过 24 小时，实际为 ${spanHours} 小时`,
+        'end_time',
+      );
+    }
     outcome = queryMemoriesByTimeRange(start.value, end.value);
   }
+
+  // 中文键名与中文类型值仅在本层组装：单条记忆与返回体 data 三键（记忆数量 / 未找到的记忆ID / 记忆列表）均为中文，仓储层与 SQL 查询保持数据库英文字段
+  const memoryItems = outcome.records.map(toMemoryDisplayItem);
 
   if (!outcome.ok) {
     return buildToolResult({
@@ -403,14 +476,14 @@ function executeQueryMemories(args: Record<string, unknown>): ToolResult {
     });
   }
   const missingText =
-    outcome.missing_ids.length > 0 ? `，${outcome.missing_ids.length} 个记忆ID已失效（库中不存在）` : '';
+    outcome.missing_ids.length > 0 ? `，${outcome.missing_ids.length} 个记忆ID未找到（库中不存在）` : '';
   return buildToolResult({
     success: true,
     message: `成功查询 ${outcome.records.length} 条记忆${missingText}`,
     data: {
-      count: outcome.records.length,
-      missing_ids: outcome.missing_ids,
-      memories: outcome.records,
+      记忆数量: memoryItems.length,
+      未找到的记忆ID: outcome.missing_ids,
+      记忆列表: memoryItems,
     },
   });
 }

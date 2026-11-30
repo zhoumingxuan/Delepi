@@ -6,7 +6,7 @@
  *   主进程执行 IMAP/SMTP 真实自检；含"自检中 / 运行中 / 已停止"状态反馈与开启失败错误提示
  * - 运行状态区：每 5 秒递归 setTimeout 轮询 watch:status，展示状态、增量游标、本次运行已处理封数
  *   与下次轮询时间；
- *   运行期回落关闭（自检失败/连续失败阈值）经 lastError Alert 展示错误码与原因
+ *   运行期回落关闭（自检失败/连续失败阈值）经顶部 message 错误提示展示错误码与原因
  * - 邮箱类型：QQ邮箱（内置端点）/ 其他（自定义 IMAP/SMTP 主机、端口、加密方式）；
  *   选择「其他」时展开六个自定义参数，保存即生效（收信与发信两侧统一由 provider 解析端点）
  * - 值守邮箱 / 授权码（密码型输入）/ 轮询间隔（分钟数字输入）/ 回信收件人：失焦校验 + trim 保存
@@ -20,7 +20,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import {
-  Alert,
   App as AntApp,
   Button,
   Divider,
@@ -294,6 +293,21 @@ export function OtherSettingsTab() {
       }
     };
   }, [refreshWatchStatus]);
+
+  /** 值守错误（自检失败/连续失败阈值）走顶部 message；同一错误只提示一次，避免 5 秒轮询重复弹出 */
+  const shownWatchErrorRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!watchError) {
+      shownWatchErrorRef.current = null;
+      return;
+    }
+    const key = `${watchError.code}|${watchError.at}|${watchError.message}`;
+    if (shownWatchErrorRef.current === key) {
+      return;
+    }
+    shownWatchErrorRef.current = key;
+    message.error(`值守错误（${watchError.code}）：${watchError.message}`);
+  }, [message, watchError]);
 
   /** 开关切换：开启=本地校验→watch:start（真实自检）；关闭=watch:stop */
   const handleWatchSwitchChange = useCallback(
@@ -817,19 +831,6 @@ export function OtherSettingsTab() {
           <Text type="secondary" style={{ ...hintStyle, display: 'block' }}>
             {runtimeDetail}
           </Text>
-        ) : null}
-        {watchError ? (
-          <Alert
-            type="error"
-            showIcon
-            closable
-            style={{ marginTop: token.paddingSM }}
-            message={`值守错误（${watchError.code}）`}
-            description={watchError.message}
-            onClose={() => {
-              setWatchError(null);
-            }}
-          />
         ) : null}
       </div>
 

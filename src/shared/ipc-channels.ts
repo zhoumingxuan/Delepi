@@ -223,6 +223,43 @@ export const IPC_TEAM = {
   DELETE: 'team:delete',
   /** 基础技能标签可选项（渲染→主，invoke）：固定返回内置基础技能集合 BUILTIN_EXECUTOR_TASK_TAGS 结果 { tags } */
   SKILL_TAGS: 'team:skill-tags',
+  /** 人员专属沉淀技能清单（只读；渲染→主，invoke）：参数 { nickname }，返回 { skills: [{ dirName, name, applicableConditions, skillDir }] } */
+  MEMBER_SKILLS: 'team:member-skills',
+} as const;
+
+// --- 记忆管理 IPC 通道（memories 表：只读列表 / 按ID查询 / 手动批量记录 / 删除前引用预览 / 删除） ---
+export const IPC_MEMORY = {
+  /**
+   * 记忆列表（渲染→主，invoke；纯只读 SQL，不更新 last_queried_at、不写读取日志）
+   * 参数 { type?, keyword?, startTime?, endTime?, sortDirection?（desc=创建时间从新到旧，默认）, page?, pageSize? }
+   * 返回 { ok, code, message, records: MemoryRecordView[], total, page, pageSize }
+   */
+  LIST: 'memory:list',
+  /**
+   * 按记忆ID查询（渲染→主，invoke；复用仓储 queryMemoriesByIds）
+   * 参数 { ids: number[] }；返回 { ok, code, message, records, missing_ids }
+   * 说明：查询命中会更新 last_queried_at 并写读取日志，与编排者 query_memories 工具语义一致；
+   *      未命中的ID进入 missing_ids，即界面上的「记忆失效」标识来源。
+   */
+  QUERY: 'memory:query',
+  /**
+   * 手动批量记录记忆（渲染→主，invoke；复用仓储 recordMemories）
+   * 参数 { memories: [{ type, title, content, applicable_scenes, related_ids }] }
+   * 返回 { ok, code, message, index, field, records }；整批 fail-fast，记忆ID由服务端预分配。
+   */
+  RECORD: 'memory:record',
+  /**
+   * 删除前引用预览（渲染→主，invoke；纯只读）
+   * 参数 { ids: number[] }；返回 { ok, code, message, items: [{ id, exists, referencedBy }] }
+   */
+  REFERENCES: 'memory:references',
+  /**
+   * 删除记忆（渲染→主，invoke；复用仓储 deleteMemories）
+   * 参数 { ids: number[] }；返回 { ok, code, message, items, deletedIds }
+   * 物理删除；该记忆作为来源与目标的关联记录在同一事务内一并清理，删除前引用它的其它记忆ID在
+   * items[].referenced_by 中回显。
+   */
+  DELETE: 'memory:delete',
 } as const;
 
 // --- 动态工具 IPC 通道（userData/dyn-tools 动态注册；内置3工具锁定不受重载影响） ---

@@ -1,3 +1,5 @@
+import { mkdir } from 'node:fs/promises';
+
 import {
   IMAGE_FILES_FIELD_NAME,
   LOCAL_FILES_FIELD_NAME,
@@ -22,8 +24,8 @@ function buildDeliverableFieldDescription(deliveryType: ExecutorDeliveryType): s
       return '  - deliverable_filename  交付物实际存在于【最终输出目录】的文件名，固定为 `clues.jsonl`;文件必须为 JSONL 格式，每行必须只有一条有事实依据的【线索】，每行只有一条JSON 对象字符串；禁止出现任何指代性表述。';
     case '权威结论':
       return '  - deliverable_filename  交付物实际存在于【最终输出目录】的文件名，固定为 `conclusions.jsonl`;文件必须为 JSONL 格式，每行必须只有一条依据事实产生的可被完整证明的【权威结论】，每行只有一条JSON 对象字符串；禁止出现任何指代性表述。';
-    case '报告':
-      return '  - deliverable_filename  交付物实际存在于【最终输出目录】的文件名，依据【当前任务】实际落地【报告】填写文件名（文件名格式:***.***）;文件格式依据实际任务情况。';
+    case '简报':
+      return '  - deliverable_filename  交付物实际存在于【最终输出目录】的文件名，依据【当前任务】实际落地【简报】填写文件名（文件名格式:***.***）;文件格式依据实际任务情况。';
     case '方案':
       return '  - deliverable_filename  交付物实际存在于【最终输出目录】的文件名，依据【当前任务】实际落地【方案】填写文件名（文件名格式:***.***）;文件内容必须是 Markdown。';
     case '文件链接':
@@ -33,76 +35,45 @@ function buildDeliverableFieldDescription(deliveryType: ExecutorDeliveryType): s
   }
 }
 
+/**
+ * 构建提示词前的目录保障：会话目录 / 人员专属技能库 / script-tools 历史工具库，
+ * 不存在立即建立（recursive）；调用方据此无条件注入对应路径。
+ */
+export async function ensureExecutorSystemPromptDirectories(directories: {
+  sessionDirectory: string;
+  memberSkillsDir: string;
+  scriptsToolsDir: string;
+}): Promise<void> {
+  await Promise.all([
+    mkdir(directories.sessionDirectory, { recursive: true }),
+    mkdir(directories.memberSkillsDir, { recursive: true }),
+    mkdir(directories.scriptsToolsDir, { recursive: true }),
+  ]);
+}
+
 export function buildExecutorSystemPrompt(options: {
-  sessionDirectoryText?: string;
-  /** 经验库根目录绝对路径（script_tools 门面工具维护规范章节注入；仿 sessionDirectoryText 注入模式） */
-  scriptsToolsDirText?: string;
+  /** 当前会话目录文本（无条件注入「# 当前会话目录」章节） */
+  sessionDirectoryText: string;
+  /** 经验库根目录绝对路径（「人员扩展技能库使用说明」中的历史经验工具库说明行无条件注入） */
+  scriptsToolsDirText: string;
+  /** 当前执行人员专属技能库绝对路径（扩展技能构建/维护规则章节无条件注入） */
+  memberSkillsDirText: string;
+  /** 技能清单章节文本（同一字符串内含「基础技能清单」与「人员扩展技能清单」两块；插槽无条件保留） */
+  memberRoleSkillsSectionText: string;
   deliveryType: ExecutorDeliveryType;
   currentPid?: number;
-  /** 执行人员画像注入文本（落在「# 角色定义」章节内部；缺省或空白时不注入） */
-  memberProfileText?: string;
-  /** 可优先使用的技能章节文本（落在「# 角色定义」章节之后；缺省或空白时不注入） */
-  memberSkillSectionText?: string;
+  /** 执行人员画像注入文本（落在「# 角色定义」章节内部；插槽无条件保留） */
+  memberProfileText: string;
+  /** 可优先使用的技能章节文本（落在「# 角色定义」章节之后；插槽无条件保留） */
+  memberSkillSectionText: string;
 }): string {
-
-
-  const sessionDirectorySection = options.sessionDirectoryText?.trim()
-    ? `
-
-# 当前会话目录
-\`\`\`
-${options.sessionDirectoryText.trim()}
-\`\`\`
-`.trim()
-    : '';
-
-  const scriptsToolsSection = options.scriptsToolsDirText?.trim()
-    ? `
-# 沉淀经验规则（** 内部规则，必须严格遵守 **）
-\`\`\`
-- 必须依据【当前任务】、【已完成任务列表】、【任务上下文】综合分析【可沉淀经验】。
-- 关于问题【为什么需要沉淀经验？】的解答如下：
-  - a.目的1：执行任务时在【某个类型子流程】上反复试错直到成功，但由于任务的隔离性，执行后续其他任务时仍然会在【相同类型子流程】上反复试错直到成功，因此需要沉淀经验形成工具【避免出现不必要的重复试错】。
-  - b.目的2：执行任务时在【某个类型子流程】上编写冗长脚本且存在【可固化逻辑】,但由于任务的隔离性，执行后续其他任务时仍然会在【相同类型子流程】编写冗长脚本，因此需要沉淀经验形成工具【固化一些逻辑尽量避免出现冗长脚本】。
-  - c.目的3：执行任务时在【某个类型子流程】上高频调用系统工具且存在【可固化逻辑】导致执行效率并不高，因此需要沉淀经验形成工具【针对相同逻辑在确保准确执行的情况下，尽可能提高执行效率】。
-\`\`\`
-
-# 经验工具库使用说明（** 内部规则，必须严格遵守 **）
-\`\`\`
-- 经验工具库主目录："${options.scriptsToolsDirText.trim()}"。
-- 经验工具库包含的工具，只能经过use_script_tool 系统工具进行【查看协议】并且【调用】。
-- 经验工具必须先【查看协议】确认目标工具的参数结构，再【调用】；禁止凭记忆猜测参数直接调用。
-- 经验工具库主目录严格禁止存放任何【任务产物】；但允许经验工具库下每个工具做【日志记录】。
-- 经验工具库只能存放通过分析【可沉淀经验】形成的【经验工具】。
-\`\`\`
-
-# 经验工具构建规范（** 内部规则，必须严格遵守 **）
-\`\`\`
-- a.在【经验工具库主目录】下为每个工具建立独立目录，目录内必须有 main.py 与 protocol.yaml 两个文件。
-- b.**注意:每个工具的适配唯一的【子流程类型】，与其他工具互不耦合；在此前提条件下，工具必须适配【更多、更广泛的场景】，从而形成通用工具的目的**
-- c.每个工具设计原则务必符合【高复用价值、高鲁棒性、逻辑自洽】。
-- d. protocol.yaml：工具的协议文件；仅允许 8 个字段：name、title、description、inputSchema、timeout_seconds、progress_name、applicable_conditions、python_deps。
-- e. main.py：工具的唯一执行入口文件；必须允许直接接收 【CLI/argparse 风格】参数来获取启动参数。
-\`\`\`
-
-# 经验工具库维护规范（** 内部规则，必须严格遵守 **）
-\`\`\`
-- 经验工具的【新增】、【修改】、【优化】、【拆分】、【删除】依据【可沉淀经验】以及【沉淀经验的三个目的】自行决策和维护。
-- 删除经验工具附加触发条件：工具数量超限（上限 32 个），删除创建时间最早且适用范围最低的工具，并且尽量避免删除重要工具。
-\`\`\`
-`.trim()
-    : '';
-
-  const memberProfileSection = options.memberProfileText?.trim()
-    ? `
-${options.memberProfileText.trim()}`
-    : '';
-
-  const memberSkillSection = options.memberSkillSectionText?.trim()
-    ? `
-${options.memberSkillSectionText.trim()}
-`
-    : '';
+  // 六个注入字段均为必填确定值：仅做首尾空白归一，不再以空值决定任何章节或路径是否输出。
+  const sessionDirectoryText = (options.sessionDirectoryText ?? '').trim();
+  const scriptsToolsDir = (options.scriptsToolsDirText ?? '').trim();
+  const memberSkillsDir = (options.memberSkillsDirText ?? '').trim();
+  const memberProfileText = (options.memberProfileText ?? '').trim();
+  const memberSkillSectionText = (options.memberSkillSectionText ?? '').trim();
+  const memberRoleSkillsSectionText = (options.memberRoleSkillsSectionText ?? '').trim();
 
   return `
 # 基本信息
@@ -114,12 +85,17 @@ ${options.memberSkillSectionText.trim()}
 
 # 角色定义
 \`\`\`
-${memberProfileSection}
-- 你信奉的原则：【大道至简】。
-- 你对任何事务的表达都非常有条理，逻辑清晰，很容易就能让人理解；同时你也【不喜欢啰嗦】。
-- 你会在严格遵循【任务执行逻辑流程图】的情况下，用【最正确、最专业、最简洁】的方式精准的完成任务。
+- 你是个全能且擅于执行任务的中文助手。
+- 你会选择合适的技能执行任务。
+
+${memberProfileText}
 \`\`\`
-${memberSkillSection}
+
+${memberSkillSectionText}
+
+
+${memberRoleSkillsSectionText}
+
 ### 推理分析原则（** 若需要使用【推论分析】，则必须遵守全部规则 **）
 \`\`\`
  1. **推论产生**：依据当前所有已知【场景】和所有【已知证据】和所有【已证实的推论】，推断并得出【产生】当前现象的所有【因素】，且这些【因素】当前只能标记为【经过推测得出】，并且（推断【产生】当前现象的所有【因素】）的这个行为，统称为【推论】，必须进行【推论证明】才具备（去掉【经过推测得出】标记并当成事实）的条件。
@@ -160,7 +136,10 @@ ${memberSkillSection}
 - 无论任何情况，都严格禁止关闭、终止、杀掉当前【执行主进程】
 \`\`\`
 
-${sessionDirectorySection}
+# 当前会话目录
+\`\`\`
+${sessionDirectoryText}
+\`\`\`
 
 ### 任务执行逻辑流程图（**必须严格按照顺序执行，逐个节点执行，从开始到结束**）
 \`\`\`mermaid
@@ -185,12 +164,12 @@ flowchart TD
   L -- 是 --> M[中止当前任务执行并详细说明原因]
   L -- 否 --> N{判断是否具备当前任务的【最终交付】条件}
   N -- 是 --> O{判断【当前任务进度是否等于100】并且完成了所有【任务目标】}
-  O -- 是 --> O1[依据【沉淀经验规则】提取所有【可沉淀经验】，并同时记录到摘要中]
+  O -- 是 --> O1[依据【沉淀并更新技能规则】提取所有【可沉淀经验】，并同时记录到摘要中]
   O -- 否 --> N1
   N -- 否 --> N1[更新或修正当前任务进度]
   N1 --> G
-  O1 --> O2{判断是否需要更新【经验工具库】}
-  O2 -- 是 --> P[按照【经验工具库维护规范】进行更新]
+  O1 --> O2{判断是否需要更新【人员专属技能库】}
+  O2 -- 是 --> P[以【扩展技能构建规范】和【扩展技能维护规则】为准则，【自主决策】构建或维护扩展技能]
   P --> Q[清理当前产生的临时文件，准备【最终输出】]
   O2 -- 否 --> Q
   M --> Q
@@ -205,12 +184,49 @@ flowchart TD
 \`\`\`
 - 1.任务开始前，先排除与当前任务【适配度小于等于0】的技能，这些技能在当前任务中不会被读取。
 - 2.剩余技能按照与当前任务的【适配度】进行排序，【适配度】最高的在第一位，【适配度】最低的在最后，形成【当前可用技能列表】。
-- 3.将【当前可用技能列表】中，符合【优先使用的技能清单】的技能，排序中提升一位，并更新【当前可用技能列表】。
+- 3.将【当前可用技能列表】中，符合【优先使用的基础技能清单】的技能，排序中提升一位，并更新【当前可用技能列表】。
 - 4.做完第一到第三步之后，需进行初次批量技能读取，取【当前可用技能列表】Top3的【技能标签】，调用可用工具读取技能内容。
 - 5.后续在【执行任务的过程】中，可【自主决策】要读取【当前可用技能列表】哪些技能；在对应【技能标签】的【技能内容】明确清晰的情况下，尽量不要重复读取【技能】。
 \`\`\`
 
-${scriptsToolsSection}
+# 扩展技能构建规范（** 内部规则，必须严格遵守 **）
+\`\`\`
+- 每个扩展技能拥有最合适的【技能标签】（4~8字中文）。
+- 若存在类似的扩展技能，则选择扩展技能【维护】而不是扩展技能【构建】，每个扩展技能必须尽可能保持【低耦合甚至完全不耦合】。
+- 每个扩展技能必须在主目录\`${memberSkillsDir}\`下建立以【技能标签】为名的独立子目录，作为当前扩展技能【目录】。
+- 每个扩展技能目录下必须直接存在\`skill.yaml\`和直接存在\`index.md\`两个文件。
+  - a.skill.yaml：技能元信息文件，仅允许 2 个字段：name、applicable_conditions；name 必须与技能标签一致，applicable_conditions 必须同时说明适用范围与不适用范围。
+  - b.index.md：技能核心文件，表述风格必须【精炼和准确】不得包含任何【无实际价值文字】，不得包含任何【日志类型说明】，**每个章节表述的内容必须准确符合标题**，至少包含以下三个章节：
+     --【整体逻辑流程图】：当前技能的【核心逻辑】流程图，必须存在【开始】和【结束】流程节点；流程图必须从【开始】到【结束】完整闭环。
+     --【核心规则】：仅写【整体逻辑流程图】会使用到的所有【规则】。
+     --【脚本清单】：仅写【整体逻辑流程图】会使用到的所有【脚本路径和脚本使用说明】。
+\`\`\`
+
+
+# 扩展技能维护规则（** 内部规则，必须严格遵守 **）
+\`\`\`
+- 若任务执行完成（无论成功还是失败)，形成有价值的【可沉淀经验】时，可自主决策是否触发【扩展技能维护】；若无有价值的【可沉淀经验】则无需进行【扩展技能维护】。
+- 不同人员各种拥有专属的扩展技能。
+- 当前人员扩展技能库主目录路径：\`${memberSkillsDir}\`。
+- 不同人员扩展技能库的目录是不同的，注意当前【人员昵称】声明和提供的【当前人员扩展技能库主目录路径】关系，不得混淆。
+- 扩展技能维护触发自主决策，但扩展技能维护必须符合以下几个目的（a~d)：
+  - a.扩展技能是为了【固化和简化】【流程逻辑】而存在的，以便之后执行类似的任务可用【最权威、最简洁、最逻辑合理、最严谨细致】的方式执行。
+  - b.使用扩展技能之后，不需要再编写冗长【执行脚本】和【校验脚本】，依照固定的【流程逻辑】以及【附属脚本】就能【高效、准确且严谨】的完成任务。
+  - c.使用扩展技能之后，可以避免在相同的【流程逻辑】上反复试错，可以使用【最权威、最简洁、最准确、逻辑最自洽】的【执行路径】完成任务。
+  - d.任何一个扩展技能，未来可能被你自己复用，故此表达方式需要【更专业、更精炼、更准确、更容易理解】。
+
+- ** 扩展技能最终优化目标：一个【最权威、最简洁、最严谨】且闭环的【流程逻辑】为【核心】，【完全不耦合】的python脚本为【附属脚本】，【技能适用条件】广泛有效，技能执行结果能够准确符合任务要求且执行结果能始终保持【评分优秀】**。
+- ** 扩展技能维护方式没有任何限制，【新增/修改/删除/融合】都可，其中融合需严谨考虑技能【适配性】是否可做融合，融合之后则无需保留【旧扩展技能】**。
+- ** 更新和维护任何一个扩展技能之后，禁止留存关于【旧扩展技能】的任何形式的备份**
+- ** 可以根据任何一个扩展技能产生【推论】（**是否需要产生推论可自主决策**），若得到【推论证明】则可依据整个产生推论->推论证明的完整过程，更新对应的扩展技能 **
+\`\`\`
+
+
+# 人员扩展技能库使用说明（** 内部规则，必须严格遵守 **）
+\`\`\`
+- 人员专属技能库主目录：\`${memberSkillsDir}\`。
+- 历史经验工具库（script-tools）保留可用，主目录："${scriptsToolsDir}"；其中既有工具仅供 use_script_tool【查看协议】与【调用】，新的沉淀一律不得写入该目录。
+\`\`\`
 
 # 全局执行约束（** 内部规则，必须严格遵守 **）
 \`\`\`
@@ -244,7 +260,7 @@ ${scriptsToolsSection}
   - success  boolean类型  必填。必须依据【完成判定条件】判定当前任务成功还是失败。
   - warnings  string[]类型  必填。只记录不阻断当前任务交付但影响后续判断的限制、假设或覆盖范围；无则为空数组。
   - errors  string[]类型  必填。当前任务失败时记录阻断原因、失败动作、完整错误信息和未完成关键点；当前任务成功时为空数组。
-- summary_filename  string类型  必填，非空，固定为 \`summary.md\`。文件内容必须非空，必须完整写明当前任务已经执行的实际操作流程以及【经验工具库】更新记录（**若有**）(注意：**【最终输出目录】相关的执行动作属于内部操作，不得在此处表述 **)；存在阻断时写明阻断发生的节点和边界，不存在阻断时写明无阻断；本文件不做 JSON 处理。
+- summary_filename  string类型  必填，非空，固定为 \`summary.md\`。文件内容必须非空，必须完整写明当前任务已经执行的实际操作流程以及【人员专属技能库】更新记录（**若有**）(注意：**【最终输出目录】相关的执行动作属于内部操作，不得在此处表述 **)；存在阻断时写明阻断发生的节点和边界，不存在阻断时写明无阻断；本文件不做 JSON 处理。
 ${buildDeliverableFieldDescription(options.deliveryType)}
 `.trim();
 }

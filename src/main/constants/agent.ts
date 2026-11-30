@@ -7,7 +7,7 @@ import path from 'node:path';
 
 import { app } from 'electron';
 
-import { SCRIPTS_TOOLS_DIR_NAME } from './paths';
+import { ROLES_DIR_NAME, SCRIPTS_TOOLS_DIR_NAME } from './paths';
 
 // ============================================================
 // 工作流模板
@@ -42,6 +42,21 @@ export const SCRIPTS_TOOLS_DIR = path.join(
 /** 经验工具库目录数量上限（超出时扫描期自动剔除创建时间最旧的工具） */
 export const MAX_SCRIPT_TOOLS = 32;
 
+/** 人员专属技能库：源码模板根目录（开发=<cwd>/src/main/resources/roles；打包=<resourcesPath>/roles；只读种子） */
+export const ROLE_SKILLS_TEMPLATE_ROOT_DIR = path.join(
+  app.isPackaged ? process.resourcesPath : path.join(process.cwd(), 'src', 'main', 'resources'),
+  ROLES_DIR_NAME,
+);
+
+/** 人员专属技能库：运行时可写根目录（统一落 userData，重装不覆盖、卸载不删除） */
+export const ROLE_SKILLS_RUNTIME_ROOT_DIR = path.join(
+  app.getPath('userData'),
+  ROLES_DIR_NAME,
+);
+
+/** 人员目录名/技能目录名最大长度（控制 Windows MAX_PATH 余量） */
+export const ROLE_DIR_NAME_MAX_LENGTH = 64;
+
 /** 工具进度名称映射 */
 export const EXECUTOR_TOOL_PROGRESS_NAMES: Record<string, string> = {
   inspect_media: '视觉识别',
@@ -53,7 +68,7 @@ export const EXECUTOR_TOOL_PROGRESS_NAMES: Record<string, string> = {
   fs_stat: '路径详情',
   use_script_tool: '经验工具库调用',
   fs_append_text: '文本追加',
-  query_skill: '技能内容查询',
+  query_skill: '技能查询',
 };
 
 /**
@@ -114,8 +129,8 @@ export const DELIVERY_TYPE_FILE_LINK = '文件链接';
 /** 方案交付类型 */
 export const DELIVERY_TYPE_PLAN = '方案';
 
-/** 报告交付类型 */
-export const DELIVERY_TYPE_RESEARCH_REPORT = '报告';
+/** 简报交付类型 */
+export const DELIVERY_TYPE_RESEARCH_REPORT = '简报';
 
 /** 线索集合交付类型 */
 export const DELIVERY_TYPE_CLUE_COLLECTION = '线索集合';
@@ -181,7 +196,7 @@ export const TASK_TAGS = BUILTIN_TASK_TAGS;
 /** 执行子智能体交付类型 */
 export const EXECUTOR_DELIVERY_TYPES = [
   '线索集合',
-  '报告',
+  '简报',
   '权威结论',
   '方案',
   '文件链接',

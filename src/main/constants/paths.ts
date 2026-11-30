@@ -32,6 +32,21 @@ export const UPLOADS_DIR_NAME = 'uploads';
 /** 经验库根目录名（use_script_tool 门面工具的沉淀载体目录，与 skills/ 并排） */
 export const SCRIPTS_TOOLS_DIR_NAME = 'script-tools';
 
+/** 记忆读取日志目录名（查询记录 JSONL，按读取日分文件） */
+export const MEMORY_READ_LOG_DIR_NAME = 'memory-read-logs';
+
+/** 人员专属技能库根目录名（每个人员一个子目录，内含 skills 子目录；运行时落 userData） */
+export const ROLES_DIR_NAME = 'roles';
+
+/** 人员专属技能库内每个人员目录下的技能子目录名（固定名） */
+export const ROLE_SKILLS_DIR_NAME = 'skills';
+
+/** 人员专属技能元信息文件名（固定名，skill.yaml） */
+export const ROLE_SKILL_META_FILE_NAME = 'skill.yaml';
+
+/** 人员专属技能正文文件名（固定名，index.md） */
+export const ROLE_SKILL_BODY_FILE_NAME = 'index.md';
+
 // ============================================================
 // 文件名
 // ============================================================

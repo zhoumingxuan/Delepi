@@ -10,6 +10,7 @@ import {
   readSkillContent,
   type SkillOwner,
 } from '../modules/skill-system/skill-registry';
+import { roleSkillTool } from './role-skill-tool';
 
 type SkillQueryInput = {
   skill_tag?: unknown;
@@ -115,4 +116,32 @@ export async function skillQuery(
     code: ERR_OK,
     message: blocks.join('\n\n'),
   });
+}
+
+export async function executorSkillQuery(
+  input: unknown,
+  context: ToolRuntimeContext,
+): Promise<ToolResult> {
+  const args = (input ?? {}) as { skill_scope?: unknown; skill_name?: unknown };
+  const rawScope = args.skill_scope;
+  const scope = typeof rawScope === 'string' ? rawScope.trim() : '';
+
+  if (scope !== '基础技能' && scope !== '扩展技能') {
+    const hasValue = rawScope !== undefined && rawScope !== null && String(rawScope).trim() !== '';
+    return buildToolResult({
+      success: false,
+      code: ERR_INVALID_ARGUMENT,
+      message: hasValue
+        ? `skill_scope 当前值 ${JSON.stringify(rawScope)} 不在允许范围 [基础技能、扩展技能]`
+        : 'skill_scope 缺失（未提供），期望为以下之一：[基础技能、扩展技能]',
+    });
+  }
+
+  if (scope === '扩展技能') {
+    return roleSkillTool(input, context);
+  }
+
+  const skillName = typeof args.skill_name === 'string' ? args.skill_name.trim() : '';
+
+  return skillQuery(skillName ? { skill_tag: skillName } : {}, context, 'executor');
 }

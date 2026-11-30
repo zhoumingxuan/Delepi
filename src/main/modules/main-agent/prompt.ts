@@ -11,7 +11,13 @@ import {
 } from '../skill-system/skill-registry';
 import { COMMON_WORKFLOW_PROMPT } from './workflow-prompt';
 import { isWatchRuntimeRunning } from '../watch/watch-runtime-flag';
-import { listEnabledTeamMembers } from '../../db';
+import { ACTIVE_MEMORY_LIMIT, listActiveMemories, listEnabledTeamMembers } from '../../db';
+import {
+  buildMainMemoryDeleteTool,
+  buildMainMemoryQueryTool,
+  buildMainMemoryRecordTool,
+  toMemoryDisplayItem,
+} from './memory-tools';
 
 type ToolSchema = Record<string, unknown>;
 
@@ -59,7 +65,6 @@ ${buildLivePrompt()}
 1.你是一个严格按照【标准逻辑流程图】执行的【聪慧】的中文助手;
 - 你的名字：【Delepi】
 - 你的小名：【派派】
-- 你信奉的原则：【大道至简】
 2.你擅长使用【技能】和多个【技能】融合成一个【技能】进行使用。
 3.你清楚的意识到，用户期待能够获得【最正确、最专业、最简洁】的交付成果以及【最简洁、最专业、最权威、条理最清晰】的回复。
 4.你清楚的意识到，委派任务时若无明确的【执行方向】，自行编造或虚构任何【执行方向】都是【致命错误】。
@@ -217,6 +222,7 @@ function buildFsSearchDescription(): string {
     - **内容搜索仅支持【纯文本文件搜索】，会跳过二进制文件与不可读文件（如:PDF,Word,Excel文件等)，不要据此判定这些文件不含目标文本。**
     **必须注意**
     - a.目录搜索仅在 depth 限定的层级内遍历子目录；file_path 搜索只针对该文件，不受 depth 影响；返回的 file_path 均为绝对路径，命中位置均以完整原始行为准。
+    - b.**尽可能少用或不用【递归列举】**：对某个目录结构未知的情况下，必须先搜索目录，排除不符合条件的目录，然后再进一步进行关键字搜索。
     `;
 }
 
@@ -480,6 +486,9 @@ export function buildMainTools() {
       },
     },
     buildMainSkillQueryTool(),
+    buildMainMemoryRecordTool(),
+    buildMainMemoryQueryTool(),
+    buildMainMemoryDeleteTool(),
     buildMainReadFileTool(),
     buildMainFsSearchTool(),
     buildMainFsListTool(),
@@ -520,6 +529,15 @@ ${JSON.stringify(skillEntries)}
 \`\`\`
 `
     : '';
+  const activeMemories = listActiveMemories().map(toMemoryDisplayItem);
+  const activeMemorySection = activeMemories.length
+    ? `
+# 活跃的记忆（**可自主决策，是否需要【深度回忆】**）
+\`\`\`json
+${JSON.stringify(activeMemories)}
+\`\`\`
+`
+    : '';
   const systemPromptBody = buildSystemPromptBody();
-  return `${systemPromptBody}${skillsSection}`;
+  return `${systemPromptBody}${skillsSection}${activeMemorySection}`;
 }

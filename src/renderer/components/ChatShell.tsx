@@ -21,7 +21,7 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Alert, App as AntApp, Flex, theme } from 'antd';
+import { App as AntApp, Flex, theme } from 'antd';
 import { ChatArea } from './ChatArea';
 import { ChatHeader } from './ChatHeader';
 import { ConfigDrawer } from './ConfigDrawer';
@@ -95,6 +95,22 @@ export function ChatShell() {
     onCancelPendingSettleReissue,
   } = useChat({ messageApi: { error: (content: string) => messageApi.error(content) } });
 
+  // 当前会话错误统一走顶部 message：error 写入即提示一次并清空，
+  // 与 chat:error 事件通道（useChat 已抑制其 setError）不会重复双弹
+  const shownErrorRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!error || !conversationId) {
+      shownErrorRef.current = null;
+      return;
+    }
+    if (shownErrorRef.current === error) {
+      return;
+    }
+    shownErrorRef.current = error;
+    messageApi.error(error);
+    clearError();
+  }, [clearError, conversationId, error, messageApi]);
+
   // executor 任务记录显示侧数据 hook（订阅 executor:record-signal + 增量拉取；
   //   挂载点与任务卡徽标分支统一受 EXECUTOR_RECORD_PANEL_ENABLED 纯显示开关控制）
   const executorRecords = useExecutorTaskRecords({ conversationId });
@@ -149,7 +165,7 @@ export function ChatShell() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [hoveredConversationId, setHoveredConversationId] = useState<string | null>(null);
 
-const [configDrawerActiveTab, setConfigDrawerActiveTab] = useState<'model' | 'python' | 'skills' | 'other'>('model');
+const [configDrawerActiveTab, setConfigDrawerActiveTab] = useState<'model' | 'python' | 'other' | 'team' | 'memory'>('model');
 const [showConfigCheckModal, setShowConfigCheckModal] = useState(false);
 const [configCheckMissingItems, setConfigCheckMissingItems] = useState<ConfigMissingItem[]>([]);
 const [cleanupOpen, setCleanupOpen] = useState(false);
@@ -288,12 +304,12 @@ const { check, canCheck } = useConfigReadiness({
     setSettingsOpen(false);
   }, [configConfigured]);
   const handleConfigDrawerTabChange = useCallback(
-    (tab: string) => setConfigDrawerActiveTab(tab as 'model' | 'python' | 'skills' | 'other'),
+    (tab: string) => setConfigDrawerActiveTab(tab as 'model' | 'python' | 'other' | 'team' | 'memory'),
     [],
   );
   const handleCloseConfigCheckModal = useCallback(() => setShowConfigCheckModal(false), []);
   const handleGoToConfig = useCallback((tab: string) => {
-    setConfigDrawerActiveTab(tab as 'model' | 'python' | 'skills' | 'other');
+    setConfigDrawerActiveTab(tab as 'model' | 'python' | 'other' | 'team' | 'memory');
     setSettingsOpen(true);
   }, []);
 
@@ -598,21 +614,6 @@ const { check, canCheck } = useConfigReadiness({
           onMenuClick={handleMenuClick}
           onSettingsClick={handleSettingsClick}
         />
-
-        {/* error state 可见出口（当前会话错误条）
-            仅当存在错误且处于具体会话（error 生命周期：仅 sendMessage catch 活跃会话写入，
-            切换/新建会话时 setError(null) 清空）时显示；chat:error 事件路径经 messageApi
-            toast 单点提示（useChat 已抑制其 setError），不与本错误条重复双弹 */}
-        {error && conversationId ? (
-          <Alert
-            type="error"
-            showIcon
-            closable
-            message={error}
-            onClose={clearError}
-            style={{ margin: '4px 32px 0', flexShrink: 0 }}
-          />
-        ) : null}
 
         <Flex
           vertical

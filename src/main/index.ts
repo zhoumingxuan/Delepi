@@ -14,6 +14,7 @@ import {
   getLastStoredMessage,
   insertMessage,
   listStoredExecutionLogPaths,
+  listTeamMembers,
 } from './db';
 import { registerIpcHandlers, writeMainLog } from './ipc/ipc-handlers';
 import { configManager } from './modules/config/config-manager';
@@ -29,6 +30,10 @@ import {
   SCRIPTS_TOOLS_DIR_NAME,
 } from './constants';
 import { ensureDir, resolveConversationsRootDir } from './utils/storage-paths';
+import {
+  ensureAllMemberRoleSkillsDirs,
+  syncAllRoleSkillsFromTemplate,
+} from './modules/skill-system/role-skills';
 import { resolveWindowsPowerShellPath, resolveWindowsTaskkillPath } from './utils/windows-system-exe';
 console.log('[sandbox-diag] argv =', JSON.stringify(process.argv));
 console.log('[sandbox-diag] ELECTRON_DISABLE_SANDBOX =', process.env.ELECTRON_DISABLE_SANDBOX ?? '(unset)');
@@ -459,6 +464,35 @@ app.whenReady().then(async () => {
     writeMainLog('INFO', 'ensureScriptToolsDir', `OK path=${SCRIPTS_TOOLS_DIR}`);
   } catch (err) {
     writeMainLog('ERROR', 'ensureScriptToolsDir', '失败（不阻断启动；委派期兜底重建）', err);
+  }
+
+// 人员专属技能库启动保障（roles/<昵称>/skills）：
+// 1) 先把源码模板目录中的技能同步到 userData 运行目录（只补缺失、绝不覆盖已沉淀内容）；
+// 2) 再按 team_members 当前人员逐个确保 roles/<昵称>/skills 目录存在。
+// 两步均 try-catch 包裹，失败仅记日志不阻断启动。
+  try {
+    const roleSkillsSync = await syncAllRoleSkillsFromTemplate();
+    writeMainLog(
+      'INFO',
+      'syncRoleSkillsFromTemplate',
+      `OK template=${roleSkillsSync.templateRootDir} runtime=${roleSkillsSync.runtimeRootDir} copiedSkills=${roleSkillsSync.copiedSkillCount}`,
+    );
+  } catch (err) {
+    writeMainLog('ERROR', 'syncRoleSkillsFromTemplate', '失败（不阻断启动）', err);
+  }
+  try {
+    const roleSkillMembers = listTeamMembers();
+    const roleSkillNicknames = roleSkillMembers
+      .map((member) => member.nickname)
+      .filter((nickname): nickname is string => typeof nickname === 'string' && nickname.trim().length > 0);
+    const roleSkillEnsure = await ensureAllMemberRoleSkillsDirs(roleSkillNicknames);
+    writeMainLog(
+      'INFO',
+      'ensureMemberRoleSkillsDirs',
+      `OK ensured=${roleSkillEnsure.ensured} failed=${roleSkillEnsure.failed} members=${roleSkillNicknames.length}`,
+    );
+  } catch (err) {
+    writeMainLog('ERROR', 'ensureMemberRoleSkillsDirs', '失败（不阻断启动）', err);
   }
 
   // 清空各会话 tasks 目录残留快照（必须在 createWindow 之前完成，

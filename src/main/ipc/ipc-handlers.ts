@@ -12,7 +12,7 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { mkdirSync, appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { IPC_CHAT, IPC_CONFIG, IPC_CONV, IPC_EXECUTOR, IPC_FILE, IPC_PYTHON, IPC_DIALOG, IPC_SKILLS, IPC_TEAM, IPC_TOOLS, IPC_LOG, IPC_WATCH, IPC_UPDATE } from '@shared/ipc-channels';
+import { IPC_CHAT, IPC_CONFIG, IPC_CONV, IPC_EXECUTOR, IPC_FILE, IPC_PYTHON, IPC_DIALOG, IPC_SKILLS, IPC_TEAM, IPC_MEMORY, IPC_TOOLS, IPC_LOG, IPC_WATCH, IPC_UPDATE } from '@shared/ipc-channels';
 import { GET_LAST_ACTIVE_CONVERSATION } from '@shared/last-active-conversation';
 import type {
   ChatSendFileInput,
@@ -120,6 +120,31 @@ import {
   type TeamMemberListItem,
   type TeamMemberUpdateInput,
 } from '../db';
+import {
+  ensureMemberSkillsDir,
+  listMemberRoleSkills,
+  renameMemberRoleDir,
+  retainMemberRoleDir,
+  type RoleSkillSummary,
+} from '../modules/skill-system/role-skills';
+import {
+  MEMORY_ADMIN_DEFAULT_PAGE_SIZE,
+  MEMORY_ERR,
+  collectMemoryReferences,
+  deleteMemories,
+  listMemoriesForAdmin,
+  queryMemoriesByIds,
+  recordMemories,
+} from '../db';
+import { parseMemoryIdList } from '../modules/memory/memory-admin-queries';
+import type {
+  MemoryDeleteResult,
+  MemoryListParams,
+  MemoryListResult,
+  MemoryQueryResult,
+  MemoryRecordResult,
+  MemoryReferencesResult,
+} from '@shared/types/memory';
 import { v4 as uuidv4 } from 'uuid';
 import { resolveConversationDir } from '../utils/storage-paths';
 import {
@@ -352,6 +377,11 @@ async function persistUploadedFiles(
   }
 
   return uploadedFiles;
+}
+
+/** IPC 错误消息归一化（主进程 handler 内部使用） */
+function describeIpcError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error ?? '未知错误');
 }
 
 /**
@@ -1528,6 +1558,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     IPC_TEAM.UPDATE,
     IPC_TEAM.DELETE,
     IPC_TEAM.SKILL_TAGS,
+    IPC_TEAM.MEMBER_SKILLS,
   ] as const;
   for (const channel of teamChannels) {
     ipcMain.removeHandler(channel);
@@ -1545,28 +1576,66 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     },
   );
 
-  /** team:create — 新增人员 + 绑定基础技能标签（重名抛中文错误，两表同事务） */
+  /** team:create — 新增人员 + 绑定基础技能标签（重名抛中文错误，两表同事务）；成功后创建人员专属技能目录 */
   ipcMain.handle(
     IPC_TEAM.CREATE,
     async (_event, params: TeamMemberInput): Promise<{ member: TeamMemberListItem }> => {
-      return { member: createTeamMember(params) };
+      const member = createTeamMember(params);
+      // 生命周期钩子：新增人员 → 创建 roles/<昵称>/skills（失败仅告警，不回滚人员数据）
+      try {
+        await ensureMemberSkillsDir(member.nickname);
+      } catch (error) {
+        console.warn(`[role-skills] 新增人员后创建技能目录失败（不回滚）: ${member.nickname}, ${error instanceof Error ? error.message : String(error)}`);
+      }
+      return { member };
     },
   );
 
-  /** team:update — 修改人员（改名前查重；技能标签随新昵称迁移，全表无旧昵称孤儿行） */
+  /** team:update — 修改人员（改名前查重；技能标签随新昵称迁移，全表无旧昵称孤儿行）；改名时人员技能目录随迁 */
   ipcMain.handle(
     IPC_TEAM.UPDATE,
     async (_event, params: TeamMemberUpdateInput): Promise<{ member: TeamMemberListItem }> => {
-      return { member: updateTeamMember(params) };
+      const originalNickname = typeof params?.originalNickname === 'string' ? params.originalNickname.trim() : '';
+      const member = updateTeamMember(params);
+      // 生命周期钩子：改名 → roles/<旧昵称> 迁移为 roles/<新昵称>；未改名 → 仅确保目录存在
+      try {
+        if (originalNickname && originalNickname !== member.nickname) {
+          await renameMemberRoleDir(originalNickname, member.nickname);
+        } else {
+          await ensureMemberSkillsDir(member.nickname);
+        }
+      } catch (error) {
+        console.warn(`[role-skills] 修改人员后迁移技能目录失败（不回滚）: ${originalNickname} -> ${member.nickname}, ${error instanceof Error ? error.message : String(error)}`);
+      }
+      return { member };
     },
   );
 
-  /** team:delete — 删除人员及其全部基础技能标签（两表同事务） */
+  /** team:delete — 删除人员及其全部基础技能标签（两表同事务）；人员专属技能目录按“保留”策略处理 */
   ipcMain.handle(
     IPC_TEAM.DELETE,
-    async (_event, params: TeamDeleteParams): Promise<{ nickname: string }> => {
+    async (_event, params: TeamDeleteParams): Promise<{
+      nickname: string;
+      skillDir: string;
+      skillDirRetained: boolean;
+    }> => {
       const nickname = typeof params?.nickname === 'string' ? params.nickname : '';
-      return { nickname: deleteTeamMember(nickname) };
+      const deleted = deleteTeamMember(nickname);
+      // 生命周期钩子：删除人员不删除技能目录（沉淀资产不可逆；同名人员重建时自动复用）
+      const retained = retainMemberRoleDir(deleted);
+      return { nickname: deleted, skillDir: retained.dir, skillDirRetained: retained.retained };
+    },
+  );
+
+  /** team:member-skills — 人员专属沉淀技能清单（只读；roles/<昵称>/skills 扫描） */
+  ipcMain.handle(
+    IPC_TEAM.MEMBER_SKILLS,
+    async (_event, params?: { nickname?: string }): Promise<{ skills: RoleSkillSummary[] }> => {
+      const nickname = typeof params?.nickname === 'string' ? params.nickname.trim() : '';
+      if (!nickname) {
+        return { skills: [] };
+      }
+      return { skills: await listMemberRoleSkills(nickname) };
     },
   );
 
@@ -1574,6 +1643,156 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   ipcMain.handle(IPC_TEAM.SKILL_TAGS, async (): Promise<{ tags: string[] }> => {
     return { tags: [...BUILTIN_EXECUTOR_TASK_TAGS] };
   });
+
+  // ================================================================
+  // 记忆管理处理器（memory:* 五通道）
+  // - LIST / REFERENCES 走仓储只读查询：不得复用 queryMemoriesByIds（该函数会更新 last_queried_at）
+  // - RECORD / DELETE 复用仓储 recordMemories / deleteMemories，与编排者工具同一口径
+  // - 先 removeHandler 再 handle：mac activate 二次调用 registerIpcHandlers 时幂等
+  // ================================================================
+
+  const memoryChannels = [
+    IPC_MEMORY.LIST,
+    IPC_MEMORY.QUERY,
+    IPC_MEMORY.RECORD,
+    IPC_MEMORY.REFERENCES,
+    IPC_MEMORY.DELETE,
+  ] as const;
+  for (const channel of memoryChannels) {
+    ipcMain.removeHandler(channel);
+  }
+
+  /** memory:list — 记忆列表（类型/记忆ID或标题关键字/创建时间范围/创建时间排序/分页；纯只读） */
+  ipcMain.handle(
+    IPC_MEMORY.LIST,
+    async (_event, params?: MemoryListParams): Promise<MemoryListResult> => {
+      try {
+        return listMemoriesForAdmin(params ?? {});
+      } catch (error) {
+        return {
+          ok: false,
+          code: MEMORY_ERR.MEMORY_PERSIST_FAILED,
+          message: `记忆列表读取失败：${describeIpcError(error)}`,
+          records: [],
+          total: 0,
+          page: 1,
+          pageSize: MEMORY_ADMIN_DEFAULT_PAGE_SIZE,
+        };
+      }
+    },
+  );
+
+  /** memory:query — 按记忆ID查询（复用仓储；命中会更新最近查询时间并写读取日志，未命中进 missing_ids） */
+  ipcMain.handle(
+    IPC_MEMORY.QUERY,
+    async (_event, params?: { ids?: unknown }): Promise<MemoryQueryResult> => {
+      const ids = parseMemoryIdList(params?.ids);
+      if (!ids || ids.length === 0) {
+        return {
+          ok: false,
+          code: MEMORY_ERR.MEMORY_ARGUMENT_INVALID,
+          message: '记忆ID列表不能为空，且必须是正整数数组',
+          records: [],
+          missing_ids: [],
+        };
+      }
+      const outcome = queryMemoriesByIds(ids);
+      return {
+        ok: outcome.ok,
+        code: outcome.code,
+        message: outcome.message,
+        records: outcome.records,
+        missing_ids: outcome.missing_ids,
+      };
+    },
+  );
+
+  /** memory:record — 手动批量记录（整批 fail-fast；记忆ID由服务端预分配） */
+  ipcMain.handle(
+    IPC_MEMORY.RECORD,
+    async (_event, params?: { memories?: unknown }): Promise<MemoryRecordResult> => {
+      if (!params || !Array.isArray(params.memories)) {
+        return {
+          ok: false,
+          code: MEMORY_ERR.MEMORY_ARGUMENT_INVALID,
+          message: '参数 memories 必须是数组',
+          index: -1,
+          field: '',
+          records: [],
+        };
+      }
+      if (params.memories.length === 0) {
+        return {
+          ok: false,
+          code: MEMORY_ERR.MEMORY_ARGUMENT_INVALID,
+          message: '至少需要录入 1 条记忆',
+          index: -1,
+          field: '',
+          records: [],
+        };
+      }
+      const outcome = recordMemories(params.memories);
+      return {
+        ok: outcome.ok,
+        code: outcome.code,
+        message: outcome.message,
+        index: outcome.index,
+        field: outcome.field,
+        records: outcome.records,
+      };
+    },
+  );
+
+  /** memory:references — 删除前引用预览（纯只读；与 deleteMemories 的 referenced_by 同口径） */
+  ipcMain.handle(
+    IPC_MEMORY.REFERENCES,
+    async (_event, params?: { ids?: unknown }): Promise<MemoryReferencesResult> => {
+      const ids = parseMemoryIdList(params?.ids);
+      if (!ids || ids.length === 0) {
+        return {
+          ok: false,
+          code: MEMORY_ERR.MEMORY_ARGUMENT_INVALID,
+          message: '记忆ID列表不能为空，且必须是正整数数组',
+          items: [],
+        };
+      }
+      try {
+        return { ok: true, code: '', message: '', items: collectMemoryReferences(ids) };
+      } catch (error) {
+        return {
+          ok: false,
+          code: MEMORY_ERR.MEMORY_PERSIST_FAILED,
+          message: `读取记忆引用关系失败：${describeIpcError(error)}`,
+          items: [],
+        };
+      }
+    },
+  );
+
+  /** memory:delete — 删除记忆（物理删除；同一事务内清理其全部关联记录，回显删除前 referenced_by） */
+  ipcMain.handle(
+    IPC_MEMORY.DELETE,
+    async (_event, params?: { ids?: unknown }): Promise<MemoryDeleteResult> => {
+      const ids = parseMemoryIdList(params?.ids);
+      if (!ids || ids.length === 0) {
+        return {
+          ok: false,
+          code: MEMORY_ERR.MEMORY_ARGUMENT_INVALID,
+          message: '记忆ID列表不能为空，且必须是正整数数组',
+          items: [],
+          deletedIds: [],
+        };
+      }
+      const outcome = deleteMemories(ids);
+      return {
+        ok: outcome.ok,
+        code: outcome.code,
+        message: outcome.message,
+        items: outcome.items,
+        deletedIds: outcome.deletedIds,
+      };
+    },
+  );
 
   // ================================================================
   // 动态工具处理器（tools:dyn-reload / tools:dyn-list 两通道；内置3工具锁定）

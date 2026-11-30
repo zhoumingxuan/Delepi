@@ -7,9 +7,8 @@ import { fsList } from '@/main/tools/fs-list';
 import { fsStat } from '@/main/tools/fs-stat';
 import { fsAppendText } from '@/main/tools/fs-append-text';
 import { scriptTool } from '@/main/tools/script-tool';
-import { skillQuery } from '@/main/tools/skill-query';
+import { executorSkillQuery } from '@/main/tools/skill-query';
 import type { ToolRuntimeContext } from '@/main/tools/runtime-context';
-import { listSkillTags } from '@/main/modules/skill-system/skill-registry';
 
 function getShellLabel(): string {
     if (process.platform === 'win32') return 'Windows PowerShell';
@@ -77,6 +76,7 @@ function buildFsSearchDescription(): string {
     - **内容搜索仅支持【纯文本文件搜索】，会跳过二进制文件与不可读文件（如:PDF,Word,Excel文件等)，不要据此判定这些文件不含目标文本。**
     **必须注意**
     - a.目录搜索仅在 depth 限定的层级内遍历子目录；file_path 搜索只针对该文件，不受 depth 影响；返回的 file_path 均为绝对路径，命中位置均以完整原始行为准。
+    - b.**尽可能少用遍历**：对某个目录结构未知的情况下，必须先搜索目录，排除不符合条件的目录，然后再进一步进行关键字搜索。
     `;
 }
 
@@ -172,7 +172,8 @@ export function buildScriptToolParameters(): Record<string, unknown> {
 function buildSkillQueryDescription(): string {
     return `
     - 【高优先级】
-    - 依据【技能标签】查询可使用的技能
+    - 依据【基础技能清单】和【人员扩展技能清单】读取技能
+    - **注意：不同技能类型需匹配对应的技能名称，不然会找不到**
     `;
 }
 
@@ -461,26 +462,26 @@ export const EXECUTOR_TOOLS = {
     query_skill: {
         config: {
             name: 'query_skill',
-            displayName: '技能内容查询',
+            displayName: '技能查询',
             buildDescription: buildSkillQueryDescription(),
         },
         parameters: {
             type: 'object',
             properties: {
-                skill_tag: {
-                    type: 'array',
-                    items: {
-                        type: 'string',
-                        enum: listSkillTags('executor'),
-                    },
-                    description:
-                        '技能标签，枚举值，多选',
+                skill_scope: {
+                    type: 'string',
+                    enum: ['基础技能', '扩展技能'],
+                    description: '技能类型，枚举值，单选',
+                },
+                skill_name: {
+                    type: 'string',
+                    description: '技能名称',
                 },
             },
-            required: ['skill_tag'],
+            required: ['skill_scope', 'skill_name'],
             additionalProperties: false,
         },
         execute: (input: unknown, context: ToolRuntimeContext) =>
-            skillQuery(input, context, 'executor'),
+            executorSkillQuery(input, context),
     },
 }

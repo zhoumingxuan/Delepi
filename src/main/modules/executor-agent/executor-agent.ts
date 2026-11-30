@@ -22,7 +22,7 @@ import { initAdapterWithFallback, warnCodingPlanMismatch } from '../llm/adapters
 import type { ProtocolAdapter, AdapterInitConfig } from '../llm/adapters/protocol-adapter';
 import { isModelApiAbortError } from '../llm/model-retry';
 import { buildRuntimeAssistantMessage } from './runtime-assistant-message';
-import { buildExecutorSystemPrompt } from './executor-system-prompt';
+import { buildExecutorSystemPrompt, ensureExecutorSystemPromptDirectories } from './executor-system-prompt';
 import { createExecutorContextCompressionRunner } from './executor-context-compression';
 import {
   SCRIPTS_TOOLS_DIR,
@@ -59,6 +59,7 @@ import {
 } from '../../utils/index';
 import { formatCurrentDateTime } from '../../utils/helper';
 import { getTeamMemberByNickname } from '../../db';
+import { buildExecutorSkillInventorySection, resolveMemberSkillsDir } from '../skill-system/role-skills';
 import {
   resolveExecutorToolProgressDisplayName,
   EXECUTOR_DELIVERY_TYPE_SET,
@@ -81,6 +82,7 @@ import {
   copyFileToOutputDir,
   copyFilesToOutputDir,
 } from '../../utils/storage-output';
+import { resolveConversationDir } from '../../utils/storage-paths';
 import {
   appendExecutionLogToolCall,
   attachExecutionLogPathToResult,
@@ -1093,7 +1095,7 @@ function buildMemberSkillPrioritySection(skillTags: string[]): string {
   }
 
   return `
-# 【优先使用的技能清单】
+# 【优先使用的基础技能清单】
 \`\`\`
 ${skillTags.map((tag) => `- ${tag}`).join('\n')}
 \`\`\`
@@ -1104,6 +1106,7 @@ ${skillTags.map((tag) => `- ${tag}`).join('\n')}
 type MemberInjectionParts = {
   profileText: string;
   skillSectionText: string;
+  skillTags: string[];
 };
 
 /**
@@ -1116,7 +1119,7 @@ type MemberInjectionParts = {
 function buildMemberInjectionText(memberNickname: string): MemberInjectionParts {
   const nickname = normalizeString(memberNickname);
   if (!nickname) {
-    return { profileText: '', skillSectionText: '' };
+    return { profileText: '', skillSectionText: '', skillTags: [] };
   }
 
   let profession = '';
@@ -1135,6 +1138,7 @@ function buildMemberInjectionText(memberNickname: string): MemberInjectionParts 
   return {
     profileText: buildMemberProfileSection(nickname, profession),
     skillSectionText: buildMemberSkillPrioritySection(skillTags),
+    skillTags,
   };
 }
 
@@ -1183,6 +1187,12 @@ export async function runDelegatedTask(
 
   // 人员与技能注入（member_nickname 缺失或为空白 → 两段注入文本均为空串：不注入、不报错、不改走失败路径）
   const memberInjection = buildMemberInjectionText(parsedInput.memberNickname);
+  // 人员专属技能库注入：技能目录绝对路径（规则章节消费）+ 技能清单章节（系统提示词消费）；
+  // 读取失败按空清单降级，绝不阻断委派任务（role-skills 层内部已 try/catch）。
+  const memberRoleSkillsInjection = await buildExecutorSkillInventorySection(
+    parsedInput.memberNickname,
+    memberInjection.skillTags,
+  );
 
   // 构建工具上下文
   const toolContext: Partial<ToolRuntimeContext> = {
@@ -1190,6 +1200,8 @@ export async function runDelegatedTask(
     conversationId: options.conversationId,
     signal: options.signal,
     jobList,
+    // 人员专属技能库定位键：技能查询工具仅从上下文读取人员昵称，模型无法跨人员读取
+    memberNickname: parsedInput.memberNickname,
   };
 
   // 获取工具定义
@@ -1223,16 +1235,27 @@ export async function runDelegatedTask(
     finalOutputDir: options.finalOutputDir,
     runDir: toolContext.runDir,
   });
+  // 目录即建：构建系统提示词前确保会话目录 / 人员专属技能库 / script-tools 历史工具库真实存在，
+  // 三处路径均为确定值并随后无条件注入提示词（不再以缺省或空白跳过）。
+  const sessionDirectory = normalizeString(toolContext.runDir) || resolveConversationDir(options.conversationId);
+  const memberSkillsDir = resolveMemberSkillsDir(parsedInput.memberNickname);
+  await ensureExecutorSystemPromptDirectories({
+    sessionDirectory,
+    memberSkillsDir,
+    scriptsToolsDir: SCRIPTS_TOOLS_DIR,
+  });
+
   const initialMessages: RuntimeMessage[] = [
     {
       role: 'system',
       content: buildExecutorSystemPrompt({
         deliveryType,
-        sessionDirectoryText: toolContext.runDir
-          ? `当前对话目录：${toolContext.runDir}`
-          : undefined,
-        // 经验库根目录绝对路径注入（8.1 章节文案 {SCRIPTS_TOOLS_DIR} 占位消费点）
+        sessionDirectoryText: `当前对话目录：${sessionDirectory}`,
+        // 经验库根目录绝对路径注入（历史经验工具库说明行消费点）
         scriptsToolsDirText: SCRIPTS_TOOLS_DIR,
+        // 人员专属技能库绝对路径 + 清单章节注入（扩展技能构建/维护规则章节与清单章节消费点）
+        memberSkillsDirText: memberSkillsDir,
+        memberRoleSkillsSectionText: memberRoleSkillsInjection.sectionText,
         currentPid: process.pid,
         memberProfileText: memberInjection.profileText,
         memberSkillSectionText: memberInjection.skillSectionText,

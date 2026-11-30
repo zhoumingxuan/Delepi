@@ -2,7 +2,7 @@
  * TeamManagementTab — 人员管理 Tab 组件（成员增删改查 + 基础技能标签绑定）
  *
  * 功能：
- * - 成员表格：人员昵称 / 角色类型 / 职业 / 职责 / 多任务并行 / 启用状态 / 基础技能标签 / 操作
+ * - 成员表格：人员昵称 / 角色类型 / 职业 / 职责 / 多任务并行 / 启用状态 / 基础技能标签 / 沉淀技能 / 操作
  * - 关键字过滤：按「人员昵称」或「职业」模糊匹配（主进程参数化 LIKE，服务端过滤）
  * - 新增/编辑弹框：antd Modal 承载表单，昵称、角色类型（中文单选）、职业、职责、
  *   多任务并行开关、启用状态开关、基础技能标签多选（选项=主进程固定返回的内置基础技能集合）
@@ -63,13 +63,26 @@ interface TeamMemberPayload {
   skillTags: string[];
 }
 
-/** 人员管理 IPC 局部类型（preload 已暴露 team 五方法） */
+/** 人员专属沉淀技能清单条目（与主进程 RoleSkillSummary 字段一一对应） */
+interface MemberRoleSkillItem {
+  /** 技能目录名（skill.yaml 所在目录名） */
+  dirName: string;
+  /** 技能名称（skill.yaml 的 name） */
+  name: string;
+  /** 适用条件（skill.yaml 的 applicable_conditions） */
+  applicableConditions: string;
+  /** 技能目录绝对路径 */
+  skillDir: string;
+}
+
+/** 人员管理 IPC 局部类型（preload 已暴露 team 六方法） */
 interface TeamApi {
   list: () => Promise<{ members: TeamMemberListItem[] }>;
   create: (params: TeamMemberPayload) => Promise<{ member: TeamMemberListItem }>;
   update: (params: TeamMemberPayload & { originalNickname: string }) => Promise<{ member: TeamMemberListItem }>;
   delete: (params: { nickname: string }) => Promise<{ nickname: string }>;
   listSkillTags: () => Promise<{ tags: string[] }>;
+  listMemberSkills: (nickname: string) => Promise<{ skills: MemberRoleSkillItem[] }>;
 }
 
 /** 角色类型选项（文案与主进程 TEAM_MEMBER_ROLE_TYPE_LABELS 同源：1=执行者/2=审核者/3=研究者/4=实验员/5=设计师） */
@@ -169,6 +182,12 @@ export function TeamManagementTab(): ReactElement {
   const [formEnabled, setFormEnabled] = useState(true);
   const [formSkillTags, setFormSkillTags] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
+
+  /** 人员专属沉淀技能预览弹框（只读：技能名称 / 适用条件 / 目录名） */
+  const [skillPreviewOpen, setSkillPreviewOpen] = useState(false);
+  const [skillPreviewMember, setSkillPreviewMember] = useState('');
+  const [skillPreviewSkills, setSkillPreviewSkills] = useState<MemberRoleSkillItem[]>([]);
+  const [skillPreviewLoading, setSkillPreviewLoading] = useState(false);
 
   const loadMembers = useCallback(
     async () => {
@@ -310,6 +329,29 @@ export function TeamManagementTab(): ReactElement {
       }
     },
     [teamApi, antdMessage, loadMembers],
+  );
+
+  /** 打开人员专属沉淀技能预览（只读；主进程实时扫描 roles/<昵称>/skills） */
+  const openSkillPreview = useCallback(
+    async (record: TeamMemberListItem) => {
+      if (!teamApi) {
+        antdMessage.error('人员管理接口不可用，请重启应用后重试');
+        return;
+      }
+      setSkillPreviewMember(record.nickname);
+      setSkillPreviewSkills([]);
+      setSkillPreviewOpen(true);
+      setSkillPreviewLoading(true);
+      try {
+        const result = await teamApi.listMemberSkills(record.nickname);
+        setSkillPreviewSkills(Array.isArray(result?.skills) ? result.skills : []);
+      } catch (error) {
+        antdMessage.error(`加载沉淀技能失败：${toReadableError(error, '未知错误')}`);
+      } finally {
+        setSkillPreviewLoading(false);
+      }
+    },
+    [teamApi, antdMessage],
   );
 
   const handleSave = useCallback(async () => {
@@ -455,6 +497,18 @@ export function TeamManagementTab(): ReactElement {
           ),
       },
       {
+        // 沉淀技能：只读入口，弹框展示该人员 roles/<昵称>/skills 下的技能名称与适用条件
+        title: '沉淀技能',
+        key: 'roleSkills',
+        width: 96,
+        align: 'center',
+        render: (_value: unknown, record: TeamMemberListItem) => (
+          <Button type="link" size="small" onClick={() => void openSkillPreview(record)}>
+            查看
+          </Button>
+        ),
+      },
+      {
         title: '操作',
         key: 'actions',
         fixed: 'right',
@@ -471,7 +525,7 @@ export function TeamManagementTab(): ReactElement {
         ),
       },
     ],
-    [startEdit, confirmDelete, toggleMemberEnabled],
+    [startEdit, confirmDelete, toggleMemberEnabled, openSkillPreview],
   );
 
   return (
@@ -508,7 +562,7 @@ export function TeamManagementTab(): ReactElement {
         columns={columns}
         dataSource={members}
         pagination={false}
-        scroll={{ x: 1128, y: TABLE_BODY_MAX_HEIGHT }}
+        scroll={{ x: 1224, y: TABLE_BODY_MAX_HEIGHT }}
         rootClassName={TABLE_ROOT_CLASS_NAME}
         style={{ marginTop: 12 }}
         locale={{
@@ -621,6 +675,48 @@ export function TeamManagementTab(): ReactElement {
             />
           </Flex>
         </Flex>
+      </Modal>
+
+      <Modal
+        open={skillPreviewOpen}
+        title={`人员专属技能：${skillPreviewMember}`}
+        onCancel={() => setSkillPreviewOpen(false)}
+        width={640}
+        footer={
+          <Flex justify="flex-end">
+            <Button onClick={() => setSkillPreviewOpen(false)}>关闭</Button>
+          </Flex>
+        }
+      >
+        {skillPreviewLoading ? (
+          <div style={{ padding: '32px 0', textAlign: 'center', color: token.colorTextSecondary }}>
+            加载中…
+          </div>
+        ) : skillPreviewSkills.length === 0 ? (
+          <div style={{ padding: '32px 0', textAlign: 'center', color: token.colorTextSecondary }}>
+            该人员暂无沉淀技能
+          </div>
+        ) : (
+          <Flex vertical gap={12}>
+            {skillPreviewSkills.map((skill) => (
+              <div
+                key={skill.dirName}
+                style={{ padding: 12, border: `1px solid ${token.colorBorderSecondary}`, borderRadius: 6 }}
+              >
+                <Typography.Text strong>{skill.name}</Typography.Text>
+                <Typography.Paragraph
+                  type="secondary"
+                  style={{ fontSize: 12, margin: '2px 0 0' }}
+                >
+                  {skill.applicableConditions}
+                </Typography.Paragraph>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  技能目录：{skill.dirName}
+                </Typography.Text>
+              </div>
+            ))}
+          </Flex>
+        )}
       </Modal>
     </div>
   );

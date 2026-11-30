@@ -9,6 +9,7 @@ import { app } from 'electron';
 import {
   BIN_DIR_NAME,
   CONVERSATIONS_DIR_NAME,
+  MEMORY_READ_LOG_DIR_NAME,
   OUTPUT_DIR_NAME,
   UPLOADS_DIR_NAME,
 } from '../constants';
@@ -33,6 +34,11 @@ export function resolveConversationsRootDir(): string {
 /** 独立输出文件根目录（写死，不可配置） */
 export function resolveOutputRootDir(): string {
   return path.join(resolveClientBinDir(), OUTPUT_DIR_NAME);
+}
+
+/** 记忆读取日志目录（查询记录 JSONL；文件名 memory-read-YYYY-MM-DD.jsonl，按读取日分文件） */
+export function resolveMemoryReadLogDir(): string {
+  return path.join(resolveClientBinDir(), MEMORY_READ_LOG_DIR_NAME);
 }
 
 /** 按年月分隔的输出目录 */

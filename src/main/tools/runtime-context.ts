@@ -28,6 +28,8 @@ export interface ToolRuntimeContext {
   /** 值守指令上下文（run 实例私有对象）；值守注入链路随 run 传入 send_email 执行体，
    * 本地 chat:send 路径恒为 undefined（无指令上下文，In-Reply-To 不补全，行为不变） */
   watchCommandContext?: WatchCommandContext;
+  /** 当前执行人员昵称（委派组装期由 runDelegatedTask 注入；技能查询工具据此定位人员专属技能库） */
+  memberNickname?: string;
 }
 
 export function normalizeOptionalString(value: unknown): string | undefined {

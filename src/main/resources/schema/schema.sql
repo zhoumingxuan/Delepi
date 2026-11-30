@@ -1,7 +1,7 @@
 -- ============================================================================
 -- SQLite 数据库 Schema
 -- 自动生成，请勿手动编辑
--- 包含 7 张表和 5 条索引，全部使用 IF NOT EXISTS
+-- 包含 8 张表和 7 条索引，全部使用 IF NOT EXISTS
 -- 本文件为开发参考镜像，运行时以 src/main/db/sqlite-adapter.ts 内联 SCHEMA_SQL 为准（打包生效=内联版）
 -- ============================================================================
 
@@ -97,6 +97,35 @@ CREATE TABLE IF NOT EXISTS team_member_skills (
 );
 
 -- ============================================================================
+-- 8. 记忆表（编排者记忆系统）
+-- id 为记忆ID：由 settings 表游标批量预分配的整数（INTEGER PRIMARY KEY，单调递增，删除后不复用）
+-- 关联记忆不在本表存储：见 memory_relations（来源记忆ID + 被关联记忆ID）
+-- applicable_scenes 为「适用场景」：记录时必填的非空文本（长度上限由仓储层校验）
+-- created_at / last_queried_at 为本地时区定宽字符串 "YYYY-MM-DD HH:mm:ss"（字典序即时间序）
+-- last_queried_at 允许为空：活跃记忆排序以 COALESCE(last_queried_at, created_at) 兜底
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS memories (
+    id INTEGER PRIMARY KEY,
+    type TEXT NOT NULL CHECK (type IN ('知识', '沉淀经验')),
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    applicable_scenes TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_queried_at TEXT
+);
+
+-- ============================================================================
+-- 9. 记忆关联表（记忆间关联关系；按 memory_id 一次取回其全部关联记忆）
+-- 不设外键：删除记忆时由仓储在同一事务内清理该记忆作为来源与目标的全部关联记录
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS memory_relations (
+    memory_id INTEGER NOT NULL,
+    related_memory_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (memory_id, related_memory_id)
+);
+
+-- ============================================================================
 -- 索引
 -- ============================================================================
 CREATE INDEX IF NOT EXISTS idx_conversations_updated_at ON conversations(updated_at DESC, created_at DESC);
@@ -104,3 +133,6 @@ CREATE INDEX IF NOT EXISTS idx_messages_conversation_seq ON messages(conversatio
 CREATE INDEX IF NOT EXISTS idx_context_compressions_conversation_max_seq ON context_compressions(conversation_id, max_message_seq DESC);
 CREATE INDEX IF NOT EXISTS idx_context_compressions_conversation_status ON context_compressions(conversation_id, status);
 CREATE INDEX IF NOT EXISTS idx_conversation_tags_conversation ON conversation_tags(conversation_id);
+CREATE INDEX IF NOT EXISTS idx_memories_active ON memories(COALESCE(last_queried_at, created_at) DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_memories_created_at ON memories(created_at);
+CREATE INDEX IF NOT EXISTS idx_memory_relations_related ON memory_relations(related_memory_id);
