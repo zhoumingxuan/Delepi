@@ -237,24 +237,26 @@ export function resolveNewConversationProfile(): ModelProfile | null {
 }
 
 /**
- * 新建对话前置检查结果（conv:create-precheck 返回）：全局变量为空时需用户选择方案。
+ * 新建对话前置检查结果（conv:create-precheck 返回）：无可用默认方案时需用户选择方案。
  */
 export interface NewConversationCreatePrecheck {
-  /** true=全局变量为空，需用户选择方案；false=保持现状直接创建 */
+  /** true=无可用默认方案（变量为空 / 变量所指方案已不存在），需用户选择方案；false=按最近选择的方案直接创建 */
   needsProfileSelection: boolean;
   /** 当前全部模型配置方案（供弹框选择） */
   profiles: ModelProfile[];
 }
 
 /**
- * 新建对话前置检查（仅新建对话入口调用）：
- * - 「最近选择的配置方案 ID」全局变量为空 → 需用户从现有方案中选择（返回当前方案列表）；
- * - 全局变量已有值 → 无需选择（保持现状，按 createUnboundConversation 创建）。
+ * 新建对话前置检查（新建对话两个入口共用：新建会话按钮 / 无会话直接发送）：
+ * - 无可用默认方案（「最近选择的配置方案 ID」为空，或该变量所指方案已不在 modelProfiles 中）
+ *   → 需用户从现有方案中选择（返回当前方案列表）；
+ * - 默认方案可用（变量有值且方案仍存在）→ 无需选择（按 createUnboundConversation 创建）。
+ * 判定与 resolveNewConversationProfile 同源：避免悬空变量被当成已有默认方案。
  * 只读：不写全局变量、不写库。
  */
 export function inspectNewConversationDefault(): NewConversationCreatePrecheck {
   return {
-    needsProfileSelection: getRecentSelectedProfileId() === '',
+    needsProfileSelection: resolveNewConversationProfile() === null,
     profiles: configManager.getSettings().modelProfiles,
   };
 }

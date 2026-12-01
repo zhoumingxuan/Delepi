@@ -71,6 +71,15 @@ type ConversationReadinessApi = {
   getConversationReadiness?: (params?: { conversationId?: string }) => Promise<ConversationModelReadiness>;
 };
 
+/**
+ * 新建对话方案决策结果（无会话直发 与 新建会话按钮 共用同一套决策）：
+ * - default：按主进程「最近选择的配置方案 ID」创建（该变量有值且所指方案仍存在）；
+ * - profile：用户本次在方案选择弹框中显式选择的方案。
+ */
+type NewConversationProfileChoice =
+  | { kind: 'default' }
+  | { kind: 'profile'; profileId: string };
+
 export function ChatShell() {
   const screens = useMemo(() => ({ lg: true }), []); // 适配原 Grid.useBreakpoint 简化为桌面端
   const { token } = theme.useToken();
@@ -179,9 +188,12 @@ const [configDrawerActiveTab, setConfigDrawerActiveTab] = useState<'model' | 'py
 const [showConfigCheckModal, setShowConfigCheckModal] = useState(false);
 const [configCheckMissingItems, setConfigCheckMissingItems] = useState<ConfigMissingItem[]>([]);
 const [cleanupOpen, setCleanupOpen] = useState(false);
-  // 新建对话方案选择弹框：仅当主进程「最近选择的配置方案 ID」全局变量为空时打开
+  // 新建对话方案选择弹框：主进程判定「无可用默认方案（变量为空或所指方案已不存在）」时打开；
+  //   发起方 = 无会话直发 与 新建会话按钮（同一套决策）
   const [newChatProfileModalOpen, setNewChatProfileModalOpen] = useState(false);
   const [newChatProfiles, setNewChatProfiles] = useState<ModelProfile[]>([]);
+  // 方案选择弹框 → 发起决策一侧的桥：确认/取消时以所选方案 ID 或 null 收口（同一时刻至多一个等待方）
+  const profileChoiceResolverRef = useRef<((profileId: string | null) => void) | null>(null);
 
 
 const { check } = useConfigReadiness({ config });
@@ -370,6 +382,53 @@ const { check } = useConfigReadiness({ config });
     setSettingsOpen(true);
   }, []);
 
+  // ============================================================
+  // 新建对话方案决策（唯一决策点）：无会话直发 与 新建会话按钮 共用
+  //   默认方案解析（主进程 conv:create-precheck） → 需要时弹框选择 → 一个方案都没有时打开右侧配置面板
+  // ============================================================
+  /** 打开方案选择弹框并等待用户选择：选中 → 方案 ID；取消 → null（不预选、不选首个方案） */
+  const requestProfileSelection = useCallback((profiles: ModelProfile[]): Promise<string | null> => {
+    const previousResolver = profileChoiceResolverRef.current;
+    setNewChatProfiles(profiles);
+    setNewChatProfileModalOpen(true);
+    return new Promise<string | null>((resolve) => {
+      profileChoiceResolverRef.current = resolve;
+      if (previousResolver) {
+        // 同一时刻只允许一个选择请求在等：先前等待方按「取消」收口，避免其调用方永久悬挂
+        previousResolver(null);
+      }
+    });
+  }, []);
+
+  /**
+   * 返回 null = 本次不创建会话（用户取消 / 一个方案都没有 / 决策取回失败），调用方必须显式中止；
+   * 不做任何兜底：不回落全局激活方案、不选首个方案、不自动创建默认方案。
+   */
+  const resolveNewConversationProfileChoice = useCallback(async (): Promise<NewConversationProfileChoice | null> => {
+    const precheck = await prepareNewConversation();
+    if (!precheck) {
+      // 前置检查取回失败（IPC 异常）：prepareNewConversation 内已提示，此处显式失败中止
+      return null;
+    }
+    if (precheck.profiles.length === 0) {
+      // 态三：一个模型配置方案都没有 → 打开右侧配置抽屉并切到模型配置页，不创建会话、不发送
+      messageApi.warning('请先新建模型配置方案');
+      setConfigDrawerActiveTab('model');
+      setSettingsOpen(true);
+      return null;
+    }
+    if (!precheck.needsProfileSelection) {
+      // 态一：最近选择的方案变量有值且该方案仍存在 → 直接按该方案创建，不弹任何提示与选择框
+      return { kind: 'default' };
+    }
+    // 态二：变量为空或所指方案已被删除，但方案列表非空 → 弹框让用户选择；取消则中止
+    const selectedProfileId = await requestProfileSelection(precheck.profiles);
+    if (selectedProfileId === null) {
+      return null;
+    }
+    return { kind: 'profile', profileId: selectedProfileId };
+  }, [messageApi, prepareNewConversation, requestProfileSelection]);
+
   // 模型配置就绪不参与按钮禁用判定：发送前置守卫在 handleSend 内以「会话绑定方案」权威判定，
   // 未就绪时弹窗显式失败（不按全局运行时键置灰，避免会话绑定方案非全局激活时误判为不可发送）。
   const canSend =
@@ -409,15 +468,6 @@ const { check } = useConfigReadiness({ config });
       abortChat(targetConversationId);
       return;
     }
-    // ── 模型配置就绪守卫：解析源 = 目标会话绑定的模型配置方案（与 chat:send 运行期同一函数） ──
-    //    无方案 / 方案不完整 / 解析取回失败 → 弹窗显式失败；不回落全局激活方案、不选首个方案。
-    const sendReadiness = await fetchConversationReadiness(targetConversationId);
-    const readinessResult = check(sendReadiness);
-    if (!readinessResult.isReady) {
-      setConfigCheckMissingItems(readinessResult.missingItems);
-      setShowConfigCheckModal(true);
-      return;
-    }
     // ── 场景c：文件上传中 → 明确提示（原为 canSend=false 静默 return）──
     if (fileSavingCount > 0 || pendingFiles.some((f) => f.uploadStatus === 'saving')) {
       messageApi.warning('文件上传中，请稍候再发送');
@@ -425,8 +475,8 @@ const { check } = useConfigReadiness({ config });
     }
     // ：queued 重发不做 canSend 渲染闭包判定——canSend 基于当前会话/当前
     //   输入框计算，与重发目标（暂存快照）无关；其内容非空性由暂存前提保证（暂存仅发生
-    //   在 canSend=true 的发送尝试上），showCancel/上传中/配置守卫已在上方对 queued
-    //   逐项生效，重发仍通过全部现有发送守卫
+    //   在 canSend=true 的发送尝试上），showCancel/上传中已在上方对 queued 逐项生效，
+    //   方案决策与就绪守卫在下方（与正常发送同一顺序）逐项生效，重发仍通过全部现有发送守卫
     if (!queued && !canSend) return;
     // 防重入（按会话隔离，双击/回车连击）：同会话在途则拦截；无会话 id（null→创建会话流程）在途时保持原全局拦截语义
     // ：flightKey 直接复用进入时捕获的 targetConversationId（与守卫/发送同源，杜绝二次读取状态漂移）
@@ -448,8 +498,36 @@ const { check } = useConfigReadiness({ config });
     }
     sendInFlightConversationIdsRef.current.add(flightKey);
     try {
-// 目标会话解析结果提升到 try 顶部（无发送时建会话/补传分支）
-      const resolvedConversationId = targetConversationId;
+      // ── 无会话直发：与「新建会话」按钮共用同一套新建对话方案决策（默认解析 → 需要时弹框 → 无方案开右侧面板）──
+      //    choice=null（用户取消 / 无任何方案 / 决策取回失败）→ 显式中止发送：不创建会话、不发送，输入与附件均未清空
+      let resolvedConversationId = targetConversationId;
+      let createdConversationForSend = false;
+      if (resolvedConversationId === null) {
+        const choice = await resolveNewConversationProfileChoice();
+        if (!choice) {
+          return;
+        }
+        const createdConversation = choice.kind === 'profile'
+          ? await createConversation(choice.profileId)
+          : await createConversation();
+        if (!createdConversation) {
+          // 创建在途去重命中或创建失败（失败已在 createConversation 内提示）：本次不发送，输入与附件保留
+          messageApi.warning('会话创建未完成，本次未发送');
+          return;
+        }
+        resolvedConversationId = createdConversation.id;
+        createdConversationForSend = true;
+      }
+      // ── 模型配置就绪守卫：解析源 = 目标会话（已有会话 / 本次新建会话）绑定的模型配置方案 ──
+      //    每次发送现取（不吃 conversationReadiness 缓存）；无方案 / 方案不完整 / 解析取回失败 → 弹窗显式失败，
+      //    不回落全局激活方案、不选首个方案。
+      const sendReadiness = await fetchConversationReadiness(resolvedConversationId);
+      const readinessResult = check(sendReadiness);
+      if (!readinessResult.isReady) {
+        setConfigCheckMissingItems(readinessResult.missingItems);
+        setShowConfigCheckModal(true);
+        return;
+      }
       const readyItems = pendingFiles.filter((i) => i.uploadStatus === 'ready' && i.uploadedFile);
       const errorItems = pendingFiles.filter((i) => i.uploadStatus === 'error');
 // ── 场景d：上传失败文件 → 明确提示，不随消息发送 ──
@@ -466,7 +544,12 @@ const { check } = useConfigReadiness({ config });
       // 发送即清空输入框附件（clearLocalOnly 仅清本地 state，不触发 file:delete，保留磁盘文件）
       clearLocalOnly();
       setInputValue('');
-// 第三参显式传入已解析的目标会话 ID（进入时捕获值；发送流程不建会话/不补传）——
+      if (createdConversationForSend) {
+        // 本次发送已消费输入文本：清掉「无会话态」草稿快照（无会话直发创建会话时，会话切换边界会把
+        //   当时的输入文本记为该态草稿），避免之后删除该会话时已发送文本被恢复回输入框
+        draftsRef.current.delete(null);
+      }
+// 第三参显式传入已解析的目标会话 ID（已有会话=进入时捕获值；无会话直发=本次方案决策新建的会话 id）——
       //   sendMessage 内部五重守卫与 IPC 投递均按该 ID 判定/路由，不再依赖 await 后的 conversationIdRef.current
 // 发送文本统一取 sendText（queued 重发=原文本快照，正常= inputValue 不变）
       const sent = await sendMessage(sendText, attachments, resolvedConversationId);
@@ -495,6 +578,8 @@ const { check } = useConfigReadiness({ config });
     canSend,
     abortChat,
     sendMessage,
+    createConversation,
+    resolveNewConversationProfileChoice,
     inputValue,
     pendingFiles,
     clearLocalOnly,
@@ -529,41 +614,49 @@ const { check } = useConfigReadiness({ config });
     });
   }, [onCancelPendingSettleReissue]);
 
-  // 新建对话入口：先做前置检查——全局变量为空 → 弹框选择方案；非空 → 保持现状直接创建
+  // 新建对话入口：与无会话直发共用同一套方案决策（默认解析 → 需要时弹框 → 无任何方案打开右侧配置面板）
   const newChatPrecheckInFlightRef = useRef(false);
   const handleNewChat = useCallback(async () => {
     if (newChatPrecheckInFlightRef.current) {
-      return; // 前置检查在途去重（防连击重复弹框/重复创建）
+      return; // 决策在途去重（防连击重复弹框/重复创建）
     }
     newChatPrecheckInFlightRef.current = true;
     try {
-      const precheck = await prepareNewConversation();
-      if (!precheck) {
+      const choice = await resolveNewConversationProfileChoice();
+      if (!choice) {
         return;
       }
-      if (precheck.needsProfileSelection) {
-        setNewChatProfiles(precheck.profiles);
-        setNewChatProfileModalOpen(true);
+      if (choice.kind === 'profile') {
+        await createConversation(choice.profileId);
         return;
       }
       await createConversation();
     } finally {
       newChatPrecheckInFlightRef.current = false;
     }
-  }, [createConversation, prepareNewConversation]);
+  }, [createConversation, resolveNewConversationProfileChoice]);
 
-  // 弹框确认：以所选方案创建对话（主进程校验方案存在 → 创建绑定该方案的对话 → 写入全局变量）
-  const handleNewChatProfileConfirm = useCallback(
-    async (profileId: string) => {
-      setNewChatProfileModalOpen(false);
-      await createConversation(profileId);
-    },
-    [createConversation],
-  );
+  // 弹框确认：把所选方案交给发起决策的一侧（无会话直发 / 新建会话），由其按既有通道创建对话
+  //   （主进程校验方案存在 → 创建绑定该方案的对话 → 写入「最近选择的配置方案 ID」）
+  const handleNewChatProfileConfirm = useCallback((profileId: string) => {
+    setNewChatProfileModalOpen(false);
+    const settle = profileChoiceResolverRef.current;
+    if (!settle) {
+      return;
+    }
+    profileChoiceResolverRef.current = null;
+    settle(profileId);
+  }, []);
 
-  // 弹框取消：仅关闭，不创建对话、不写入全局变量
+  // 弹框取消：仅关闭弹框并以「未选择」收口，不创建对话、不写入全局变量、不发送
   const handleNewChatProfileCancel = useCallback(() => {
     setNewChatProfileModalOpen(false);
+    const settle = profileChoiceResolverRef.current;
+    if (!settle) {
+      return;
+    }
+    profileChoiceResolverRef.current = null;
+    settle(null);
   }, []);
 
   // ：发送被拦截时的用户反馈回调（SenderBox 内 300ms 节流后调用）——
