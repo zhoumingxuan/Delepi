@@ -237,6 +237,20 @@ const { check } = useConfigReadiness({ config });
     };
   }, [conversationId, config, fetchConversationReadiness]);
   /**
+   * 方案绑定发生变更（切换 / 新建并切换 / 删除后置空）后重新拉取就绪视图。
+   * 绑定是会话级写入，不改变全局 config、也不改变 conversationId，因此上面那个 effect 不会重跑；
+   * 缺了这一步，切换成功后 conversationReadiness 仍停在旧判定（无方案），
+   * 抽屉会被关闭守卫永久锁死、界面也继续显示「未选择方案」。
+   */
+  const refreshConversationReadiness = useCallback(async () => {
+    const readiness = await fetchConversationReadiness(conversationId);
+    setConversationReadiness(readiness);
+  }, [conversationId, fetchConversationReadiness]);
+  const handleProfileBindingChanged = useCallback(() => {
+    void refreshConversationReadiness();
+  }, [refreshConversationReadiness]);
+
+  /**
    * 配置抽屉关闭守卫口径：无会话上下文或就绪视图尚未取回时不阻断界面操作；
    * 发送侧守卫始终以 handleSend 内的权威解析结果判定，绝不依赖该缓存值。
    */
@@ -418,10 +432,10 @@ const { check } = useConfigReadiness({ config });
       return null;
     }
     if (!precheck.needsProfileSelection) {
-      // 态一：主进程三级判定已解析到默认方案（最近选择变量 / 仅一个方案 / 面板已选中方案）→ 直接创建，不弹框
+      // 态一：主进程两级判定已解析到默认方案（仅一个方案 / 面板已选中方案）→ 直接创建，不弹框
       return { kind: 'default' };
     }
-    // 态二：无可用默认方案（三级判定均未命中）且方案列表非空 → 弹框让用户选择；取消则中止
+    // 态二：无可用默认方案（两级判定均未命中）且方案列表非空 → 弹框让用户选择；取消则中止
     const selectedProfileId = await requestProfileSelection(precheck.profiles);
     if (selectedProfileId === null) {
       return null;
@@ -863,6 +877,7 @@ const { check } = useConfigReadiness({ config });
         onReload={reloadConfig}
         activeTab={configDrawerActiveTab}
         onTabChange={handleConfigDrawerTabChange}
+        onProfileBindingChanged={handleProfileBindingChanged}
       />
 
       <ConfigCheckModal

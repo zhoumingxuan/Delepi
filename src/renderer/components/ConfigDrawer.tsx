@@ -66,7 +66,12 @@ interface ConversationProfileView {
 interface ProfileListResult {
   profiles: ModelProfile[];
   activeProfileId: string;
-  /** 仅带 conversationId 时返回（该会话的绑定视图） */
+  /**
+   * 该会话已落库的方案绑定 id（主进程直读 conversations.model_profile_id 的原值，'' = 尚未选择方案）。
+   * 这是「本对话用哪个方案」的权威字段（与运行期解析同源），界面判定只认它。
+   */
+  conversationBoundProfileId: string;
+  /** 该会话绑定视图（展示用副本，禁止用于判定绑定态） */
   conversationProfile?: ConversationProfileView | null;
 }
 
@@ -102,10 +107,16 @@ type ProfileImportResult =
  * 方案操作 API 局部类型：window.electronAPI 的全局类型声明（electron.d.ts）不在本次改动白名单内，
  * preload 已暴露下列六个方法，此处以局部类型断言安全对接（运行时经 contextBridge 正常可达）。
  */
+/** 方案写操作返回（不含绑定态：绑定态只由 listProfiles 的 conversationBoundProfileId 给出） */
+interface ProfileMutationResult {
+  profiles: ModelProfile[];
+  activeProfileId: string;
+}
+
 type ProfilesConfigApi = {
   listProfiles: (params?: { conversationId?: string }) => Promise<ProfileListResult>;
-  saveProfile: (params: { name: string; blank?: boolean }) => Promise<ProfileListResult>;
-  deleteProfile: (params: { id: string }) => Promise<ProfileListResult>;
+  saveProfile: (params: { name: string; blank?: boolean }) => Promise<ProfileMutationResult>;
+  deleteProfile: (params: { id: string }) => Promise<ProfileMutationResult>;
   switchProfile: (params: { id: string; conversationId?: string }) => Promise<ProfileSwitchResult>;
   exportProfile: (params: { profileId: string; conversationId?: string }) => Promise<ProfileExportResult>;
   importProfile: (params: { filePath: string }) => Promise<ProfileImportResult>;
@@ -318,6 +329,12 @@ interface ConfigDrawerProps {
   activeTab?: string;
   /** Tab 切换回调 */
   onTabChange?: (tab: string) => void;
+  /**
+   * 方案绑定发生变更（切换 / 新建并切换 / 删除后置空）时通知外层：
+   * 外层据此重新拉取 config:conversation-readiness，使「发送前置」与「抽屉关闭守卫」
+   * 与刚写入的绑定同一时刻一致（切换成功后界面必须立即复活，不能停留在旧的「无方案」判定）。
+   */
+  onProfileBindingChanged?: () => void;
 }
 
 export const ConfigDrawer = memo(function ConfigDrawer({
@@ -334,6 +351,7 @@ export const ConfigDrawer = memo(function ConfigDrawer({
   onReload,
   activeTab: externalActiveTab,
   onTabChange,
+  onProfileBindingChanged,
 }: ConfigDrawerProps): ReactElement {
   const { token } = antdTheme.useToken();
   const { message: antdMessage, modal: antdModal } = AntApp.useApp();
@@ -389,30 +407,33 @@ export const ConfigDrawer = memo(function ConfigDrawer({
   );
   const [profiles, setProfiles] = useState<ModelProfile[]>([]);
   const [activeProfileId, setActiveProfileId] = useState('');
-  /** 当前对话的方案绑定视图（无对话上下文时为 null） */
-  const [conversationProfile, setConversationProfile] = useState<ConversationProfileView | null>(null);
+  /** 当前对话已落库的方案绑定 id（'' = 尚未选择方案）；唯一来源 = config:profiles-list 的 conversationBoundProfileId */
+  const [conversationBoundProfileId, setConversationBoundProfileId] = useState('');
   const [profileCreateModalOpen, setProfileCreateModalOpen] = useState(false);
   const [profileCreateNameInput, setProfileCreateNameInput] = useState('');
   const [profileActionLoading, setProfileActionLoading] = useState(false);
   const profilesApiMissingRef = useRef(false);
 
-  /** 当前对话是否存在有效的方案绑定（视图中本对话的绑定方案仍然存在） */
-  const boundProfileValid = Boolean(
-    conversationId &&
-      conversationProfile?.conversationId === conversationId &&
-      conversationProfile?.boundProfileValid,
-  );
+  /**
+   * 该对话已落库的方案绑定 id（唯一来源 = config:profiles-list 直读 conversations.model_profile_id 的
+   * conversationBoundProfileId，与运行期解析同一字段）。
+   * 不得改用 conversationProfile（同一事实的异步副本）推断绑定态：副本滞后/缺失时界面会判「无方案」，
+   * 而运行期其实解析得到方案——这正是「明明有方案却提示没有模型配置、切换后界面不复活」的来源。
+   */
+  const boundProfileId = conversationId ? conversationBoundProfileId : '';
 
   /**
    * 「当前选中方案」唯一判定（显示/保存/导出/删除全部只认这一个值）：
-   * - 有对话上下文 → 该对话已落库的绑定方案；未绑定或绑定已失效 = 无方案（绝不回落全局选中方案）；
+   * - 有对话上下文 → 该对话已落库的绑定方案（绑定 id 不在 profiles 中 = 方案已被删除 → 无方案，
+   *   绝不回落全局选中方案）；
    * - 无对话上下文 → 全局选中方案（列表态语义）。
    * 声明须位于 handleSave 之前（handleSave 第 4 参使用该值，TDZ）。
    */
-  const displayProfileId = conversationId
-    ? (boundProfileValid ? (conversationProfile?.boundProfileId ?? '') : '')
-    : activeProfileId;
-  const selectedProfile = profiles.find((item) => item.id === displayProfileId) ?? null;
+  const displayProfileId = conversationId ? boundProfileId : activeProfileId;
+  const matchedProfile = displayProfileId === ''
+    ? undefined
+    : profiles.find((item) => item.id === displayProfileId);
+  const selectedProfile = matchedProfile === undefined ? null : matchedProfile;
   /** 无方案：三块模型配置必须为空、不出现任何替代值 */
   const noProfile = selectedProfile === null;
 
@@ -493,7 +514,10 @@ export const ConfigDrawer = memo(function ConfigDrawer({
       );
       setProfiles(result?.profiles ?? []);
       setActiveProfileId(result?.activeProfileId ?? '');
-      setConversationProfile(result?.conversationProfile ?? null);
+      if (result) {
+        // 绑定态只认权威字段（主进程直读 conversations.model_profile_id 的原值）
+        setConversationBoundProfileId(conversationId ? result.conversationBoundProfileId : '');
+      }
       // 返回本次拉取结果：供删除/切换刷新链在 await 后直接取「最新列表+绑定视图」定位新上下文方案
       return result;
     } catch {
@@ -576,6 +600,11 @@ export const ConfigDrawer = memo(function ConfigDrawer({
           conversationId ? { id, conversationId } : { id },
         );
         setActiveProfileId(result?.activeProfileId ?? '');
+        if (conversationId && result && typeof result.conversationProfileId === 'string') {
+          // 绑定已由主进程落库并校验（changes>0）：立即用返回值作为界面选中态，
+          // 不再等下一次 listProfiles——否则切换成功后界面仍停留在切换前的「无方案」判定
+          setConversationBoundProfileId(result.conversationProfileId);
+        }
         if (!conversationId) {
           // 列表态：选中方案写的是全局 15 键，刷新全局 config 后再以最新方案记录回填
           await onReload();
@@ -598,6 +627,10 @@ export const ConfigDrawer = memo(function ConfigDrawer({
         );
         // ④ 刷新绑定视图后重放（resetFields 清 touched → 空态 → 目标方案值）
         replayModelSlots(filled);
+        // ⑤ 通知外层：绑定已变 → 重新拉取 config:conversation-readiness（发送前置与关闭守卫同刻复活）
+        if (conversationId && onProfileBindingChanged) {
+          onProfileBindingChanged();
+        }
       } catch (err) {
         // 切换失败：三块配置保持空态（已在①清空），并重新拉取真实绑定，避免界面停留在错误状态
         antdMessage.error(
@@ -609,7 +642,7 @@ export const ConfigDrawer = memo(function ConfigDrawer({
         setProfileActionLoading(false);
       }
     },
-    [profilesApi, form, antdMessage, onReload, loadProfiles, conversationId, clearModelSlots, replayModelSlots],
+    [profilesApi, form, antdMessage, onReload, loadProfiles, conversationId, clearModelSlots, replayModelSlots, onProfileBindingChanged],
   );
 
   // 新建方案名重名实时校验：弹窗内即时提示 + 提交时 handler 内同步拦截，双保险防 profiles-save 同名覆盖
@@ -658,6 +691,10 @@ export const ConfigDrawer = memo(function ConfigDrawer({
       );
       setProfiles(newProfiles);
       setActiveProfileId(switchResult?.activeProfileId ?? '');
+      if (conversationId && switchResult && typeof switchResult.conversationProfileId === 'string') {
+        // 新方案已绑定到当前对话（主进程落库并校验）：界面选中态立即取自返回值
+        setConversationBoundProfileId(switchResult.conversationProfileId);
+      }
       // 先清空再只填新方案自身槽位值（不合并默认值：空白方案即空态）
       replayModelSlots(pickSlotValues(target));
       setProfileCreateModalOpen(false);
@@ -669,12 +706,15 @@ export const ConfigDrawer = memo(function ConfigDrawer({
         await onReload();
       }
       await loadProfiles();
+      if (conversationId && onProfileBindingChanged) {
+        onProfileBindingChanged();
+      }
     } catch (err) {
       antdMessage.error(err instanceof Error ? err.message : '新建方案失败');
     } finally {
       setProfileActionLoading(false);
     }
-  }, [profilesApi, profileCreateNameTrimmed, profiles, form, antdMessage, onReload, loadProfiles, conversationId]);
+  }, [profilesApi, profileCreateNameTrimmed, profiles, form, antdMessage, onReload, loadProfiles, conversationId, onProfileBindingChanged]);
 
   /**
    * 删除方案：入参恒为当前选中方案（displayProfileId，与 Select 显示同源），不做任何误删。
@@ -689,12 +729,7 @@ export const ConfigDrawer = memo(function ConfigDrawer({
       const isActive = id === activeProfileId;
       // 会话上下文补充提示：删除目标是当前对话绑定的方案时，预告删除后本对话将进入无方案状态
       // 方案（修复#1 后 isActive 按全局激活判断，会话态删除绑定非激活方案不再误入「激活转移」文案分支）
-      const isSessionBound = Boolean(
-        conversationId &&
-          conversationProfile?.conversationId === conversationId &&
-          conversationProfile?.boundProfileValid &&
-          conversationProfile?.boundProfileId === id,
-      );
+      const isSessionBound = conversationId ? conversationBoundProfileId === id : false;
       const sessionBoundHint = isSessionBound
         ? '该方案是当前对话绑定的方案，删除后本对话进入「无方案」状态（下拉无可选项、三块模型配置全部为空）。'
         : '';
@@ -724,20 +759,17 @@ export const ConfigDrawer = memo(function ConfigDrawer({
             const freshList = await loadProfiles();
             const freshProfiles = freshList?.profiles ?? nextProfiles;
             const freshActiveId = freshList?.activeProfileId ?? nextActiveId;
-            const freshConversationProfile = freshList?.conversationProfile ?? null;
-            const boundValidAfterDelete = Boolean(
-              conversationId &&
-                freshConversationProfile?.conversationId === conversationId &&
-                freshConversationProfile?.boundProfileValid,
-            );
+            // 删除后绑定真值同样取自权威字段（主进程删除时已清空指向该方案的会话绑定）
+            const freshBoundId = freshList ? freshList.conversationBoundProfileId : '';
             // 与 displayProfileId 同源判定：无对话 → 全局选中方案；有对话 → 该对话绑定（无绑定即无方案）
-            const nextDisplayId = conversationId
-              ? (boundValidAfterDelete ? (freshConversationProfile?.boundProfileId ?? '') : '')
-              : freshActiveId;
+            const nextDisplayId = conversationId ? freshBoundId : freshActiveId;
             const nextProfile = freshProfiles.find((item) => item.id === nextDisplayId);
             // 先清空后按新选中方案填充；无新选中方案 → 三块保持空态（不回填默认值/其他方案）
             replayModelSlots(nextProfile ? pickSlotValues(nextProfile) : null);
             antdMessage.success('方案已删除');
+            if (conversationId && onProfileBindingChanged) {
+              onProfileBindingChanged();
+            }
           } catch (err) {
             antdMessage.error(err instanceof Error ? err.message : '删除方案失败');
           } finally {
@@ -746,7 +778,7 @@ export const ConfigDrawer = memo(function ConfigDrawer({
         },
       });
     },
-    [profilesApi, profiles, activeProfileId, antdModal, antdMessage, onReload, loadProfiles, conversationId, conversationProfile, replayModelSlots],
+    [profilesApi, profiles, activeProfileId, antdModal, antdMessage, onReload, loadProfiles, conversationId, conversationBoundProfileId, replayModelSlots, onProfileBindingChanged],
   );
 
   /**
@@ -1188,11 +1220,15 @@ export const ConfigDrawer = memo(function ConfigDrawer({
                         type="info"
                         showIcon
                         style={{ marginTop: token.paddingSM }}
-                        message="当前无模型配置方案"
+                        message={
+                          profiles.length === 0
+                            ? "系统中还没有任何模型配置方案"
+                            : (conversationId ? "当前对话尚未选择模型配置方案" : "当前未选中模型配置方案")
+                        }
                         description={
                           profiles.length === 0
-                            ? "系统中还没有任何方案：请选择「＋ 新建方案…」创建并填写三块模型配置；未创建方案前无法对话。"
-                            : "当前对话的方案未选择或已被删除：下方三块模型配置已全部清空，请在上方选择一个方案（或新建）。"
+                            ? "请选择「＋ 新建方案…」创建并填写三块模型配置；未创建方案前无法对话。"
+                            : `已有 ${profiles.length} 个方案可选：请在上方下拉中选择一个${conversationId ? "（选中即绑定到本对话）" : ""}。`
                         }
                       />
                     ) : (

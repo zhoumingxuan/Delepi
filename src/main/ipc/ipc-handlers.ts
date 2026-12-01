@@ -73,16 +73,15 @@ import {
 } from '../modules/skill-system/skill-registry';
 import { truncateConversationTitle } from '../modules/main-agent/title-generation';
 import { configManager } from '../modules/config/config-manager';
-import { setRecentSelectedProfileId } from '../modules/config/recent-selected-profile';
 import { updateManager } from '../modules/update/update-manager';
 import {
   bindConversationToProfile,
   createConversationWithSelectedProfile,
   createUnboundConversation,
+  describeConversationModelResolutionFailure,
   inspectConversationModelProfile,
   inspectConversationModelReadiness,
   inspectNewConversationDefault,
-  isCompleteProfile,
   pickProfileSlotValues,
   reconcileConversationModelBinding,
   resolveConversationModelConfig,
@@ -456,11 +455,11 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
         writeMainLog('WARN', 'chat.model-profile', `conversationId=${conversationId} ${warning}`);
       }
       const runSettings = modelResolution.settings;
-      // 无方案 = 不可运行：显式失败，不回落任何方案/全局键
+      // 无方案 = 不可运行：显式失败，不回落任何方案/全局键。
+      // 失败文案按解析原因（reason）派生：会话尚未选择方案 / 没有任何方案 / 绑定方案已删除 /
+      // 方案缺协议字段 四类是不同事实，禁止统一渲染成「没有模型配置」。
       if (!runSettings) {
-        throw new Error(
-          '当前对话未绑定模型配置方案（无方案）：请在「配置 → 模型配置」中为该对话选择或新建方案后再发送',
-        );
+        throw new Error(describeConversationModelResolutionFailure(modelResolution));
       }
       // 校验主模型 API Key 非空（按本次 run 生效配置判定：绑定方案可能自带可用 key）
       const mainModelApiKey = runSettings.mainModelApiKey;
@@ -879,9 +878,21 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   type ProfileListResult = {
     profiles: ModelProfile[];
     activeProfileId: string;
+    /**
+     * 该会话已落库的方案绑定 id（conversations.model_profile_id 原值，'' = 尚未选择方案）。
+     * 与运行期解析读同一字段，供渲染层直接作为「当前选中方案」的判据——
+     * 禁止渲染层改用 conversationProfile（异步附带视图）推断绑定态。
+     */
+    conversationBoundProfileId: string;
     conversationProfile?: ConversationModelProfileView | null;
   };
   type ProfileListParams = { conversationId?: string } | undefined;
+  /**
+   * 方案写操作（另存为 / 删除）的返回：只回列表与全局选中态。
+   * 不含 conversationBoundProfileId —— 这类操作不携带会话上下文，凭空填一个绑定 id
+   * 会制造第二份「绑定态」副本；会话绑定真值一律由 PROFILES_LIST 现读现回。
+   */
+  type ProfileMutationResult = { profiles: ModelProfile[]; activeProfileId: string };
   // 非 blank 分支=以主进程全局当前值为快照覆盖同名方案——在「会话绑定≠全局激活」
   // 错位态下这正是「把全局（可能=A）配置写进 B」的直接串扰形态；当前无任何前端调用方（前端仅
   // blank:true 新建）。封口：非 blank 必须显式携带 mode:'snapshot-overwrite' 才放行，否则拒绝。
@@ -921,6 +932,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     return {
       profiles: settings.modelProfiles,
       activeProfileId: settings.activeProfileId,
+      conversationBoundProfileId: conversationId ? getConversationModelProfileId(conversationId) : '',
       conversationProfile,
     };
   });
@@ -939,7 +951,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     },
   );
 
-  ipcMain.handle(IPC_CONFIG.PROFILES_SAVE, async (_event, params: ProfileSaveParams): Promise<ProfileListResult> => {
+  ipcMain.handle(IPC_CONFIG.PROFILES_SAVE, async (_event, params: ProfileSaveParams): Promise<ProfileMutationResult> => {
     const name = typeof params?.name === 'string' ? params.name.trim() : '';
     if (!name) {
       throw new Error('档案名称不能为空');
@@ -1012,7 +1024,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     return { profiles, activeProfileId: settings.activeProfileId };
   });
 
-  ipcMain.handle(IPC_CONFIG.PROFILES_DELETE, async (_event, params: ProfileDeleteParams): Promise<ProfileListResult> => {
+  ipcMain.handle(IPC_CONFIG.PROFILES_DELETE, async (_event, params: ProfileDeleteParams): Promise<ProfileMutationResult> => {
     const settings = configManager.getSettings();
     const profiles = settings.modelProfiles.filter((item) => item.id !== params.id);
     // 删除即删除：不转移激活态、不补选第一个方案、不把其他方案的槽位值写进全局运行时（零兜底）。
@@ -1043,12 +1055,9 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     if (!profile) {
       throw new Error('方案不存在或已被删除');
     }
-    // 方案缺必需协议键 = 数据不完整：显式失败，不写默认值、不做部分写回
-    if (!isCompleteProfile(profile)) {
-      throw new Error(
-        `方案「${profile.name}」缺少协议字段（mainModelProtocol/executorModelProtocol），无法切换；请在方案中补齐后再试`,
-      );
-    }
+    // 切换 = 只写绑定身份，不承担方案数据完整性门禁：方案缺少协议键时运行期由
+    // resolveConversationModelConfig 判为 profile-incomplete 并显式失败（不补默认值）。
+    // 在切换处拦截会让「已存在的方案」永久不可选，属于把完整性判定错置到切换链路上。
     const targetConversationId = typeof params?.conversationId === 'string' ? params.conversationId.trim() : '';
 
     if (targetConversationId) {
@@ -1062,10 +1071,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
       if (!bound) {
         throw new Error('会话方案绑定写入失败（会话行未命中）：请重试');
       }
-      // 写入「最近选择的配置方案 ID」全局变量：唯一写入时机 = 用户在某个对话中经方案下拉
-      // 选择/切换且结果成功落库之后（本分支已校验 bound=true）；不落库、不写任何配置文件。
-      // 唯一消费者 = 新建对话创建路径（createUnboundConversation），其他位置不读取该变量。
-      setRecentSelectedProfileId(profile.id);
+      // 不写任何进程内存变量：绑定身份只落在 conversations.model_profile_id（本次 UPDATE 已校验命中）。
       writeMainLog(
         'INFO',
         'config.profile',
@@ -1799,15 +1805,15 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
       if (typeof selectedProfileId === 'string' && selectedProfileId !== '') {
         return createConversationWithSelectedProfile(selectedProfileId);
       }
-      // 未显式指定方案：按 resolveNewConversationProfile 三级判定取默认方案
-      //   （最近选择变量 → 仅一个方案 → 全局激活方案），三级均未命中才写入空串；多方案时不取任何首项。
+      // 未显式指定方案：按 resolveNewConversationProfile 两级判定取默认方案
+      //   （仅一个方案 → 全局激活方案），两级均未命中才写入空串；多方案时不取任何首项、不读内存变量。
       return createUnboundConversation();
     },
   );
 
   ipcMain.handle(IPC_CONV.CREATE_PRECHECK, async (): Promise<NewConversationCreatePrecheck> => {
-    // 新建对话前置检查：无可用默认方案（三级判定均未命中）→ 需用户选择方案；
-    // 已解析到默认方案（最近选择变量 / 仅一个方案 / 面板已选中方案）→ 直接创建，不弹框。
+    // 新建对话前置检查：无可用默认方案（两级判定均未命中）→ 需用户选择方案；
+    // 已解析到默认方案（仅一个方案 / 面板已选中方案）→ 直接创建，不弹框。
     return inspectNewConversationDefault();
   });
 
