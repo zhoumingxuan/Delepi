@@ -1799,14 +1799,15 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
       if (typeof selectedProfileId === 'string' && selectedProfileId !== '') {
         return createConversationWithSelectedProfile(selectedProfileId);
       }
-      // 未显式指定方案：保持现状（读「最近选择的配置方案 ID」全局变量 → 存在性校验 → 二值写入），
-      // 不继承界面当前选中方案。
+      // 未显式指定方案：按 resolveNewConversationProfile 三级判定取默认方案
+      //   （最近选择变量 → 仅一个方案 → 全局激活方案），三级均未命中才写入空串；多方案时不取任何首项。
       return createUnboundConversation();
     },
   );
 
   ipcMain.handle(IPC_CONV.CREATE_PRECHECK, async (): Promise<NewConversationCreatePrecheck> => {
-    // 新建对话前置检查：全局变量为空 → 需用户选择方案；非空 → 保持现状直接创建。
+    // 新建对话前置检查：无可用默认方案（三级判定均未命中）→ 需用户选择方案；
+    // 已解析到默认方案（最近选择变量 / 仅一个方案 / 面板已选中方案）→ 直接创建，不弹框。
     return inspectNewConversationDefault();
   });
 

@@ -7,8 +7,8 @@
  *   - 绑定方案已被删除 → 当场清空该会话绑定并返回「无方案」（不回落激活方案、不回落全局键）；
  *   - 未绑定 → 「无方案」（不懒绑定、不自动选第一个方案）。
  * 三、写入口径：
- *   - 新建对话：创建即「无方案」（model_profile_id 空串显式落库并校验行数），不继承全局激活方案、
- *     不继承界面当前选中方案，不做懒绑定、不在首次发送时补写；
+ *   - 新建对话：默认方案由 resolveNewConversationProfile() 三级判定（最近选择变量 → 仅一个方案 → 全局激活方案），
+ *     三级均未命中才显式写入空串（model_profile_id=''，创建即落库并校验行数）；不做懒绑定、不在首次发送时补写；
  *   - 切换对话：打开对话即对悬空绑定做自愈清空（reconcileConversationModelBinding）；
  *   - 切换方案：PROFILES_SWITCH 带 conversationId → 只改该会话绑定且校验写入结果；
  *   - 方案删除：PROFILES_DELETE 清空全部指向它的会话绑定。
@@ -206,12 +206,15 @@ export function bindConversationToProfile(conversationId: string, profileId: str
 }
 
 /**
- * 新建对话：model_profile_id 只取「最近选择的配置方案 ID」全局变量，且该变量所指方案
- * 必须仍在 modelProfiles 中（存在性校验）；否则显式写入空串（'' = 无方案）。
- * - 不读取全局激活方案 settings.activeProfileId，也不读取界面当前选中方案；
- * - 不引入懒绑定、首次发送补写绑定、自动选第一个方案、默认方案合成等任何兜底路径；
+ * 新建对话：model_profile_id 取 resolveNewConversationProfile() 的三级判定结果
+ * （① 最近选择方案变量 ② 仅一个方案 ③ 全局激活方案 settings.activeProfileId），
+ * 三级均未命中时显式写入空串（'' = 无方案）。
+ * - 用户显式授权：仅一个方案时直选；右侧面板已选中方案时直接用（详见 resolveNewConversationProfile）；
+ * - 判定与本模块 inspectNewConversationDefault、inspectConversationModelReadiness(null 分支)
+ *   共用同一函数，不另写一份优先级；
+ * - 不引入懒绑定、首次发送补写绑定、多方案时任取首项、默认方案合成等任何兜底路径；
  * - 由 createConversation 显式写入该值并校验落库行数（changes>0），不依赖列默认值；
- * - 值守「新建对话指令」复用本函数，因此同样按该变量得到默认方案（或空串）。
+ * - 值守「新建对话指令」复用本函数，因此同样按该三级判定得到默认方案（或空串）。
  */
 export function createUnboundConversation(title?: string): ConversationRecord {
   const pendingProfile = resolveNewConversationProfile();
@@ -220,27 +223,49 @@ export function createUnboundConversation(title?: string): ConversationRecord {
 }
 
 /**
- * 新建对话将要绑定的方案（与 createUnboundConversation 同一判定，避免两处各写一份）：
- * 「最近选择的配置方案 ID」全局变量 → 该方案必须仍在 modelProfiles 中；
- * 变量为空或方案已不存在 → null（无方案：不选首个方案、不回落全局激活方案）。
+ * 新建对话默认方案解析（新建对话链路唯一判定源，被 inspectNewConversationDefault、
+ * createUnboundConversation、inspectConversationModelReadiness(null 分支) 三处复用）。
+ *
+ * 用户显式授权：仅一个方案时直选；右侧面板已选中方案时直接用。
+ * 固定三级优先级（顺序不可调整）：
+ * 1) 「最近选择的配置方案 ID」内存变量有值，且该方案仍在 modelProfiles 中 → 返回该方案；
+ * 2) 否则 modelProfiles 长度恰为 1 → 返回该唯一方案（授权依据「仅一个方案时直选」，判定条件为
+ *    modelProfiles.length === 1，多方案时不取任何首项）；
+ * 3) 否则 settings.activeProfileId 非空，且该方案仍在 modelProfiles 中 → 返回该激活方案
+ *    （授权依据「右侧面板已选中方案时直接用」：无会话态右侧配置面板「配置方案」下拉即以
+ *    activeProfileId 为权威取值）；
+ * 4) 三级均不满足 → null（无可用默认方案：不取首个方案、不在多方案时任取其一、不回落其他设置项）。
+ *
+ * 只读：不写内存变量、不写库、不写设置。
  */
 export function resolveNewConversationProfile(): ModelProfile | null {
+  const settings = configManager.getSettings();
   const recentProfileId = getRecentSelectedProfileId();
-  if (recentProfileId === '') {
-    return null;
+  if (recentProfileId !== '') {
+    const recentProfile = settings.modelProfiles.find((item) => item.id === recentProfileId);
+    if (recentProfile) {
+      return recentProfile;
+    }
   }
-  const profile = configManager.getSettings().modelProfiles.find((item) => item.id === recentProfileId);
-  if (!profile) {
-    return null;
+  if (settings.modelProfiles.length === 1) {
+    // 用户显式授权：仅一个方案时直选（判定条件为长度恰为 1，多方案不取任何首项）
+    return settings.modelProfiles[0];
   }
-  return profile;
+  const activeProfileId = settings.activeProfileId;
+  if (activeProfileId !== '') {
+    const activeProfile = settings.modelProfiles.find((item) => item.id === activeProfileId);
+    if (activeProfile) {
+      return activeProfile;
+    }
+  }
+  return null;
 }
 
 /**
  * 新建对话前置检查结果（conv:create-precheck 返回）：无可用默认方案时需用户选择方案。
  */
 export interface NewConversationCreatePrecheck {
-  /** true=无可用默认方案（变量为空 / 变量所指方案已不存在），需用户选择方案；false=按最近选择的方案直接创建 */
+  /** true=无可用默认方案（三级判定均未命中：变量无值或所指方案已删除、方案数不为 1、激活方案无值或已删除），需用户选择方案；false=已解析到默认方案，直接创建 */
   needsProfileSelection: boolean;
   /** 当前全部模型配置方案（供弹框选择） */
   profiles: ModelProfile[];
@@ -248,10 +273,10 @@ export interface NewConversationCreatePrecheck {
 
 /**
  * 新建对话前置检查（新建对话两个入口共用：新建会话按钮 / 无会话直接发送）：
- * - 无可用默认方案（「最近选择的配置方案 ID」为空，或该变量所指方案已不在 modelProfiles 中）
+ * - 无可用默认方案（resolveNewConversationProfile() 返回 null，即三级判定全部未命中）
  *   → 需用户从现有方案中选择（返回当前方案列表）；
- * - 默认方案可用（变量有值且方案仍存在）→ 无需选择（按 createUnboundConversation 创建）。
- * 判定与 resolveNewConversationProfile 同源：避免悬空变量被当成已有默认方案。
+ * - 已解析到默认方案（三级判定命中任一级）→ 无需选择（按 createUnboundConversation 创建）。
+ * 判定与 resolveNewConversationProfile 同源：不在此处另写一份优先级。
  * 只读：不写全局变量、不写库。
  */
 export function inspectNewConversationDefault(): NewConversationCreatePrecheck {

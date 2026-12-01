@@ -418,10 +418,10 @@ const { check } = useConfigReadiness({ config });
       return null;
     }
     if (!precheck.needsProfileSelection) {
-      // 态一：最近选择的方案变量有值且该方案仍存在 → 直接按该方案创建，不弹任何提示与选择框
+      // 态一：主进程三级判定已解析到默认方案（最近选择变量 / 仅一个方案 / 面板已选中方案）→ 直接创建，不弹框
       return { kind: 'default' };
     }
-    // 态二：变量为空或所指方案已被删除，但方案列表非空 → 弹框让用户选择；取消则中止
+    // 态二：无可用默认方案（三级判定均未命中）且方案列表非空 → 弹框让用户选择；取消则中止
     const selectedProfileId = await requestProfileSelection(precheck.profiles);
     if (selectedProfileId === null) {
       return null;
