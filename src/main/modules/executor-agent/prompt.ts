@@ -473,12 +473,16 @@ export const EXECUTOR_TOOLS = {
                     enum: ['基础技能', '扩展技能'],
                     description: '技能类型，枚举值，单选',
                 },
-                skill_name: {
-                    type: 'string',
-                    description: '技能名称',
+                skill_names: {
+                    type: 'array',
+                    items: {
+                        type: 'string',
+                    },
+                    minItems: 1,
+                    description: '技能名称数组，至少 1 项',
                 },
             },
-            required: ['skill_scope', 'skill_name'],
+            required: ['skill_scope', 'skill_names'],
             additionalProperties: false,
         },
         execute: (input: unknown, context: ToolRuntimeContext) =>

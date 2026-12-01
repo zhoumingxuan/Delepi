@@ -122,7 +122,7 @@ export async function executorSkillQuery(
   input: unknown,
   context: ToolRuntimeContext,
 ): Promise<ToolResult> {
-  const args = (input ?? {}) as { skill_scope?: unknown; skill_name?: unknown };
+  const args = (input ?? {}) as { skill_scope?: unknown; skill_names?: unknown };
   const rawScope = args.skill_scope;
   const scope = typeof rawScope === 'string' ? rawScope.trim() : '';
 
@@ -137,11 +137,71 @@ export async function executorSkillQuery(
     });
   }
 
-  if (scope === '扩展技能') {
-    return roleSkillTool(input, context);
+  const rawSkillNames = args.skill_names;
+  if (!Array.isArray(rawSkillNames)) {
+    return buildToolResult({
+      success: false,
+      code: ERR_INVALID_ARGUMENT,
+      message:
+        rawSkillNames === undefined || rawSkillNames === null
+          ? 'skill_names 缺失（未提供），期望为技能名称字符串数组，且至少包含 1 项'
+          : `skill_names 必须是技能名称字符串数组（实际类型：${typeof rawSkillNames}），不接受单个字符串或其他类型`,
+    });
   }
 
-  const skillName = typeof args.skill_name === 'string' ? args.skill_name.trim() : '';
+  if (rawSkillNames.length === 0) {
+    return buildToolResult({
+      success: false,
+      code: ERR_INVALID_ARGUMENT,
+      message: 'skill_names 为空数组，期望至少包含 1 个技能名称',
+    });
+  }
 
-  return skillQuery(skillName ? { skill_tag: skillName } : {}, context, 'executor');
+  const skillNames: string[] = [];
+  for (let index = 0; index < rawSkillNames.length; index += 1) {
+    const item: unknown = rawSkillNames[index] as unknown;
+    if (typeof item !== 'string') {
+      return buildToolResult({
+        success: false,
+        code: ERR_INVALID_ARGUMENT,
+        message: `skill_names 第 ${index + 1} 项不是字符串（实际类型：${item === null ? 'null' : typeof item}）`,
+      });
+    }
+    const skillName = item.trim();
+    if (!skillName) {
+      return buildToolResult({
+        success: false,
+        code: ERR_INVALID_ARGUMENT,
+        message: `skill_names 第 ${index + 1} 项为空白字符串，期望为非空技能名称`,
+      });
+    }
+    skillNames.push(skillName);
+  }
+
+  if (scope === '基础技能') {
+    return skillQuery({ skill_tag: skillNames }, context, 'executor');
+  }
+
+  const blocks: string[] = [];
+  for (const skillName of skillNames) {
+    const single = await roleSkillTool({ skill_name: skillName }, context);
+    if (!single.success) {
+      return single;
+    }
+    const payload = single.data;
+    if (typeof payload !== 'object' || payload === null || typeof payload.content !== 'string') {
+      return buildToolResult({
+        success: false,
+        code: ERR_INVALID_ARGUMENT,
+        message: `扩展技能「${skillName}」读取结果未包含技能正文（content），无法作为批量结果返回`,
+      });
+    }
+    blocks.push(buildSkillBlock(skillName, payload.content));
+  }
+
+  return buildToolResult({
+    success: true,
+    code: ERR_OK,
+    message: blocks.join('\n\n'),
+  });
 }

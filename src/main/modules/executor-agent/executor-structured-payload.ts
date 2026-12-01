@@ -12,7 +12,6 @@ import { copyFileToOutputDir } from '../../utils/storage-output';
 import {
   JSON_CODE_BLOCK_START,
   JSON_CODE_BLOCK_END,
-  DELIVERY_TYPE_PLAN,
   DELIVERY_TYPE_RESEARCH_REPORT,
   DELIVERY_TYPE_CLUE_COLLECTION,
   DELIVERY_TYPE_AUTHORITATIVE_CONCLUSION,
@@ -224,16 +223,8 @@ export async function readDeliverable(
   const content = await readFinalOutputFileIfPresent(finalOutputDir, filename);
   if (!content) return {};
 
-  const nameWithoutExt = path.basename(filename, path.extname(filename));
-
   if (deliveryType === DELIVERY_TYPE_RESEARCH_REPORT) {
     return {};
-  }
-
-  if (
-    deliveryType === DELIVERY_TYPE_PLAN
-  ) {
-    return content ? { [nameWithoutExt]: content } : {};
   }
 
 
@@ -293,10 +284,6 @@ async function copyDeliverableToOutputDir(
 }
 
 function getDocumentPathFieldName(deliveryType: ExecutorDeliveryType): string | null {
-  if (deliveryType === DELIVERY_TYPE_PLAN) {
-    return '方案文档路径';
-  }
-
   if (deliveryType === DELIVERY_TYPE_RESEARCH_REPORT) {
     return '简报文档路径';
   }
@@ -305,10 +292,7 @@ function getDocumentPathFieldName(deliveryType: ExecutorDeliveryType): string | 
 }
 
 function shouldCopyDeliverableToOutput(deliveryType: ExecutorDeliveryType): boolean {
-  return (
-    deliveryType === DELIVERY_TYPE_PLAN
-    || deliveryType === DELIVERY_TYPE_RESEARCH_REPORT
-  );
+  return deliveryType === DELIVERY_TYPE_RESEARCH_REPORT;
 }
 
 function isSameAbsolutePath(value: string, expectedPath: string): boolean {

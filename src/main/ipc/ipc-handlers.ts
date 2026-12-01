@@ -33,7 +33,12 @@ import type {
   FileUploadResult,
 } from '../types/ipc';
 import type { AppSettings } from '../types/config';
-import type { ConfigGetResult, ModelProfile, CustomSkillTag } from '@shared/types/config';
+import type {
+  ConfigGetResult,
+  ConversationModelReadiness,
+  ModelProfile,
+  CustomSkillTag,
+} from '@shared/types/config';
 import type {
   UpdateCheckParams,
   UpdateDownloadParams,
@@ -75,6 +80,7 @@ import {
   createConversationWithSelectedProfile,
   createUnboundConversation,
   inspectConversationModelProfile,
+  inspectConversationModelReadiness,
   inspectNewConversationDefault,
   isCompleteProfile,
   pickProfileSlotValues,
@@ -918,6 +924,20 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
       conversationProfile,
     };
   });
+
+  /**
+   * 会话模型配置就绪检查（渲染层发送前置守卫的唯一数据源）：
+   * 有会话 → 该会话已落库的绑定方案；无会话 → 新建对话将要绑定的方案。
+   * 与 chat:send / 值守注入共用 resolveConversationModelConfig（唯一来源）；
+   * 无方案 / 方案不完整 → profileResolved=false + 三要素缺失全列（调用方显式失败，不回落任何方案）。
+   */
+  ipcMain.handle(
+    IPC_CONFIG.CONVERSATION_READINESS,
+    async (_event, params?: { conversationId?: string }): Promise<ConversationModelReadiness> => {
+      const conversationId = typeof params?.conversationId === 'string' ? params.conversationId.trim() : '';
+      return inspectConversationModelReadiness(conversationId === '' ? null : conversationId);
+    },
+  );
 
   ipcMain.handle(IPC_CONFIG.PROFILES_SAVE, async (_event, params: ProfileSaveParams): Promise<ProfileListResult> => {
     const name = typeof params?.name === 'string' ? params.name.trim() : '';

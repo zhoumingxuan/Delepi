@@ -513,20 +513,7 @@ export async function runWithPython(
 // suspend 挂起模式开关（默认 false；true 仅监控类长任务）
   const suspend = normalizeOptionalBoolean(resolvedInput.suspend);
 
-  // 主进程配置就绪检查守卫
   const settings = configManager.getSettings();
-  const llmConfigured =
-    settings.mainModelBaseUrl.trim().length > 0 &&
-    settings.mainModelApiKey.trim().length > 0 &&
-    settings.mainModelName.trim().length > 0;
-
-  if (!llmConfigured) {
-    return buildToolResult({
-      success: false,
-      code: ERR_CONFIG_NOT_READY,
-      message: '大模型配置未完成，请在设置中配置主模型（Base URL / API Key / 模型名称）。',
-    });
-  }
 
   if (settings.useBuiltinPython) {
     const pythonNotReady = checkPythonReady();

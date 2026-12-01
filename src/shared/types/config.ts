@@ -190,3 +190,27 @@ export interface ConfigMissingItem {
   /** 缺失明细说明 */
   detail: string[];
 }
+
+/** 主智能体模型三要素缺失键（发送前置就绪判定；与 ModelConfig 的 baseUrl/apiKey/model 一一对应） */
+export type MainModelMissingKey = 'baseUrl' | 'apiKey' | 'modelName';
+
+/**
+ * 会话模型配置就绪视图（config:conversation-readiness 返回）。
+ * 唯一来源 = 主进程 conversation-model-profile.inspectConversationModelReadiness：
+ * - 有会话 → 该会话已落库的绑定方案（与 chat:send / 值守注入运行期取值同一解析函数）；
+ * - 无会话 → 新建对话即将绑定的方案（与 createUnboundConversation 同一判定）。
+ * 无方案 / 方案数据不完整 → profileResolved=false 且三要素缺失全列：调用方必须显式失败，
+ * 不得回落全局激活方案、不得选首个方案、不得补任何默认值。
+ */
+export interface ConversationModelReadiness {
+  /** 生效方案 id（'' = 无方案） */
+  profileId: string;
+  /** 生效方案名（无方案时为空串） */
+  profileName: string;
+  /** 是否存在可运行的方案（false = 无方案或方案数据不完整） */
+  profileResolved: boolean;
+  /** 主模型三要素缺失项（空数组 = 就绪） */
+  missing: MainModelMissingKey[];
+  /** 非阻断告警（悬空绑定自愈等；渲染层仅记录日志） */
+  warnings: string[];
+}

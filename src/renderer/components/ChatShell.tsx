@@ -36,7 +36,7 @@ import { ExecutorRecordDrawer } from './ExecutorRecordDrawer';
 import { useFileUpload } from '../hooks/useFileUpload';
 import { useSettings } from '../hooks/useSettings';
 import type { SidebarConversation } from './Sidebar';
-import type { ConfigMissingItem, ModelProfile } from '@shared/types/config';
+import type { ConfigMissingItem, ConversationModelReadiness, ModelProfile } from '@shared/types/config';
 import type { ConversationCleanupOptions } from '@shared/types/conversation-cleanup';
 import { ConfigCheckModal } from './ConfigCheckModal';
 import { CleanupConversationsModal } from './CleanupConversationsModal';
@@ -61,6 +61,14 @@ interface WatchCommandNavigationPayloadLite {
 /** watch 跳转订阅 API 的局部类型 */
 type WatchNavigateApi = {
   onCommandNavigate?: (listener: (payload: unknown) => void) => () => void;
+};
+
+/**
+ * 会话模型配置就绪检查 API 的局部类型
+ * （preload config.getConversationReadiness；全局 electron.d.ts 未声明，经局部类型断言访问）
+ */
+type ConversationReadinessApi = {
+  getConversationReadiness?: (params?: { conversationId?: string }) => Promise<ConversationModelReadiness>;
 };
 
 export function ChatShell() {
@@ -176,10 +184,54 @@ const [cleanupOpen, setCleanupOpen] = useState(false);
   const [newChatProfiles, setNewChatProfiles] = useState<ModelProfile[]>([]);
 
 
-const { check, canCheck } = useConfigReadiness({
-  config,
-  configLoading,
-});
+const { check } = useConfigReadiness({ config });
+
+  // ============================================================
+  // 会话模型配置就绪视图（config:conversation-readiness）
+  // 唯一来源 = 主进程按 conversations.model_profile_id 解析（与 chat:send 运行期取值同一函数）；
+  // 会话切换 / 全局配置变化后重新拉取，供发送前置守卫与配置抽屉关闭守卫使用。
+  // ============================================================
+  const [conversationReadiness, setConversationReadiness] = useState<ConversationModelReadiness | null>(null);
+  const conversationReadinessApi = useMemo(
+    () => (window.electronAPI?.config as unknown as ConversationReadinessApi | undefined),
+    [],
+  );
+  const fetchConversationReadiness = useCallback(
+    async (targetConversationId: string | null): Promise<ConversationModelReadiness | null> => {
+      if (!conversationReadinessApi?.getConversationReadiness) {
+        return null;
+      }
+      try {
+        return await conversationReadinessApi.getConversationReadiness(
+          targetConversationId ? { conversationId: targetConversationId } : undefined,
+        );
+      } catch {
+        // 取回失败 → null（未知态）：发送侧按「三项全缺」显式失败，不静默放行
+        return null;
+      }
+    },
+    [conversationReadinessApi],
+  );
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const readiness = await fetchConversationReadiness(conversationId);
+      if (!cancelled) {
+        setConversationReadiness(readiness);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [conversationId, config, fetchConversationReadiness]);
+  /**
+   * 配置抽屉关闭守卫口径：无会话上下文或就绪视图尚未取回时不阻断界面操作；
+   * 发送侧守卫始终以 handleSend 内的权威解析结果判定，绝不依赖该缓存值。
+   */
+  const conversationModelReady =
+    conversationId === null || conversationReadiness === null
+      ? true
+      : conversationReadiness.profileResolved && conversationReadiness.missing.length === 0;
 
   const messageListRef = useRef<HTMLDivElement | null>(null);
 
@@ -305,9 +357,9 @@ const { check, canCheck } = useConfigReadiness({
   const handleSettingsClick = useCallback(() => setSettingsOpen(true), []);
   // ConfigDrawer onClose；依赖 configConfigured——流式期间该值稳定，引用稳定
   const handleCloseConfigDrawer = useCallback(() => {
-    if (!configConfigured) return;
+    if (!conversationModelReady) return;
     setSettingsOpen(false);
-  }, [configConfigured]);
+  }, [conversationModelReady]);
   const handleConfigDrawerTabChange = useCallback(
     (tab: string) => setConfigDrawerActiveTab(tab as 'model' | 'python' | 'other' | 'team' | 'memory'),
     [],
@@ -318,10 +370,11 @@ const { check, canCheck } = useConfigReadiness({
     setSettingsOpen(true);
   }, []);
 
+  // 模型配置就绪不参与按钮禁用判定：发送前置守卫在 handleSend 内以「会话绑定方案」权威判定，
+  // 未就绪时弹窗显式失败（不按全局运行时键置灰，避免会话绑定方案非全局激活时误判为不可发送）。
   const canSend =
     !showCancel &&
     !uploading &&
-    configConfigured &&
     (inputValue.trim().length > 0 ||
       pendingFiles.length > 0);
 
@@ -348,22 +401,21 @@ const { check, canCheck } = useConfigReadiness({
     // ：发送文本统一取 sendText（正常= inputValue；queued 重发=原文本快照）
     const sendText = queued ? queued.text : inputValue;
 
-    // ── 配置就绪守卫：未就绪则弹出 ConfigCheckModal 阻断发送 ──
-    if (canCheck) {
-      const result = check();
-      if (!result.isReady) {
-        setConfigCheckMissingItems(result.missingItems);
-        setShowConfigCheckModal(true);
-        return;
-      }
-    }
-
     // ：queued 重发是程序触发的发送动作，不是"点发送=停止"的用户手势；
     //   且重发仅在前序 chat:send promise settle（目标会话运行态已复位）后发生
     if (!queued && showCancel) {
       // ：停止动作绑定捕获的目标会话 ID——即便此间会话被切换，
       //   也只中止用户按下发送/停止那一刻的目标会话，不误伤其他运行中会话
       abortChat(targetConversationId);
+      return;
+    }
+    // ── 模型配置就绪守卫：解析源 = 目标会话绑定的模型配置方案（与 chat:send 运行期同一函数） ──
+    //    无方案 / 方案不完整 / 解析取回失败 → 弹窗显式失败；不回落全局激活方案、不选首个方案。
+    const sendReadiness = await fetchConversationReadiness(targetConversationId);
+    const readinessResult = check(sendReadiness);
+    if (!readinessResult.isReady) {
+      setConfigCheckMissingItems(readinessResult.missingItems);
+      setShowConfigCheckModal(true);
       return;
     }
     // ── 场景c：文件上传中 → 明确提示（原为 canSend=false 静默 return）──
@@ -447,7 +499,7 @@ const { check, canCheck } = useConfigReadiness({
     pendingFiles,
     clearLocalOnly,
     check,
-    canCheck,
+    fetchConversationReadiness,
     conversationId,
     isConversationCancelPendingSettle,
     fileSavingCount,

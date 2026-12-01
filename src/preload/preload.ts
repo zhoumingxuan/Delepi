@@ -63,6 +63,13 @@ const electronAPI = {
      * （{boundProfileId, boundProfileName, boundProfileValid, activeProfileId, activeProfileName}）
      */
     listProfiles: (params?: { conversationId?: string }) => ipcRenderer.invoke(IPC_CONFIG.PROFILES_LIST, params),
+    /**
+     * 会话模型配置就绪检查（与 chat:send 运行期取值同一解析函数）
+     * 可选 { conversationId } → 该会话绑定方案；缺省 → 新建对话将要绑定的方案
+     * 返回 ConversationModelReadiness（无方案时 profileResolved=false 且三要素缺失全列）
+     */
+    getConversationReadiness: (params?: { conversationId?: string }) =>
+      ipcRenderer.invoke(IPC_CONFIG.CONVERSATION_READINESS, params),
     /** 另存为模型档案：主进程把当前生效配置（九键+开关/档位）快照为新档案，同名覆盖；blank=true 时创建空白方案（9 文本键空串+开关/档位取默认值） */
     saveProfile: (params: { name: string; blank?: boolean }) => ipcRenderer.invoke(IPC_CONFIG.PROFILES_SAVE, params),
     /** 删除模型档案；删除即删除（不转移、不补选第一个方案）：被删方案若是当前选中方案则选中态置空，指向它的会话绑定一并清空（这些对话进入无方案状态） */

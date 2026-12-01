@@ -339,11 +339,6 @@ export const ConfigDrawer = memo(function ConfigDrawer({
   const { message: antdMessage, modal: antdModal } = AntApp.useApp();
   const [form] = Form.useForm<AppSettings>();
 
-  // 视觉模型三字段是否未配置（用于视觉识别开关旁轻量提示）
-  const visionLlmUnconfigured = !config.visionLlmBaseUrl
-    || !config.visionLlmApiKey
-    || !config.visionLlmModel;
-
   const calcDrawerWidth = useCallback(() => {
     const w = window.innerWidth;
     if (w >= 1200) return Math.min(700, Math.round(w * 0.38));
@@ -442,6 +437,15 @@ export const ConfigDrawer = memo(function ConfigDrawer({
     }
     return next as Partial<AppSettings>;
   }, [config, selectedProfile]);
+
+  /**
+   * 视觉模型三字段是否未配置（用于视觉识别开关旁轻量提示）。
+   * 取值源 = 当前展示方案的三块槽位值（displayConfig：会话绑定方案 / 列表态全局选中方案），
+   * 不再读全局运行时三键——全局键只是全局激活方案的投影，会话绑定方案非激活时会误报。
+   */
+  const visionLlmUnconfigured = !displayConfig.visionLlmBaseUrl
+    || !displayConfig.visionLlmApiKey
+    || !displayConfig.visionLlmModel;
 
   /** 清空三块模型配置（规格3 的第一步；协议两键清为 undefined → 下拉显示「未选择」） */
   const clearModelSlots = useCallback(() => {

@@ -126,9 +126,6 @@ export const DELIVERY_TYPE_IMAGE = '图片';
 export const DELIVERY_TYPE_FILE_LINK = '文件链接';
 
 
-/** 方案交付类型 */
-export const DELIVERY_TYPE_PLAN = '方案';
-
 /** 简报交付类型 */
 export const DELIVERY_TYPE_RESEARCH_REPORT = '简报';
 
@@ -198,7 +195,6 @@ export const EXECUTOR_DELIVERY_TYPES = [
   '线索集合',
   '简报',
   '权威结论',
-  '方案',
   '文件链接',
   '图片',
 ] as const;

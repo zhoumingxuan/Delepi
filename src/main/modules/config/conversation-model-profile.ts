@@ -17,7 +17,12 @@
  * 五、本模块不 import electron，可被 harness 直接驱动。
  */
 
-import type { AppSettings, ModelProfile } from '@shared/types/config';
+import type {
+  AppSettings,
+  ConversationModelReadiness,
+  MainModelMissingKey,
+  ModelProfile,
+} from '@shared/types/config';
 import { EMPTY_MODEL_SLOT_VALUES, MODEL_SLOT_CONFIG_KEYS } from '@shared/constants';
 import { configManager } from './config-manager';
 import { getRecentSelectedProfileId, setRecentSelectedProfileId } from './recent-selected-profile';
@@ -209,12 +214,26 @@ export function bindConversationToProfile(conversationId: string, profileId: str
  * - 值守「新建对话指令」复用本函数，因此同样按该变量得到默认方案（或空串）。
  */
 export function createUnboundConversation(title?: string): ConversationRecord {
-  const recentProfileId = getRecentSelectedProfileId();
-  const profileExists =
-    recentProfileId !== '' &&
-    configManager.getSettings().modelProfiles.some((item) => item.id === recentProfileId);
-  const modelProfileId = profileExists ? recentProfileId : '';
+  const pendingProfile = resolveNewConversationProfile();
+  const modelProfileId = pendingProfile ? pendingProfile.id : '';
   return createConversation(modelProfileId, title);
+}
+
+/**
+ * 新建对话将要绑定的方案（与 createUnboundConversation 同一判定，避免两处各写一份）：
+ * 「最近选择的配置方案 ID」全局变量 → 该方案必须仍在 modelProfiles 中；
+ * 变量为空或方案已不存在 → null（无方案：不选首个方案、不回落全局激活方案）。
+ */
+export function resolveNewConversationProfile(): ModelProfile | null {
+  const recentProfileId = getRecentSelectedProfileId();
+  if (recentProfileId === '') {
+    return null;
+  }
+  const profile = configManager.getSettings().modelProfiles.find((item) => item.id === recentProfileId);
+  if (!profile) {
+    return null;
+  }
+  return profile;
 }
 
 /**
@@ -256,4 +275,64 @@ export function createConversationWithSelectedProfile(profileId: string): Conver
   const record = createConversation(profileId);
   setRecentSelectedProfileId(profileId);
   return record;
+}
+
+/** 主模型三要素缺失项（settings=null 即无方案 → 三要素全缺，作为调用方显式失败的依据） */
+function collectMainModelMissing(settings: AppSettings | null): MainModelMissingKey[] {
+  const missing: MainModelMissingKey[] = [];
+  if (!settings) {
+    missing.push('baseUrl', 'apiKey', 'modelName');
+    return missing;
+  }
+  if (settings.mainModelBaseUrl.trim() === '') {
+    missing.push('baseUrl');
+  }
+  if (settings.mainModelApiKey.trim() === '') {
+    missing.push('apiKey');
+  }
+  if (settings.mainModelName.trim() === '') {
+    missing.push('modelName');
+  }
+  return missing;
+}
+
+/**
+ * 「本次发送将会使用的模型配置」就绪视图（渲染层发送前置守卫的唯一来源）。
+ *
+ * - 有会话：与 chat:send / 值守注入完全同一函数 resolveConversationModelConfig（含悬空绑定自愈告警）；
+ * - 无会话：与 createUnboundConversation 同一判定（新建对话即将绑定的方案）；
+ * - 无方案 / 方案缺必需协议键：profileResolved=false + 三要素缺失全列，调用方显式失败；
+ *   不回落全局激活方案、不选首个方案、不补任何默认值。
+ */
+export function inspectConversationModelReadiness(conversationId: string | null): ConversationModelReadiness {
+  if (!conversationId) {
+    const pendingProfile = resolveNewConversationProfile();
+    if (!pendingProfile) {
+      return {
+        profileId: '',
+        profileName: '',
+        profileResolved: false,
+        missing: collectMainModelMissing(null),
+        warnings: [],
+      };
+    }
+    const pendingSettings = isCompleteProfile(pendingProfile)
+      ? composeSettingsFromProfile(pendingProfile)
+      : null;
+    return {
+      profileId: pendingProfile.id,
+      profileName: pendingProfile.name,
+      profileResolved: pendingSettings !== null,
+      missing: collectMainModelMissing(pendingSettings),
+      warnings: [],
+    };
+  }
+  const resolution = resolveConversationModelConfig(conversationId);
+  return {
+    profileId: resolution.profileId,
+    profileName: resolution.profileName,
+    profileResolved: resolution.settings !== null,
+    missing: collectMainModelMissing(resolution.settings),
+    warnings: resolution.warnings,
+  };
 }

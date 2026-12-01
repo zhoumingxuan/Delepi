@@ -1301,6 +1301,9 @@ export async function runMainAgent(
               // 值守后台 run 期间不直读全局（缺省回落全局仅限诊断直调场景）
               visionModelConfig: options.visionModelConfig,
               visionEnabled: options.runtimeSettingsSnapshot.visionEnabled,
+              // 主模型三键 run 快照随工具上下文贯通：run_with_python 的前置就绪判定读该快照
+              // （来源＝会话绑定方案解析结果，不读全局运行时键）
+              mainModelConfig: options.modelConfig,
             },
             // 记录会话随 options 传入（executor 循环领养 modelMessages
             //   作为 runtimeMessages）；onTurnEnd=轮收口回调（草稿 seal 用 executor 任务级

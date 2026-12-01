@@ -72,6 +72,12 @@ export const IPC_CONFIG = {
   PROFILES_EXPORT: 'config:profiles-export',
   /** 从 JSON 文件导入模型档案（渲染→主，invoke：12 配置键白名单容错提取+补位，新 uuid 追加，不自动激活） */
   PROFILES_IMPORT: 'config:profiles-import',
+  /**
+   * 会话模型配置就绪检查（渲染→主，invoke）
+   * 参数 { conversationId? } → ConversationModelReadiness：带 conversationId = 该会话已落库的绑定方案；
+   * 缺省 = 新建对话将要绑定的方案。与 chat:send 运行期取值同一解析函数（唯一数据源）。
+   */
+  CONVERSATION_READINESS: 'config:conversation-readiness',
 } as const;
 
 // --- 对话管理 IPC 通道 ---
