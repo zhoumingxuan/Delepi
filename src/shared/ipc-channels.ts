@@ -66,7 +66,7 @@ export const IPC_CONFIG = {
   PROFILES_SAVE: 'config:profiles-save',
   /** 删除模型档案；删除激活方案时激活自动转移至剩余第一个方案并应用其 15 键（事务整体成功或整体回滚）（渲染→主，invoke） */
   PROFILES_DELETE: 'config:profiles-delete',
-  /** 切换模型档案：批量写九键+开关/档位（部分失败不回滚），成功后写 activeProfileId（渲染→主，invoke） */
+  /** 切换模型档案：带 conversationId → 只写该会话方案绑定；不带 → 事务写 15 键 + activeProfileId（渲染→主，invoke） */
   PROFILES_SWITCH: 'config:profiles-switch',
   /** 导出模型档案到 JSON 文件（渲染→主，invoke：main 直调另存为对话框，ModelProfile 原样序列化落盘） */
   PROFILES_EXPORT: 'config:profiles-export',
@@ -80,6 +80,8 @@ export const IPC_CONV = {
   LIST: 'conv:list',
   /** 创建对话 */
   CREATE: 'conv:create',
+  /** 新建对话前置检查（渲染→主，invoke）：返回是否需用户选择方案及当前方案列表 */
+  CREATE_PRECHECK: 'conv:create-precheck',
   /** 删除对话 */
   DELETE: 'conv:delete',
   /** 获取对话消息列表 */

@@ -54,10 +54,10 @@ import {
 } from '../mail/mail-provider';
 import { saveSetting } from '../../db';
 import {
-  createConversation,
   getConversationById,
   listConversations,
 } from '../../db/repositories/conversation.repo';
+import { createUnboundConversation } from '../config/conversation-model-profile';
 import {
   filterMailsAtOrAfterCursor,
   mailImapPollSince,
@@ -1720,8 +1720,8 @@ async function executeSendCommand(
 }
 
 /**
- * 新建对话指令执行：createConversation() 新建会话 → 推送跳转（前端切到新会话）
- * → 在新会话内注入消息。新会话无模型方案绑定，注入时按 resolver 懒绑定当前激活方案。
+ * 新建对话指令执行：新建会话（创建即「无方案」，不继承任何既有方案）→ 推送跳转（前端切到新会话）
+ * → 在新会话内注入消息（无方案时注入显式失败并回执，绝不回落任何方案）。
  */
 async function executeNewConversationCommand(
   command: NewConversationCommand,
@@ -1732,7 +1732,7 @@ async function executeNewConversationCommand(
   uid: number,
   subject: string,
 ): Promise<MailHandlingResult> {
-  const created = createConversation();
+  const created = createUnboundConversation();
   writeWatchLog(
     'INFO',
     'watch.command',

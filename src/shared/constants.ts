@@ -64,6 +64,51 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
 
 };
 
+/**
+ * 模型配置方案槽位键全集（15 键 = 主智能体 6 + 执行子智能体 6 + 视觉识别 3）。
+ * 单一事实来源：config-manager 的读取过滤、conversation-model-profile 的方案合成、
+ * ipc-handlers 的方案切换/删除/导出与 config:save 目标定位统一引用本常量。
+ * visionEnabled 为视觉识别总开关，不属槽位键、不入方案。
+ */
+export const MODEL_SLOT_CONFIG_KEYS = [
+  'mainModelBaseUrl',
+  'mainModelApiKey',
+  'mainModelName',
+  'mainModelMultimodal',
+  'mainThinkingLevel',
+  'mainModelProtocol',
+  'executorModelBaseUrl',
+  'executorModelApiKey',
+  'executorModelName',
+  'executorThinkingLevel',
+  'executorContextCompressionThreshold',
+  'executorModelProtocol',
+  'visionLlmBaseUrl',
+  'visionLlmApiKey',
+  'visionLlmModel',
+] as const;
+
+/**
+ * 模型槽位键的空态取值（无方案时三块模型配置的唯一合法空值）。
+ * 仅包含「存在空态取值」的 13 键；协议两键（mainModelProtocol/executorModelProtocol）
+ * 为 'cc' | 'responses' 必填枚举、无空态取值，方案缺该键视为方案数据不完整，不得以默认值补齐。
+ */
+export const EMPTY_MODEL_SLOT_VALUES: Readonly<Record<string, string | boolean>> = {
+  mainModelBaseUrl: '',
+  mainModelApiKey: '',
+  mainModelName: '',
+  mainModelMultimodal: false,
+  mainThinkingLevel: '',
+  executorModelBaseUrl: '',
+  executorModelApiKey: '',
+  executorModelName: '',
+  executorThinkingLevel: '',
+  executorContextCompressionThreshold: '',
+  visionLlmBaseUrl: '',
+  visionLlmApiKey: '',
+  visionLlmModel: '',
+};
+
 /** 单次最多上传文件数 */
 export const MAX_UPLOAD_COUNT = 10;
 

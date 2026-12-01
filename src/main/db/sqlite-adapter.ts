@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS conversations (
     is_running INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    -- 阶段7：会话级模型方案绑定（''=未绑定，首次运行时懒绑定当前激活方案）
+    -- 阶段7：会话级模型方案绑定（''=无方案：未选择或方案已被删除，运行期不回落任何其他方案）
     model_profile_id TEXT NOT NULL DEFAULT ''
 );
 

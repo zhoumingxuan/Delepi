@@ -5,7 +5,7 @@
 
 import { HARDCODED_CONFIG, DEFAULT_MAX_TOKENS } from './env';
 import type { HardcodedConfig, AppSettings, ComputedConfig, AppConfig } from '../../types/config';
-import { DEFAULT_APP_SETTINGS } from '@shared/constants';
+import { DEFAULT_APP_SETTINGS, MODEL_SLOT_CONFIG_KEYS } from '@shared/constants';
 import type { ModelProfile } from '@shared/types/config';
 import { listSettings, saveSetting } from '../../db';
 import { v4 as uuidv4 } from 'uuid';
@@ -55,7 +55,11 @@ export class ConfigManager {
     Object.assign(this.settings, patch);
   }
 
-  /** 重新加载配置（从 SQLite settings 表读取并合并默认值） */
+  /**
+   * 重新加载配置（从 SQLite settings 表读取并合并默认值）
+   * 零兜底口径：方案列表与激活方案键一律保持库内原值——列表为空即「无方案」，
+   * 激活键为空/悬空即「无选中方案」，加载期不补建默认方案、不补选第一个方案。
+   */
   reload(): void {
     const rows = listSettings();
     const saved: Partial<AppSettings> = {};
@@ -65,53 +69,17 @@ export class ConfigManager {
       }
     }
 
-// 过滤空字符串值，避免覆盖非空默认值
+    // 空串过滤的唯一例外：模型槽位键的 '' 是合法取值（如思考档位 ''=不设置）。
+    // 若对槽位键按「空串→默认值」过滤，会把已保存的空态改写成默认档位（兜底回填）。
+    const slotKeys = new Set<string>(MODEL_SLOT_CONFIG_KEYS);
     const filtered: Partial<AppSettings> = {};
     for (const [key, value] of Object.entries(saved)) {
-      if (value !== '' && value !== null && value !== undefined) {
+      if (slotKeys.has(key) || (value !== '' && value !== null && value !== undefined)) {
         (filtered as Record<string, unknown>)[key] = value;
       }
     }
 
     this.settings = { ...DEFAULT_APP_SETTINGS, ...filtered };
-
-    // 【模型配置方案使能】方案列表为空时创建默认方案：以当前生效配置（三组九键+多模态开关/思考档位）
-    // 为快照源（对齐 profiles-save 的另存为语义，含 ModelProfile 全部 15 个配置键的合理默认值），
-    // 保证首启/清空后始终存在一个可用方案，前端方案 Select 不再因空列表被禁用；创建后持久化写回 settings 表。
-    if (this.settings.modelProfiles.length === 0) {
-      const defaultProfile: ModelProfile = {
-        id: uuidv4(),
-        name: '默认方案',
-        mainModelBaseUrl: this.settings.mainModelBaseUrl,
-        mainModelApiKey: this.settings.mainModelApiKey,
-        mainModelName: this.settings.mainModelName,
-        mainModelMultimodal: this.settings.mainModelMultimodal,
-        mainThinkingLevel: this.settings.mainThinkingLevel,
-        mainModelProtocol: this.settings.mainModelProtocol,
-        executorModelBaseUrl: this.settings.executorModelBaseUrl,
-        executorModelApiKey: this.settings.executorModelApiKey,
-        executorModelName: this.settings.executorModelName,
-        executorThinkingLevel: this.settings.executorThinkingLevel,
-        executorContextCompressionThreshold: this.settings.executorContextCompressionThreshold,
-        executorModelProtocol: this.settings.executorModelProtocol,
-        visionLlmBaseUrl: this.settings.visionLlmBaseUrl,
-        visionLlmApiKey: this.settings.visionLlmApiKey,
-        visionLlmModel: this.settings.visionLlmModel,
-      };
-      this.settings.modelProfiles = [defaultProfile];
-      saveSetting('modelProfiles', this.settings.modelProfiles);
-    }
-
-    // 【模型配置方案使能】activeProfileId 为空或指向不存在的方案但方案列表非空时，
-    // 自动补选第一个方案并持久化写回，保证链路C（修改配置写回激活方案）不因激活键为空静默失效。
-    const activeProfileIdValid = this.settings.modelProfiles.some(
-      (item) => item.id === this.settings.activeProfileId,
-    );
-    if (this.settings.modelProfiles.length > 0 && !activeProfileIdValid) {
-      this.settings.activeProfileId = this.settings.modelProfiles[0].id;
-      saveSetting('activeProfileId', this.settings.activeProfileId);
-    }
-
     this.computed = this.buildComputedConfig();
   }
 

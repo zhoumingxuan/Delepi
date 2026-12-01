@@ -184,19 +184,6 @@ type AssistantMessageSegment =
   | { id: string; type: 'tool_call'; toolCallId: string };
 
 
-// 已完成任务类型（
-//   即 { success, message, data?, startAt?, finishedAt?, durationSeconds? }，不再做字段转换）
-type CompletedTask = {
-  seq: number;
-  taskName: string;
-  success: boolean;
-  message: string;
-  data?: Record<string, unknown> | string;
-  startAt?: string;
-  finishedAt?: string;
-  durationSeconds?: number;
-};
-
 // ============================================================
 // 内部工具函数
 // ============================================================
@@ -603,10 +590,6 @@ export async function runMainAgent(
   let fullThinking = '';
 
   let turnMessages = [...messages];
-// 跨委派任务上下文跟踪
-  // 仅在本次助手回复流程内有效，不入库、不传前端、不修改 tool_call.arguments
-  let taskSeqCounter = 1;
-  let completedTasks: CompletedTask[] = [];
 
   // ============================================================
 // 多协议适配器（协议选择 + 探查降级）：每轮对话新起实例（非常驻）——
@@ -1216,7 +1199,6 @@ export async function runMainAgent(
         // executor 任务记录会话创建（abort 检查前——未启动即中止分支
         //   亦需 markTerminal('aborted') 收敛）；modelMessages 将被 runDelegatedTask 经
         //   adoptMessages 领养为 runtimeMessages（同一数组引用，真实视图与模型上下文共享）。
-//   任务名解析规则同下方批末 completedEntry（task_name 字段 trim）。
         const recordSession = beginExecutorTaskRecord({
           conversationId,
           delegateCallId: toolCall.id,
@@ -1320,8 +1302,6 @@ export async function runMainAgent(
               visionModelConfig: options.visionModelConfig,
               visionEnabled: options.runtimeSettingsSnapshot.visionEnabled,
             },
-            // 已完成任务数组直接传下去（不做转换）：completedTasks.length>0 时传全量数组，否则 undefined
-            completedTasks: completedTasks.length > 0 ? completedTasks : undefined,
             // 记录会话随 options 传入（executor 循环领养 modelMessages
             //   作为 runtimeMessages）；onTurnEnd=轮收口回调（草稿 seal 用 executor 任务级
             //   reasoning 权威全文，tool-progress 进度文本不进思考条目）
@@ -1404,31 +1384,7 @@ export async function runMainAgent(
           //   seq 采样（contextCompressionMaxMessageSeq）收敛批次末
 
 
-          // 构造 completedEntry 随闭包返回，批次末统一汇总进 completedTasks
-          //   （
-          //   并行执行下闭包内逐个 push 会造成同批次互见脏读，改为批末按完成序统一 push）
-          // success=false 也记录，因为失败原因同样可能是后续任务输入。
-          let completedEntry: CompletedTask | null = null;
-          try {
-            const parsedArguments = JSON.parse(toolCall.function.arguments) as {
-              task_name?: unknown;
-            };
-            const parsedTaskName = typeof parsedArguments.task_name === 'string'
-              ? parsedArguments.task_name.trim()
-              : '';
-            completedEntry = {
-              seq: 0,
-              taskName: parsedTaskName,
-              ...execResult,
-            };
-          } catch {
-            completedEntry = {
-              seq: 0,
-              taskName: '',
-              ...execResult,
-            };
-          }
-          return { toolCall, status: 'success' as const, completedEntry };
+          return { toolCall, status: 'success' as const };
         } catch (error) {
           // catch 内中止不上抛中止错误——中止与非中止失败统一走下方失败消息化路径
           //   （不 throw——单个任务失败不阻塞其他任务）
@@ -1802,19 +1758,6 @@ export async function runMainAgent(
       toolSlotPaired[index]=true;
     }
 
-// 批次完成后：按 settled 结果汇总 completedTasks——
-    //   任务闭包不再直接 push（原串行循环内逐个 push 语义在并行下不成立）；seq 按批次末汇总序赋值。
-    //   配套效果：runDelegatedTask 入参 completedTasks（全量数组）在闭包启动时刻读到的 completedTasks
-    //   即"批次开始前已完成的任务"（同批次 entry 全部延迟至此 push），语义
-    //   route.ts:823（completedTasks 引用传入，批末才汇总）。
-    for (const result of settled) {
-      if (result.status === 'fulfilled' && result.value.status === 'success' && result.value.completedEntry) {
-        const { completedEntry } = result.value;
-        completedEntry.seq = taskSeqCounter++;
-        completedTasks.push(completedEntry);
-      }
-    }
-
     // ============================================================
     // 批次收口（batch settle point）：全中止批次先落库再 throw，顺序为
     //   tool.batch.completed 批次事件 emit → insertMessages 单事务 → seq 批次末统一采样
@@ -2015,8 +1958,6 @@ export async function runMainAgent(
     messageId: assistantMessageId,
     durationMs,
   });
-  taskSeqCounter = 1;
-  completedTasks = [];
 
   // 
   // 再统一清理整个 tasks/ 目录并重建，便于同一轮后续委派任务通过路径读取前序任务临时文件。
@@ -2071,8 +2012,6 @@ export async function runMainAgent(
     //   标题/压缩/视觉三辅助链路直调 openai-client 不经适配器，close 清单不含它们
     //   （降级链两级均失败时 adapter 尚为 null——?. 跳过，无实例可释放）
     adapter?.close();
-    taskSeqCounter = 1;
-    completedTasks = [];
     deleteRunningAssistantMessage(conversationId);
   }
 }

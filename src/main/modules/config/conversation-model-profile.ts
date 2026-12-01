@@ -1,188 +1,157 @@
 /**
- * conversation-model-profile — 会话级模型方案解析（模型配置方案 × 对话隔离）
+ * conversation-model-profile — 会话级模型方案解析与绑定（模型配置方案 × 对话隔离）
  *
- * 设计动机：全局单键 activeProfileId 与全局 14 键是进程级状态，与对话无关；若会话表
- *   无「我用的哪个方案」字段，「对话 A 用方案 A 跑、对话 B 用方案 B 跑，再切回 A」时，
- *   A 的运行只能读到最后一次切换写进全局的 B。
- *
- * 设计：
- * - 持久化：conversations.model_profile_id（仅 ADD COLUMN，存量行回填空串）；
- * - 读取优先级：会话绑定方案（有效） → 当前激活方案（懒绑定后生效，取其存储值合成） → 全局 14 键（无任何方案）；
- * - 写绑定时机：① 会话首次运行时懒绑定当前激活方案；② 用户在配置抽屉里主动切换方案
- *   （PROFILES_SWITCH 带 conversationId → 只改该会话绑定）；
- *   ③ 绑定方案被删除时清空悬空绑定；
- * - 双状态源收敛：会话级切换 = 纯会话绑定变更（零全局
- *   写入）；全局激活方案与全局 15 键收缩为「默认方案/列表态」单一语义；config:save 的写入
- *   目标在编辑发起时随载荷携带 profileId 固定（详见 ipc-handlers.ts 链路C 注释）。本模块
- *   global-active 分支随之改为按激活方案存储值合成（与 conversation 分支同口径）。
- * - 运行期读取：chat:send 与值守注入都经 resolveConversationModelConfig() 取「本次 run 的快照」，
- *   因此「运行中切换方案」不会改变已在跑的 run（快照语义），只影响下一次 run。
- *
- * 本模块不 import electron，可被 harness 直接驱动（config-manager 与 repo 均可桩化/隔离库）。
+ * 一、数据源唯一：conversations.model_profile_id（''=无方案），界面与运行期只认该字段。
+ * 二、读取口径（零兜底）：
+ *   - 绑定方案存在且数据完整 → 该方案三块槽位值为唯一取值来源；
+ *   - 绑定方案已被删除 → 当场清空该会话绑定并返回「无方案」（不回落激活方案、不回落全局键）；
+ *   - 未绑定 → 「无方案」（不懒绑定、不自动选第一个方案）。
+ * 三、写入口径：
+ *   - 新建对话：创建即「无方案」（model_profile_id 空串显式落库并校验行数），不继承全局激活方案、
+ *     不继承界面当前选中方案，不做懒绑定、不在首次发送时补写；
+ *   - 切换对话：打开对话即对悬空绑定做自愈清空（reconcileConversationModelBinding）；
+ *   - 切换方案：PROFILES_SWITCH 带 conversationId → 只改该会话绑定且校验写入结果；
+ *   - 方案删除：PROFILES_DELETE 清空全部指向它的会话绑定。
+ * 四、运行期：chat:send 与值守注入经 resolveConversationModelConfig() 取本次 run 快照；
+ *   settings=null 表示无方案，调用方必须显式失败（禁止自造配置、禁止回退其他方案）。
+ * 五、本模块不 import electron，可被 harness 直接驱动。
  */
 
 import type { AppSettings, ModelProfile } from '@shared/types/config';
+import { EMPTY_MODEL_SLOT_VALUES, MODEL_SLOT_CONFIG_KEYS } from '@shared/constants';
 import { configManager } from './config-manager';
+import { getRecentSelectedProfileId, setRecentSelectedProfileId } from './recent-selected-profile';
 import {
+  createConversation,
   getConversationModelProfileId,
   setConversationModelProfileId,
 } from '../../db/repositories/conversation.repo';
+import type { ConversationRecord } from '../../db/types';
 
-/**
- * 方案字段全集（与 ipc-handlers.ts 的 PROFILE_CONFIG_KEYS 逐键一致；
- * visionEnabled 为全局总开关，不入档、不参与会话级覆盖）
- */
-export const PROFILE_CONFIG_KEYS = [
-  'mainModelBaseUrl',
-  'mainModelApiKey',
-  'mainModelName',
-  'mainModelMultimodal',
-  'mainThinkingLevel',
-  'mainModelProtocol',
-  'executorModelBaseUrl',
-  'executorModelApiKey',
-  'executorModelName',
-  'executorThinkingLevel',
-  'executorContextCompressionThreshold',
-  'executorModelProtocol',
-  'visionLlmBaseUrl',
-  'visionLlmApiKey',
-  'visionLlmModel',
-] as const;
+/** 方案槽位键全集（15 键，与 config:save 目标判定、PROFILES_SWITCH 写回逐键一致） */
+export const PROFILE_CONFIG_KEYS = MODEL_SLOT_CONFIG_KEYS;
 
+/** 协议键（必填枚举，无空态取值：方案缺该键即数据不完整） */
+export const PROTOCOL_CONFIG_KEYS = ['mainModelProtocol', 'executorModelProtocol'] as const;
 
-/** 生效配置来源（用于日志与前端提示） */
-export type ConversationModelConfigSource =
-  | 'conversation'      // 会话绑定方案（权威快照）
-  | 'global-active'     // 会话未绑定 → 懒绑定当前激活方案（首次运行）
-  | 'global-fallback';  // 系统中无任何方案 → 直接用全局 14 键
+/** 生效配置来源（'conversation'=会话绑定方案；'none'=无方案，不可运行） */
+export type ConversationModelConfigSource = 'conversation' | 'none';
 
 /** 解析结果：本次 run 使用的模型配置快照 + 判定来源 */
 export interface ResolvedConversationModelConfig {
-  /** 生效方案 id（'' = 无绑定且无可用方案） */
+  /** 生效方案 id（'' = 无方案） */
   profileId: string;
   profileName: string;
   source: ConversationModelConfigSource;
-  /** 生效设置（source='conversation' 时为「全局设置 + 方案 14 键覆盖」的新对象，绝不改全局对象） */
-  settings: AppSettings;
-  /** 非阻断告警（悬空绑定自愈、无方案回退等），调用方写 WARN 日志 */
+  /** 生效设置（source='conversation' 时为「全局非槽位键 + 方案槽位键」的新对象）；null = 无方案 */
+  settings: AppSettings | null;
+  /** 非阻断告警（悬空绑定自愈、方案数据不完整等），调用方写 WARN 日志 */
   warnings: string[];
 }
 
-/** 会话模型方案绑定只读视图（前端配置抽屉展示用，不产生任何写入） */
+/** 会话方案绑定只读视图（配置抽屉展示用，不产生写入） */
 export interface ConversationModelProfileView {
   conversationId: string;
-  /** 会话绑定的方案 id（'' = 未绑定） */
+  /** 会话绑定的方案 id（'' = 无方案） */
   boundProfileId: string;
-  /** 绑定方案名（绑定失效时为空串） */
+  /** 绑定方案名（无绑定/绑定失效时为空串） */
   boundProfileName: string;
-  /** 绑定是否仍有效 */
+  /** 绑定是否有效（true=绑定方案存在且数据完整） */
   boundProfileValid: boolean;
-  /** 当前全局激活方案 id（'' = 无激活方案） */
+  /** 当前全局选中方案 id（'' = 无选中方案） */
   activeProfileId: string;
   activeProfileName: string;
 }
 
-
-/**
- * 把方案 14 键覆盖到设置副本上（返回新对象；缺失键/undefined 键跳过，保持基准值）。
- * 与 PROFILES_SWITCH 的「逐键 if (value === undefined) continue」语义一致。
- */
-export function applyProfileToSettings(base: AppSettings, profile: ModelProfile): AppSettings {
-  const next: AppSettings = { ...base };
-  const target = next as unknown as Record<string, unknown>;
+/** 方案槽位已定义值（只取 15 键，不携带 id/name；未定义键不出现 → 调用方保持空态） */
+export function pickProfileSlotValues(profile: ModelProfile): Partial<AppSettings> {
+  const next: Record<string, unknown> = {};
   const source = profile as unknown as Record<string, unknown>;
   for (const key of PROFILE_CONFIG_KEYS) {
     const value = source[key];
-    if (value === undefined) {
-      continue;
+    if (value !== undefined) {
+      next[key] = value;
     }
-    target[key] = value;
   }
-  return next;
+  return next as Partial<AppSettings>;
+}
+
+/** 方案是否具备完整必需枚举键（缺协议键 = 数据不完整，不得以任何默认值补齐） */
+export function isCompleteProfile(profile: ModelProfile): boolean {
+  return PROTOCOL_CONFIG_KEYS.every((key) => {
+    const value = profile[key];
+    return value === 'cc' || value === 'responses';
+  });
 }
 
 /**
- * 解析某个会话本次 run 使用的模型配置（**运行期唯一读取点**）。
+ * 由方案合成当次可用配置：先清空 13 个可空槽位键，再逐键填入方案存储值。
+ * 全局设置只提供非槽位键（visionEnabled 等）；协议两键由方案提供（调用前须经 isCompleteProfile 校验）。
+ */
+export function composeSettingsFromProfile(profile: ModelProfile): AppSettings {
+  const next: Record<string, unknown> = {
+    ...(configManager.getSettings() as unknown as Record<string, unknown>),
+  };
+  for (const key of PROFILE_CONFIG_KEYS) {
+    if (key in EMPTY_MODEL_SLOT_VALUES) {
+      next[key] = EMPTY_MODEL_SLOT_VALUES[key];
+    }
+  }
+  const source = profile as unknown as Record<string, unknown>;
+  for (const key of PROFILE_CONFIG_KEYS) {
+    const value = source[key];
+    if (value !== undefined) {
+      next[key] = value;
+    }
+  }
+  return next as unknown as AppSettings;
+}
+
+/**
+ * 解析某个会话本次 run 使用的模型配置（运行期唯一读取点）。
  *
- * 6 个边界行为：
- * 1) 历史会话从未绑定过方案：绑定为空 → 懒绑定当前激活方案（写库），本次用全局/激活方案配置；
- * 2) 绑定的方案被删除：清空悬空绑定 + 告警，回落当前激活方案（若还有方案），否则回落全局 14 键；
- * 3) 该会话正在运行中用户切换方案：本次 run 已持有快照，不受影响；绑定按切换决定，下一次 run 生效；
- * 4) 新建会话：绑定为空，首次运行时懒绑定（与 1 同路径）；
- * 5) 值守邮件触发新建会话：与 4 完全一致（createConversation → 注入时懒绑定）；
- * 6) 系统中一个方案都没有：不写绑定，直接用全局 14 键，不报错。
+ * 边界行为（全部为显式空态或显式失败，无任何回退分支）：
+ * 1) 未绑定方案 → settings=null（无方案），调用方显式失败；
+ * 2) 绑定方案已被删除 → 清空该会话绑定 + settings=null，不回落任何其他方案；
+ * 3) 绑定方案缺必需协议键 → settings=null（方案数据不完整），不清空绑定、不补默认值；
+ * 4) 无会话上下文 → settings=null（无方案）；
+ * 5) 运行中切换方案不影响已经在跑的 run（快照语义），只影响下一次 run。
  */
 export function resolveConversationModelConfig(conversationId: string | null): ResolvedConversationModelConfig {
-  const globalSettings = configManager.getSettings();
-  const profiles = globalSettings.modelProfiles;
-  const activeProfile = profiles.find((item) => item.id === globalSettings.activeProfileId) ?? null;
   const warnings: string[] = [];
-
   if (!conversationId) {
-    // 无会话上下文（防御性分支）：等价「未绑定」，不写任何绑定；取值口径与会话内
-    // global-active 分支一致（激活方案存在 → 按其存储值合成；applyProfileToSettings
-// 返回新对象，天然不含 configManager 内部引用（语义保持）
-    return {
-      profileId: activeProfile?.id ?? '',
-      profileName: activeProfile?.name ?? '',
-      source: activeProfile ? 'global-active' : 'global-fallback',
-      settings: activeProfile
-        ? applyProfileToSettings(globalSettings, activeProfile)
-        : { ...globalSettings },
-      warnings,
-    };
+    return { profileId: '', profileName: '', source: 'none', settings: null, warnings };
   }
 
   const boundId = getConversationModelProfileId(conversationId);
-  if (boundId) {
-    const boundProfile = profiles.find((item) => item.id === boundId) ?? null;
-    if (boundProfile) {
-      return {
-        profileId: boundProfile.id,
-        profileName: boundProfile.name,
-        source: 'conversation',
-        settings: applyProfileToSettings(globalSettings, boundProfile),
-        warnings,
-      };
-    }
-    // 边界 2：绑定方案已被删除 → 自愈清空绑定（不阻断本次运行）
-    warnings.push(`会话绑定的方案 ${boundId} 已不存在：已清除该会话的悬空绑定，按当前激活方案运行`);
+  if (!boundId) {
+    return { profileId: '', profileName: '', source: 'none', settings: null, warnings };
+  }
+
+  const boundProfile = configManager.getSettings().modelProfiles.find((item) => item.id === boundId);
+  if (!boundProfile) {
+    // 绑定方案已被删除：当场清空绑定（切换对话/运行时双入口都会落到这里），不回落任何方案
+    warnings.push(`会话绑定的方案 ${boundId} 已不存在：已清空该会话的方案绑定，本次按「无方案」处理`);
     try {
       setConversationModelProfileId(conversationId, '');
     } catch (err) {
       warnings.push(`悬空绑定清理失败：${err instanceof Error ? err.message : String(err)}`);
     }
+    return { profileId: '', profileName: '', source: 'none', settings: null, warnings };
   }
 
-  if (activeProfile) {
-    // 边界 1/4/5：未绑定（或刚被清空）→ 懒绑定当前激活方案，本次 run 行为一致
-    try {
-      setConversationModelProfileId(conversationId, activeProfile.id);
-    } catch (err) {
-      warnings.push(`会话懒绑定写入失败（本次运行继续使用全局配置）：${err instanceof Error ? err.message : String(err)}`);
-    }
-    // 懒绑定后本会话的方案身份 = activeProfile，配置取值与其余
-    // conversation 分支同口径：applyProfileToSettings（激活方案 15 键覆盖全局副本），而非直接
-    // 返回全局 15 键运行时——全局运行时已收缩为「默认方案投影」语义，不再承诺等于任一会话
-// 上下文方案的值；本分支返回新合成对象，天然不含 configManager 内部引用。
-    return {
-      profileId: activeProfile.id,
-      profileName: activeProfile.name,
-      source: 'global-active',
-      settings: applyProfileToSettings(globalSettings, activeProfile),
-      warnings,
-    };
+  if (!isCompleteProfile(boundProfile)) {
+    warnings.push(
+      `方案「${boundProfile.name}」缺少协议字段（mainModelProtocol/executorModelProtocol）：按「无方案」处理，不补任何默认值`,
+    );
+    return { profileId: boundId, profileName: boundProfile.name, source: 'none', settings: null, warnings };
   }
 
-  // 边界 6：系统中没有任何方案 → 全局 14 键，不写绑定
-  warnings.push('系统中没有任何模型方案：本次运行使用全局模型配置（不写会话绑定）');
-  // 返回全局设置浅拷贝（原返回 configManager 内部引用，误写即全局污染）
   return {
-    profileId: '',
-    profileName: '',
-    source: 'global-fallback',
-    settings: { ...globalSettings },
+    profileId: boundProfile.id,
+    profileName: boundProfile.name,
+    source: 'conversation',
+    settings: composeSettingsFromProfile(boundProfile),
     warnings,
   };
 }
@@ -191,22 +160,100 @@ export function resolveConversationModelConfig(conversationId: string | null): R
 export function inspectConversationModelProfile(conversationId: string): ConversationModelProfileView {
   const settings = configManager.getSettings();
   const boundProfileId = getConversationModelProfileId(conversationId);
-  const boundProfile = settings.modelProfiles.find((item) => item.id === boundProfileId) ?? null;
-  const activeProfile = settings.modelProfiles.find((item) => item.id === settings.activeProfileId) ?? null;
+  const boundProfile = settings.modelProfiles.find((item) => item.id === boundProfileId);
+  const activeProfile = settings.modelProfiles.find((item) => item.id === settings.activeProfileId);
   return {
     conversationId,
-    boundProfileId,
-    boundProfileName: boundProfile?.name ?? '',
+    boundProfileId: boundProfile ? boundProfileId : '',
+    boundProfileName: boundProfile ? boundProfile.name : '',
     boundProfileValid: Boolean(boundProfile),
-    activeProfileId: activeProfile?.id ?? '',
-    activeProfileName: activeProfile?.name ?? '',
+    activeProfileId: activeProfile ? activeProfile.id : '',
+    activeProfileName: activeProfile ? activeProfile.name : '',
   };
+}
+
+/** 会话绑定状态（切换对话/打开对话时的自愈结果） */
+export type ConversationBindingState = 'bound' | 'cleared' | 'none';
+
+/**
+ * 切换对话时刻的绑定自愈：绑定的方案已不存在 → 立即把该会话方案字段置空并落库。
+ * @returns 'bound'=绑定有效；'cleared'=本次清空了悬空绑定；'none'=本来就没有绑定
+ */
+export function reconcileConversationModelBinding(conversationId: string): ConversationBindingState {
+  const boundId = getConversationModelProfileId(conversationId);
+  if (!boundId) {
+    return 'none';
+  }
+  const exists = configManager.getSettings().modelProfiles.some((item) => item.id === boundId);
+  if (exists) {
+    return 'bound';
+  }
+  setConversationModelProfileId(conversationId, '');
+  return 'cleared';
 }
 
 /**
  * 把会话绑定到指定方案（PROFILES_SWITCH 带 conversationId 时调用）。
- * profileId='' 表示解绑。返回是否命中会话行。
+ * profileId='' 表示解绑。返回是否命中会话行（调用方必须校验，禁止忽略写入结果）。
  */
 export function bindConversationToProfile(conversationId: string, profileId: string): boolean {
   return setConversationModelProfileId(conversationId, profileId);
+}
+
+/**
+ * 新建对话：model_profile_id 只取「最近选择的配置方案 ID」全局变量，且该变量所指方案
+ * 必须仍在 modelProfiles 中（存在性校验）；否则显式写入空串（'' = 无方案）。
+ * - 不读取全局激活方案 settings.activeProfileId，也不读取界面当前选中方案；
+ * - 不引入懒绑定、首次发送补写绑定、自动选第一个方案、默认方案合成等任何兜底路径；
+ * - 由 createConversation 显式写入该值并校验落库行数（changes>0），不依赖列默认值；
+ * - 值守「新建对话指令」复用本函数，因此同样按该变量得到默认方案（或空串）。
+ */
+export function createUnboundConversation(title?: string): ConversationRecord {
+  const recentProfileId = getRecentSelectedProfileId();
+  const profileExists =
+    recentProfileId !== '' &&
+    configManager.getSettings().modelProfiles.some((item) => item.id === recentProfileId);
+  const modelProfileId = profileExists ? recentProfileId : '';
+  return createConversation(modelProfileId, title);
+}
+
+/**
+ * 新建对话前置检查结果（conv:create-precheck 返回）：全局变量为空时需用户选择方案。
+ */
+export interface NewConversationCreatePrecheck {
+  /** true=全局变量为空，需用户选择方案；false=保持现状直接创建 */
+  needsProfileSelection: boolean;
+  /** 当前全部模型配置方案（供弹框选择） */
+  profiles: ModelProfile[];
+}
+
+/**
+ * 新建对话前置检查（仅新建对话入口调用）：
+ * - 「最近选择的配置方案 ID」全局变量为空 → 需用户从现有方案中选择（返回当前方案列表）；
+ * - 全局变量已有值 → 无需选择（保持现状，按 createUnboundConversation 创建）。
+ * 只读：不写全局变量、不写库。
+ */
+export function inspectNewConversationDefault(): NewConversationCreatePrecheck {
+  return {
+    needsProfileSelection: getRecentSelectedProfileId() === '',
+    profiles: configManager.getSettings().modelProfiles,
+  };
+}
+
+/**
+ * 新建对话（用户已显式选择方案）：
+ * 1) 校验所选方案仍在 modelProfiles 中（不存在即显式失败，不回落其他方案）；
+ * 2) 以该方案 ID 作为 conversations.model_profile_id 创建对话（createConversation 校验落库行数）；
+ * 3) 创建成功后写入「最近选择的配置方案 ID」全局变量（写入点仅此新建对话路径）。
+ */
+export function createConversationWithSelectedProfile(profileId: string): ConversationRecord {
+  const profileExists = configManager
+    .getSettings()
+    .modelProfiles.some((item) => item.id === profileId);
+  if (!profileExists) {
+    throw new Error(`所选方案不存在或已被删除，无法创建对话：profileId=${profileId}`);
+  }
+  const record = createConversation(profileId);
+  setRecentSelectedProfileId(profileId);
+  return record;
 }

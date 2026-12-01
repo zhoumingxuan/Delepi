@@ -132,17 +132,6 @@ type ParsedDelegateExecutorInputResult = {
   issues: string[];
 };
 
-type CompletedTaskInfo = {
-  seq: number;
-  taskName: string;
-  success: boolean;
-  message: string;
-  data?: Record<string, unknown> | string;
-  startAt?: string;
-  finishedAt?: string;
-  durationSeconds?: number;
-};
-
 type ExecutorRuntimeContext = Partial<ToolRuntimeContext>;
 
 function extractAssistantReasoning(
@@ -383,19 +372,10 @@ ${fileTexts.join('\n')}
 
 function buildExecutorTaskIntro(
   input: ParsedDelegateExecutorInput,
-  completedTasks?: CompletedTaskInfo[],
   currentUploadedFiles?: DelegatedUploadedFile[],
   finalOutputDir?: string,
   runDir?: string,
 ): string {
-  const completedTasksSection = completedTasks?.length
-    ? `
-# 已完成任务清单（**仅供参考，用于任务交接**)
-\`\`\`json
-${JSON.stringify(completedTasks)}
-\`\`\`
-`
-    : '';
   const currentUploadedFilesSection = buildCurrentUploadedFilesText(currentUploadedFiles);
   const finalOutputDirSection = finalOutputDir
     ? `# 最终输出目录（**仅用于写入最终输出协议文件**）\n\`${finalOutputDir}\``
@@ -426,13 +406,11 @@ ${finalOutputDirSection ? `\n${finalOutputDirSection}` : ''}
   ${input.contextData}
 \`\`\`
 ${currentUploadedFilesSection ? `\n\n${currentUploadedFilesSection}` : ''}
-${completedTasksSection ? `\n\n${completedTasksSection}` : ''}
   `.trim();
 }
 
 function buildExecutorPlainTextPrompt(options: {
   taskInput: ParsedDelegateExecutorInput;
-  completedTasks?: CompletedTaskInfo[];
   currentUploadedFiles?: DelegatedUploadedFile[];
   finalOutputDir?: string;
   runDir?: string;
@@ -440,7 +418,6 @@ function buildExecutorPlainTextPrompt(options: {
   const sections = [
     buildExecutorTaskIntro(
       options.taskInput,
-      options.completedTasks,
       options.currentUploadedFiles,
       options.finalOutputDir,
       options.runDir,
@@ -962,8 +939,6 @@ export type RunDelegatedTaskOptions = {
   conversationId: string;
   /** 工具运行时上下文 */
   toolContext?: Partial<ToolRuntimeContext>;
-  /** 已完成任务列表（用于任务交接） */
-  completedTasks?: CompletedTaskInfo[];
   /** 当前上传文件 */
   currentUploadedFiles?: DelegatedUploadedFile[];
   /** 最终输出目录 */
@@ -1095,7 +1070,7 @@ function buildMemberSkillPrioritySection(skillTags: string[]): string {
   }
 
   return `
-# 【优先使用的基础技能清单】
+# 优先使用的【基础技能】清单
 \`\`\`
 ${skillTags.map((tag) => `- ${tag}`).join('\n')}
 \`\`\`
@@ -1230,7 +1205,6 @@ export async function runDelegatedTask(
 // 构建消息（清单块尾拼在 buildExecutorPlainTextPrompt 产物之后，保证位于用户提示词最后面）
   const plainExecutorPrompt = buildExecutorPlainTextPrompt({
     taskInput: parsedInput,
-    completedTasks: options.completedTasks,
     currentUploadedFiles: options.currentUploadedFiles,
     finalOutputDir: options.finalOutputDir,
     runDir: toolContext.runDir,

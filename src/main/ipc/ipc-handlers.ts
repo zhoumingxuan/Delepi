@@ -68,13 +68,20 @@ import {
 } from '../modules/skill-system/skill-registry';
 import { truncateConversationTitle } from '../modules/main-agent/title-generation';
 import { configManager } from '../modules/config/config-manager';
+import { setRecentSelectedProfileId } from '../modules/config/recent-selected-profile';
 import { updateManager } from '../modules/update/update-manager';
 import {
-  applyProfileToSettings,
   bindConversationToProfile,
+  createConversationWithSelectedProfile,
+  createUnboundConversation,
   inspectConversationModelProfile,
+  inspectNewConversationDefault,
+  isCompleteProfile,
+  pickProfileSlotValues,
+  reconcileConversationModelBinding,
   resolveConversationModelConfig,
   type ConversationModelProfileView,
+  type NewConversationCreatePrecheck,
 } from '../modules/config/conversation-model-profile';
 import {
   loadDynamicTools,
@@ -96,7 +103,6 @@ import {
   type WatchStopResult,
 } from '../modules/watch/watch-service';
 import {
-  createConversation as createConversationRecord,
   deleteConversation as deleteConversationRecord,
   ensureConversation,
   clearConversationModelProfileBindings,
@@ -105,6 +111,7 @@ import {
   getDb,
   listConversations,
   listRendererMessages,
+  listSettings,
   listTags,
   removeTag,
   renameConversationTitle,
@@ -193,7 +200,7 @@ import {
 } from '../modules/chat/conversation-runtime';
 
 import type { ConversationCleanupOptions } from '@shared/types/conversation-cleanup';
-import { DEFAULT_APP_SETTINGS } from '@shared/constants';
+import { DEFAULT_APP_SETTINGS, EMPTY_MODEL_SLOT_VALUES, MODEL_SLOT_CONFIG_KEYS } from '@shared/constants';
 import {
   computeConversationCleanupPreview,
   executeConversationCleanup,
@@ -435,13 +442,20 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     //   注意：begin 与 try 之间禁止再插入任何可抛出的语句（此处仅 null 判定，
     //   防止新的闸门旁路泄漏）。
     try {
-      // 本次 run 的模型配置快照：会话绑定方案优先；未绑定则懒绑定当前激活方案；
-      // 无任何方案时回落全局 14 键。快照语义 → 运行中切换方案不影响本次 run。
+      // 本次 run 的模型配置快照：唯一来源=该会话已落库的绑定方案；
+      // 无方案（未绑定/方案已删除）→ settings=null → 下方显式失败，绝不回落任何其他方案。
+      // 快照语义 → 运行中切换方案不影响本次 run。
       const modelResolution = resolveConversationModelConfig(conversationId);
       for (const warning of modelResolution.warnings) {
         writeMainLog('WARN', 'chat.model-profile', `conversationId=${conversationId} ${warning}`);
       }
       const runSettings = modelResolution.settings;
+      // 无方案 = 不可运行：显式失败，不回落任何方案/全局键
+      if (!runSettings) {
+        throw new Error(
+          '当前对话未绑定模型配置方案（无方案）：请在「配置 → 模型配置」中为该对话选择或新建方案后再发送',
+        );
+      }
       // 校验主模型 API Key 非空（按本次 run 生效配置判定：绑定方案可能自带可用 key）
       const mainModelApiKey = runSettings.mainModelApiKey;
       if (!mainModelApiKey || mainModelApiKey.trim() === '') {
@@ -763,7 +777,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
  * 上下文方案。
    */
   type ConfigSaveParamsWithContext = ConfigSaveParams & {
-    /** 发起编辑的会话 id（兜底通道：profileId 缺失时按该会话当前绑定解析写入目标） */
+    /** 发起编辑的会话 id（profileId 缺失时按该会话已落库的绑定方案定位写入目标） */
     conversationId?: string;
     /** 编辑发起时的上下文方案 id（首选通道：保存到达时直接定位该方案写入） */
     profileId?: string;
@@ -779,9 +793,8 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
       );
     }
     // 方案键（PROFILE_CONFIG_KEYS 15 键）写入目标 = 编辑发起时随载荷固定的
-    // profileId，解析优先级：① 载荷 profileId 有效（存在于 modelProfiles）→ 无条件写入该方案
-    // （身份明确，无需「现值===基准」一致性守卫）；② 载荷缺失（兼容旧调用方/防御）→ 按会话绑定
-    // （conversationId）解析；③ 均无 → 回落全局 activeProfileId（列表态兼容）。
+    // profileId，解析优先级：① 载荷 profileId 有效（存在于 modelProfiles）→ 无条件写入该方案；
+    // ② 载荷缺失 → 按该会话已落库的绑定方案定位；③ 均无 = 无方案 → 抛错拒绝，不写任何全局键。
     // 全局 15 键运行时单键写入仅在「写入目标 = 当前全局激活方案」时执行（运行时=激活方案的投影）；
     // 写入目标 ≠ 激活方案（迟到保存 / 会话绑定方案非激活）时零全局运行时写入——结构上杜绝
     // 「把方案 A 上下文的编辑写进方案 B 的运行时」。非方案键（visionEnabled 等）走全局设置写入。
@@ -790,51 +803,41 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
       const s = configManager.getSettings();
       const ctxProfileId = typeof params.profileId === 'string' ? params.profileId.trim() : '';
       const ctxConversationId = typeof params.conversationId === 'string' ? params.conversationId.trim() : '';
+      // 写入目标 = 唯一的「当前选中方案」：① 载荷 profileId（编辑发起时的上下文方案身份）；
+      // ② 载荷缺失时取该会话已落库的绑定方案（同样是真实的选中身份）。
+      // 两者都不成立 = 无方案：直接拒绝写入，绝不改写全局运行时键（禁止把编辑落到无方案空态上）。
       let targetId = ctxProfileId && s.modelProfiles.some((item) => item.id === ctxProfileId)
         ? ctxProfileId
         : '';
-      if (!targetId) {
-        const boundProfileId = ctxConversationId && getConversationById(ctxConversationId)
-          ? getConversationModelProfileId(ctxConversationId)
-          : '';
+      if (!targetId && ctxConversationId && getConversationById(ctxConversationId)) {
+        const boundProfileId = getConversationModelProfileId(ctxConversationId);
         targetId = boundProfileId && s.modelProfiles.some((item) => item.id === boundProfileId)
           ? boundProfileId
-          : s.activeProfileId;
+          : '';
       }
-      if (targetId) {
-        const profiles = [...s.modelProfiles];
-        const idx = profiles.findIndex((item) => item.id === targetId);
-        if (idx >= 0) {
-          // 无条件写入目标方案：写入身份由载荷固定（随数据携带），不取自到达时刻
-          const next = { ...profiles[idx] } as ModelProfile & Record<string, unknown>;
-          next[params.key] = params.value;
-          profiles[idx] = next as ModelProfile;
-          saveSetting('modelProfiles', profiles);
-          configManager.setSetting('modelProfiles', profiles);
-        }
-        // 运行时投影：仅当写入目标 = 当前全局激活方案时同步 15 键运行时单键，保持
-        // 「全局默认方案存储 = 全局运行时」一致；否则零全局运行时写入（不污染默认方案运行时）
-        if (targetId === s.activeProfileId) {
-          saveSetting(params.key, params.value);
-          const appSettings = configManager.getSettings();
-          if (params.key in appSettings) {
-            configManager.setSetting(
-              params.key as keyof AppSettings,
-              params.value as AppSettings[keyof AppSettings],
-            );
-          }
-        }
-        return;
-      }
-      // 无任何方案（targetId=''，无方案回退态）：旧行为——仅写全局运行时单键（此时全局运行时
-      // 是唯一配置源，等价 resolver global-fallback 分支的读取口径）
-      saveSetting(params.key, params.value);
-      const fallbackSettings = configManager.getSettings();
-      if (params.key in fallbackSettings) {
-        configManager.setSetting(
-          params.key as keyof AppSettings,
-          params.value as AppSettings[keyof AppSettings],
+      if (!targetId) {
+        throw new Error(
+          'ERR_NO_MODEL_PROFILE：当前对话没有绑定模型配置方案（或方案已被删除），模型配置无处保存；请先选择或新建方案',
         );
+      }
+      const profiles = [...s.modelProfiles];
+      const idx = profiles.findIndex((item) => item.id === targetId);
+      // 无条件写入目标方案：写入身份由载荷固定（随数据携带），不取自到达时刻的可变状态
+      const next = { ...profiles[idx] } as ModelProfile & Record<string, unknown>;
+      next[params.key] = params.value;
+      profiles[idx] = next as ModelProfile;
+      saveSetting('modelProfiles', profiles);
+      configManager.setSetting('modelProfiles', profiles);
+      // 运行时镜像仅当写入目标 = 当前全局选中方案时同步（非选中方案零全局写入）
+      if (targetId === s.activeProfileId) {
+        saveSetting(params.key, params.value);
+        const appSettings = configManager.getSettings();
+        if (params.key in appSettings) {
+          configManager.setSetting(
+            params.key as keyof AppSettings,
+            params.value as AppSettings[keyof AppSettings],
+          );
+        }
       }
       return;
     }
@@ -886,35 +889,26 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     /** 切换后该会话的绑定方案 id（未传 conversationId 时为 ''） */
     conversationProfileId: string;
     /**
-     * 带 conversationId 分支返回的方案合成配置（= 全局设置 + 方案 15 键覆盖，
-     * 供前端会话分支回填表单；
-     * 未带 conversationId 时不返回该字段（列表态全局切换）。
+     * 带 conversationId 分支返回的目标方案槽位值（只含方案自身已定义的 15 键之一，
+     * 不含全局基底、不含默认值），供前端「先清空后填充」；
+     * 未带 conversationId 时不返回该字段（列表态切换写全局选中方案）。
      */
-    resolvedSettings?: AppSettings;
+    resolvedSettings?: Partial<AppSettings>;
   };
 
-  /** 档案切换批量写回的配置键全集（三组九键 + mainModelMultimodal + mainThinkingLevel + mainModelProtocol + executorThinkingLevel + executorModelProtocol + executorContextCompressionThreshold；visionEnabled 总开关不入档） */
-  const PROFILE_CONFIG_KEYS = [
-    'mainModelBaseUrl',
-    'mainModelApiKey',
-    'mainModelName',
-    'mainModelMultimodal',
-    'mainThinkingLevel',
-    'mainModelProtocol',
-    'executorModelBaseUrl',
-    'executorModelApiKey',
-    'executorModelName',
-    'executorThinkingLevel',
-    'executorContextCompressionThreshold',
-    'executorModelProtocol',
-    'visionLlmBaseUrl',
-    'visionLlmApiKey',
-    'visionLlmModel',
-  ] as const;
+  /**
+   * 方案槽位键全集（15 键：主智能体 6 + 执行子智能体 6 + 视觉识别 3；visionEnabled 总开关不入档）。
+   * 唯一来源 = @shared/constants 的 MODEL_SLOT_CONFIG_KEYS，禁止在本文件另立一份字面量。
+   */
+  const PROFILE_CONFIG_KEYS = MODEL_SLOT_CONFIG_KEYS;
 
   ipcMain.handle(IPC_CONFIG.PROFILES_LIST, async (_event, params?: ProfileListParams): Promise<ProfileListResult> => {
     const settings = configManager.getSettings();
     const conversationId = typeof params?.conversationId === 'string' ? params.conversationId.trim() : '';
+    // 读取即自愈：绑定方案已被删除 → 此刻把该会话方案字段置空并落库，视图如实返回「无方案」
+    if (conversationId && getConversationById(conversationId)) {
+      reconcileConversationModelBinding(conversationId);
+    }
     const conversationProfile = conversationId && getConversationById(conversationId)
       ? inspectConversationModelProfile(conversationId)
       : null;
@@ -931,7 +925,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
       throw new Error('档案名称不能为空');
     }
     // 另存为：以主进程当前生效配置（九键+开关/档位/协议）为权威快照源；同名档案覆盖并保留原 id。
-    // blank=true：新建空白方案——9 个文本键取空串，开关/档位取 DEFAULT_APP_SETTINGS 默认值
+    // blank=true：新建空白方案——9 个文本键取空串，开关关闭、档位/阈值 ''（不设置）；仅协议键取必填枚举初始值
     // （禁止存空串：config-manager reload() 过滤空串，重启后默认值回填会造成方案内容漂移）；
     // blank 非 true 一律拒绝：必须显式 mode:'snapshot-overwrite' 才放行（见下方守卫）
     // ——防止错位态下把全局值写入非上下文方案。
@@ -952,14 +946,16 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
           mainModelBaseUrl: '',
           mainModelApiKey: '',
           mainModelName: '',
-          mainModelMultimodal: DEFAULT_APP_SETTINGS.mainModelMultimodal,
-          mainThinkingLevel: DEFAULT_APP_SETTINGS.mainThinkingLevel,
+          // 空白方案 = 槽位空态：文本空串、开关关闭、档位/阈值 ''（不设置）。
+          // 协议两键为必填枚举（无空态取值），是唯一需要初始值的位置，单列于「需用户授权」清单。
+          mainModelMultimodal: false,
+          mainThinkingLevel: '',
           mainModelProtocol: DEFAULT_APP_SETTINGS.mainModelProtocol,
           executorModelBaseUrl: '',
           executorModelApiKey: '',
           executorModelName: '',
-          executorThinkingLevel: DEFAULT_APP_SETTINGS.executorThinkingLevel,
-          executorContextCompressionThreshold: DEFAULT_APP_SETTINGS.executorContextCompressionThreshold,
+          executorThinkingLevel: '',
+          executorContextCompressionThreshold: '',
           executorModelProtocol: DEFAULT_APP_SETTINGS.executorModelProtocol,
           visionLlmBaseUrl: '',
           visionLlmApiKey: '',
@@ -991,91 +987,31 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     }
     saveSetting('modelProfiles', profiles);
     configManager.setSetting('modelProfiles', profiles);
-    // 首次保存自动激活：仅当前无激活方案（activeProfileId===''）时补写激活键，防止同名覆盖既有
-    // 非激活方案时错切激活标记；返回实际激活 id——空时补写后即新档案 id，非空保持原值
-    let activeProfileId = settings.activeProfileId;
-    if (activeProfileId === '') {
-      activeProfileId = profile.id;
-      saveSetting('activeProfileId', activeProfileId);
-      configManager.setSetting('activeProfileId', activeProfileId);
-    }
-    return { profiles, activeProfileId };
+    // 保存方案不改变「当前选中方案」：新建/覆盖方案后不自动激活（零兜底），
+    // 选中态只由用户显式切换改变、由删除选中方案置空。
+    return { profiles, activeProfileId: settings.activeProfileId };
   });
 
   ipcMain.handle(IPC_CONFIG.PROFILES_DELETE, async (_event, params: ProfileDeleteParams): Promise<ProfileListResult> => {
     const settings = configManager.getSettings();
     const profiles = settings.modelProfiles.filter((item) => item.id !== params.id);
+    // 删除即删除：不转移激活态、不补选第一个方案、不把其他方案的槽位值写进全局运行时（零兜底）。
+    // 被删方案若正是全局选中方案 → 选中态置空（activeProfileId=''），界面据此呈现「无方案」。
     let activeProfileId = settings.activeProfileId;
-    // 【模型配置方案使能】删除激活方案后的激活态转移：剩余非空时自动补选第一个为 activeProfileId，
-    // 并在写 activeProfileId 之前按新激活方案以 PROFILES_SWITCH 同语义应用其 15 键，
-    // 使「激活方案」与「运行时配置键」始终一致，杜绝「激活=满配置方案、运行时=旧值」错位态经链路C
-    // 污染其他方案存储；剩余为空（activeProfileId===''）时不应用任何键，全局键保持现状且不报错；
-    // 激活 id 为空或悬空（指向已不存在的方案）时同样统一补选，禁止本分支静默失效。
-    // 15 键 + activeProfileId 写入整体包入 getDb().transaction（同 PROFILES_SWITCH
-    // 列表态事务范式）：任一键失败即整体回滚并抛错——此时下方 modelProfiles 落库与绑定清理均不执行
-    // （删除整体失败、可重试），DB 恒为「全成或全不改」，杜绝删除错位态触发的「半个方案」级联污染；
-    // configManager 内存同步统一延后到事务提交成功后回放（内存永不超前于已提交的库状态）。
-    if (!profiles.some((item) => item.id === activeProfileId)) {
-      activeProfileId = profiles.length > 0 ? profiles[0].id : '';
-      const errors: string[] = [];
-      const appliedKv: Array<[string, unknown]> = [];
-      const nextActiveProfile = profiles.length > 0 ? profiles[0] : null;
-      try {
-        getDb().transaction(() => {
-          if (activeProfileId && nextActiveProfile) {
-            for (const key of PROFILE_CONFIG_KEYS) {
-              try {
-                const value = nextActiveProfile[key];
-                // 协议键/压缩阈值键缺键回填：转移到的档案缺该键时以 DEFAULT_APP_SETTINGS 默认值落库并即时生效，杜绝残留已删档案旧值
-                if (
-                  value === undefined &&
-                  (key === 'mainModelProtocol' || key === 'executorModelProtocol' || key === 'executorContextCompressionThreshold')
-                ) {
-                  const fallbackValue = DEFAULT_APP_SETTINGS[key];
-                  saveSetting(key, fallbackValue);
-                  appliedKv.push([key, fallbackValue]);
-                  continue;
-                }
-                if (value === undefined) continue;
-                saveSetting(key, value);
-                appliedKv.push([key, value]);
-              } catch (error) {
-                const msg = error instanceof Error ? error.message : String(error);
-                errors.push(`${key}: ${msg}`);
-              }
-            }
-          }
-          if (errors.length > 0) {
-            // 抛出以触发事务回滚（better-sqlite3：transaction 函数抛错即 ROLLBACK，DB 恢复删除前状态）
-            throw new Error('__PROFILE_DELETE_TX_ROLLBACK__');
-          }
-          saveSetting('activeProfileId', activeProfileId);
-        })();
-      } catch (txError) {
-        if (errors.length > 0) {
-          // 已整体回滚：全局运行时（库+内存）与方案列表均保持删除前状态；重试删除可自愈
-          throw new Error(
-            `删除方案后激活转移「${nextActiveProfile?.name ?? ''}」部分失败（${errors.length}/${PROFILE_CONFIG_KEYS.length} 键写入失败，事务已整体回滚，方案未删除、全局配置保持删除前状态；重试删除可自愈）：${errors.join('；')}`,
-          );
-        }
-        throw txError;
-      }
-      // 事务提交成功：统一同步 configManager 内存（逐键 setSetting，提交后内存态与 PROFILES_SWITCH 列表态一致）
-      for (const [key, value] of appliedKv) {
-        configManager.setSetting(key as keyof AppSettings, value as AppSettings[keyof AppSettings]);
-      }
+    if (activeProfileId === params.id) {
+      activeProfileId = '';
+      saveSetting('activeProfileId', activeProfileId);
       configManager.setSetting('activeProfileId', activeProfileId);
     }
     saveSetting('modelProfiles', profiles);
     configManager.setSetting('modelProfiles', profiles);
-    // 删除方案后清空所有指向它的会话绑定（悬空绑定自愈的主动侧；
-    // 运行期 resolver 仍有第二道兜底：绑定失效即清空并回落激活方案）
+    // 清空所有指向该方案的会话绑定：这些对话此后即「无方案」（三块配置为空、下拉无可选项）
     const clearedBindings = clearConversationModelProfileBindings(params.id);
     if (clearedBindings > 0) {
       writeMainLog(
         'WARN',
         'config.profile',
-        `方案 ${params.id} 已删除：清空 ${clearedBindings} 个会话的模型方案绑定`,
+        `方案 ${params.id} 已删除：清空 ${clearedBindings} 个会话的模型方案绑定（这些对话进入无方案状态）`,
       );
     }
     return { profiles, activeProfileId };
@@ -1085,22 +1021,31 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     const settings = configManager.getSettings();
     const profile = settings.modelProfiles.find((item) => item.id === params.id);
     if (!profile) {
-      throw new Error('档案不存在或已被删除');
+      throw new Error('方案不存在或已被删除');
+    }
+    // 方案缺必需协议键 = 数据不完整：显式失败，不写默认值、不做部分写回
+    if (!isCompleteProfile(profile)) {
+      throw new Error(
+        `方案「${profile.name}」缺少协议字段（mainModelProtocol/executorModelProtocol），无法切换；请在方案中补齐后再试`,
+      );
     }
     const targetConversationId = typeof params?.conversationId === 'string' ? params.conversationId.trim() : '';
 
     if (targetConversationId) {
-      // 会话级切换 = 纯会话绑定变更：只写 conversations.model_profile_id（单条 UPDATE，
-      // 天然原子），零全局写入——不写全局 15 键运行时、不写 activeProfileId。全局①②仅承担
-      // 「默认方案/列表态」单一语义（仅列表态切换 / PROFILES_DELETE 激活转移 / PROFILES_SAVE 空位
-      // 补位 / reload 补选时写入），会话级切换不制造「全局运行时 = 非默认方案值」的双状态源错位。
-      // 返回 resolvedSettings（= 全局设置 + 新方案 15 键覆盖，applyProfileToSettings 口径）供前端
-      // 会话分支回填表单；activeProfileId 返回当前真实全局激活（本次未改写）。
+      // 会话级切换 = 只改该会话绑定（单条 UPDATE），并校验写入结果：
+      // 清空由界面在发起切换前完成 → 本分支返回目标方案自身槽位值（不合成全局基底）→
+      // 界面按返回值填充（为空即保持空态）→ 绑定已在本分支落库。
       if (!getConversationById(targetConversationId)) {
         throw new Error('会话不存在或已被删除，无法切换该对话的方案绑定');
       }
-      bindConversationToProfile(targetConversationId, profile.id);
-      const resolvedSettings = applyProfileToSettings(configManager.getSettings(), profile);
+      const bound = bindConversationToProfile(targetConversationId, profile.id);
+      if (!bound) {
+        throw new Error('会话方案绑定写入失败（会话行未命中）：请重试');
+      }
+      // 写入「最近选择的配置方案 ID」全局变量：唯一写入时机 = 用户在某个对话中经方案下拉
+      // 选择/切换且结果成功落库之后（本分支已校验 bound=true）；不落库、不写任何配置文件。
+      // 唯一消费者 = 新建对话创建路径（createUnboundConversation），其他位置不读取该变量。
+      setRecentSelectedProfileId(profile.id);
       writeMainLog(
         'INFO',
         'config.profile',
@@ -1110,35 +1055,23 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
         activeProfileId: settings.activeProfileId,
         profileName: profile.name,
         conversationProfileId: profile.id,
-        resolvedSettings,
+        resolvedSettings: pickProfileSlotValues(profile),
       };
     }
 
-// 列表态（无会话上下文）＝应用默认方案：全局 15 键 + activeProfileId 写入。
-    // 切换流程：逐键「saveSetting 落库」。15 键循环 + activeProfileId 写入整体包入
-    // getDb().transaction（同 conversation.repo.ts deleteConversationGuarded 事务范式）——任一键
-    // 失败即整体回滚，DB 恒为「全成或全不改」，杜绝「半个 B」错乱态；configManager 内存同步统一
-    // 延后到事务提交成功后回放（内存永不超前于已提交的库状态，回滚后内存/库保持一致）。
+    // 列表态（无会话上下文）＝设定「当前选中方案」：15 键先清空后填充，逐键落库 + activeProfileId 同事务。
+    // 缺键不跳过、不回填默认值：可空键写入空态值，必填枚举键缺失即整体失败（事务回滚）。
     const errors: string[] = [];
     const appliedKv: Array<[string, unknown]> = [];
     try {
       getDb().transaction(() => {
         for (const key of PROFILE_CONFIG_KEYS) {
           try {
-            const value = profile[key];
-            // 兜底：存量档案缺 mainThinkingLevel 时 value=undefined（stringifyJson(undefined)=undefined 经 better-sqlite3 绑定 NULL，触发 value_json NOT NULL 约束抛错）；
-            // 跳过 undefined 键，保持当前生效档位不动（对齐 visionEnabled 不入档语义）
-            // 协议键/压缩阈值键缺键回填：存量档案缺该键时以 DEFAULT_APP_SETTINGS 默认值落库并即时生效，杜绝切换后残留上一档案值
-            if (
-              value === undefined &&
-              (key === 'mainModelProtocol' || key === 'executorModelProtocol' || key === 'executorContextCompressionThreshold')
-            ) {
-              const fallbackValue = DEFAULT_APP_SETTINGS[key];
-              saveSetting(key, fallbackValue);
-              appliedKv.push([key, fallbackValue]);
-              continue;
+            const stored = profile[key];
+            const value: unknown = stored === undefined ? EMPTY_MODEL_SLOT_VALUES[key] : stored;
+            if (value === undefined) {
+              throw new Error('方案缺少该键（必填枚举无空态取值）');
             }
-            if (value === undefined) continue;
             saveSetting(key, value);
             appliedKv.push([key, value]);
           } catch (error) {
@@ -1155,11 +1088,11 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     } catch (txError) {
       if (errors.length > 0) {
         // 已整体回滚：全局运行时（库+内存）保持切换前状态；重试切换可自愈
-        throw new Error(`切换档案「${profile.name}」部分失败（${errors.length}/${PROFILE_CONFIG_KEYS.length} 键写入失败，事务已整体回滚，全局配置保持切换前状态；重试切换可自愈）：${errors.join('；')}`);
+        throw new Error(`切换方案「${profile.name}」失败（${errors.length}/${PROFILE_CONFIG_KEYS.length} 键写入失败，事务已整体回滚，配置保持切换前状态；重试切换可自愈）：${errors.join('；')}`);
       }
       throw txError;
     }
-// 事务提交成功：统一同步 configManager 内存（逐键 setSetting，保持内存态一致）
+    // 事务提交成功：统一同步 configManager 内存（逐键 setSetting，提交后内存态与库一致）
     for (const [key, value] of appliedKv) {
       configManager.setSetting(key as keyof AppSettings, value as AppSettings[keyof AppSettings]);
     }
@@ -1167,8 +1100,9 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     return { activeProfileId: profile.id, profileName: profile.name, conversationProfileId: '', resolvedSettings: undefined };
   });
 
-  // ---- 方案导出/导入（文件 IO）：导出=ModelProfile 原样序列化落盘（密钥明文）；导入=白名单容错提取+补位，新档案追加不激活 ----
-  type ProfileExportParams = { profileId: string };
+  // ---- 方案导出/导入（文件 IO）：导出=ModelProfile 原样序列化落盘（密钥明文）；导入=白名单容错提取（零补位）+ 追加为新方案，不激活 ----
+  /** 导出参数：profileId=当前选中方案 id（唯一数据源）；conversationId=会话上下文（用于服务端核对绑定一致性） */
+  type ProfileExportParams = { profileId: string; conversationId?: string };
   type ProfileExportResult =
     | { ok: true; filePath: string }
     | { ok: false; canceled?: boolean; error?: string };
@@ -1186,8 +1120,25 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     | { ok: false; code: 'READ_ERROR' | 'INVALID_JSON' | 'NOT_A_PROFILE'; error?: string };
 
   ipcMain.handle(IPC_CONFIG.PROFILES_EXPORT, async (_event, params: ProfileExportParams): Promise<ProfileExportResult> => {
-    const settings = configManager.getSettings();
-    const profile = settings.modelProfiles.find((item) => item.id === params?.profileId);
+    const profileId = typeof params?.profileId === 'string' ? params.profileId.trim() : '';
+    const conversationId = typeof params?.conversationId === 'string' ? params.conversationId.trim() : '';
+    if (!profileId) {
+      return { ok: false, error: '未选择配置方案，无法导出' };
+    }
+    // 导出数据源唯一 = 当前选中方案：带会话上下文时必须与该会话已落库的绑定方案一致，
+    // 否则拒绝（防止导出「全局默认/列表首项/缓存值」等其他方案）
+    if (conversationId) {
+      const boundProfileId = getConversationModelProfileId(conversationId);
+      if (boundProfileId !== profileId) {
+        return { ok: false, error: '导出目标与当前对话已绑定的方案不一致，已拒绝导出（请重新打开配置确认当前方案）' };
+      }
+    }
+    // 与数据库真实记录一致：直接读 settings 表的 modelProfiles，不读内存镜像
+    const storedRows = listSettings();
+    const storedProfiles = Array.isArray(storedRows.modelProfiles)
+      ? (storedRows.modelProfiles as ModelProfile[])
+      : [];
+    const profile = storedProfiles.find((item) => item.id === profileId);
     if (!profile) {
       return { ok: false, error: '方案不存在或已被删除' };
     }
@@ -1232,32 +1183,52 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
       return { ok: false, code: 'NOT_A_PROFILE' };
     }
     const source = parsed as Record<string, unknown>;
-    // 「有什么则导入什么」：15 配置键白名单容错提取——类型合法取文件值，缺失/非法按补位规则
-    //（9 文本键 ''、开关/档位/协议/压缩阈值取 DEFAULT_APP_SETTINGS 实值；档位禁存空串：'' 与缺失/非法同等对待，
-    //  防 config-manager reload() 空串过滤+默认值回填造成方案内容漂移；压缩阈值 '' 为不设置默认值、与空串过滤
-    //  相容无漂移，属合法取值）。文件 id 一律忽略，恒新 uuid。
+    // 「有什么则导入什么」：15 配置键白名单容错提取——类型合法取文件值，缺失/非法一律保持空态（零补位）。
+    // 空态取值唯一来源 = @shared/constants 的 EMPTY_MODEL_SLOT_VALUES（13 键存在空态取值；
+    // 该常量不含协议两键，故协议键缺失时保持「未定义」，方案随之被判为数据不完整——切换被显式拒绝、
+    // 运行期按「无方案」处理），绝不取 DEFAULT_APP_SETTINGS 的任何值补位。
+    // 文件 id 一律忽略、恒新 uuid；结果一律 push 追加为新方案，绝不覆写任何既有方案。
     const validThinkingLevels: readonly string[] = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
     const validModelProtocols: readonly string[] = ['cc', 'responses'];
     // 压缩阈值档位：'' 为不设置默认值（与 reload 空串过滤相容、无漂移），与 64K/128K/256K 同为合法取值
     const validCompressionThresholds: readonly string[] = ['', '64K', '128K', '256K'];
+    const readValidThinkingLevel = (value: unknown): ModelProfile['mainThinkingLevel'] | null =>
+      typeof value === 'string' && validThinkingLevels.includes(value)
+        ? (value as ModelProfile['mainThinkingLevel'])
+        : null;
+    const readValidModelProtocol = (value: unknown): ModelProfile['mainModelProtocol'] | null =>
+      typeof value === 'string' && validModelProtocols.includes(value)
+        ? (value as ModelProfile['mainModelProtocol'])
+        : null;
+    const readValidCompressionThreshold = (value: unknown): ModelProfile['executorContextCompressionThreshold'] | null =>
+      typeof value === 'string' && validCompressionThresholds.includes(value)
+        ? (value as ModelProfile['executorContextCompressionThreshold'])
+        : null;
+    /** 空态文本槽位：唯一来源 EMPTY_MODEL_SLOT_VALUES（非字符串即空串，不取任何默认值） */
+    const emptySlotText = (key: string): string => {
+      const value = EMPTY_MODEL_SLOT_VALUES[key];
+      return typeof value === 'string' ? value : '';
+    };
+    /** 空态开关槽位：唯一来源 EMPTY_MODEL_SLOT_VALUES（仅 true 视为开启） */
+    const emptySlotFlag = (key: string): boolean => EMPTY_MODEL_SLOT_VALUES[key] === true;
+    // 全部槽位先落空态（零补位）；协议两键不在此列——缺失即保持未定义，由 isCompleteProfile 判为不完整
     const newProfile: ModelProfile = {
       id: uuidv4(),
       name: '',
-      mainModelBaseUrl: '',
-      mainModelApiKey: '',
-      mainModelName: '',
-      mainModelMultimodal: DEFAULT_APP_SETTINGS.mainModelMultimodal,
-      mainThinkingLevel: DEFAULT_APP_SETTINGS.mainThinkingLevel,
-      mainModelProtocol: DEFAULT_APP_SETTINGS.mainModelProtocol,
-      executorModelBaseUrl: '',
-      executorModelApiKey: '',
-      executorModelName: '',
-      executorThinkingLevel: DEFAULT_APP_SETTINGS.executorThinkingLevel,
-      executorContextCompressionThreshold: DEFAULT_APP_SETTINGS.executorContextCompressionThreshold,
-      executorModelProtocol: DEFAULT_APP_SETTINGS.executorModelProtocol,
-      visionLlmBaseUrl: '',
-      visionLlmApiKey: '',
-      visionLlmModel: '',
+      mainModelBaseUrl: emptySlotText('mainModelBaseUrl'),
+      mainModelApiKey: emptySlotText('mainModelApiKey'),
+      mainModelName: emptySlotText('mainModelName'),
+      mainModelMultimodal: emptySlotFlag('mainModelMultimodal'),
+      mainThinkingLevel: readValidThinkingLevel(EMPTY_MODEL_SLOT_VALUES.mainThinkingLevel) ?? '',
+      executorModelBaseUrl: emptySlotText('executorModelBaseUrl'),
+      executorModelApiKey: emptySlotText('executorModelApiKey'),
+      executorModelName: emptySlotText('executorModelName'),
+      executorThinkingLevel: readValidThinkingLevel(EMPTY_MODEL_SLOT_VALUES.executorThinkingLevel) ?? '',
+      executorContextCompressionThreshold:
+        readValidCompressionThreshold(EMPTY_MODEL_SLOT_VALUES.executorContextCompressionThreshold) ?? '',
+      visionLlmBaseUrl: emptySlotText('visionLlmBaseUrl'),
+      visionLlmApiKey: emptySlotText('visionLlmApiKey'),
+      visionLlmModel: emptySlotText('visionLlmModel'),
     };
     let importedCount = 0;
     let skippedCount = 0;
@@ -1287,18 +1258,6 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     } else if ('mainModelMultimodal' in source) {
       skippedCount += 1;
     }
-    const readValidThinkingLevel = (value: unknown): ModelProfile['mainThinkingLevel'] | null =>
-      typeof value === 'string' && validThinkingLevels.includes(value)
-        ? (value as ModelProfile['mainThinkingLevel'])
-        : null;
-    const readValidModelProtocol = (value: unknown): ModelProfile['mainModelProtocol'] | null =>
-      typeof value === 'string' && validModelProtocols.includes(value)
-        ? (value as ModelProfile['mainModelProtocol'])
-        : null;
-    const readValidCompressionThreshold = (value: unknown): ModelProfile['executorContextCompressionThreshold'] | null =>
-      typeof value === 'string' && validCompressionThresholds.includes(value)
-        ? (value as ModelProfile['executorContextCompressionThreshold'])
-        : null;
     const mainThinkingLevel = readValidThinkingLevel(source.mainThinkingLevel);
     if (mainThinkingLevel !== null) {
       newProfile.mainThinkingLevel = mainThinkingLevel;
@@ -1357,13 +1316,9 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     profiles.push(newProfile);
     saveSetting('modelProfiles', profiles);
     configManager.setSetting('modelProfiles', profiles);
-    // 防御性激活补位：仅 activeProfileId 为空时指向新方案（正常态由 config-manager.reload() 保证非空）
-    let activeProfileId = settings.activeProfileId;
-    if (activeProfileId === '') {
-      activeProfileId = newProfile.id;
-      saveSetting('activeProfileId', activeProfileId);
-      configManager.setSetting('activeProfileId', activeProfileId);
-    }
+    // 导入不改变激活方案（决策3）：导入前是哪个激活方案，导入后仍是哪个；
+    // 也不因 activeProfileId 为空就把新方案设为激活——空态保持空态，由用户显式选择。
+    const activeProfileId = settings.activeProfileId;
     return { ok: true, profile: newProfile, profiles, activeProfileId, importedCount, skippedCount, renamed };
   });
   // ================================================================
@@ -1816,8 +1771,23 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     return listConversations();
   });
 
-  ipcMain.handle(IPC_CONV.CREATE, async (): Promise<ConversationListItem> => {
-    return createConversationRecord();
+  ipcMain.handle(
+    IPC_CONV.CREATE,
+    async (_event, params?: { modelProfileId?: string }): Promise<ConversationListItem> => {
+      // 用户在新建对话弹框中显式选择方案：校验方案存在 → 创建绑定该方案的对话 → 写入全局变量。
+      const selectedProfileId = params?.modelProfileId;
+      if (typeof selectedProfileId === 'string' && selectedProfileId !== '') {
+        return createConversationWithSelectedProfile(selectedProfileId);
+      }
+      // 未显式指定方案：保持现状（读「最近选择的配置方案 ID」全局变量 → 存在性校验 → 二值写入），
+      // 不继承界面当前选中方案。
+      return createUnboundConversation();
+    },
+  );
+
+  ipcMain.handle(IPC_CONV.CREATE_PRECHECK, async (): Promise<NewConversationCreatePrecheck> => {
+    // 新建对话前置检查：全局变量为空 → 需用户选择方案；非空 → 保持现状直接创建。
+    return inspectNewConversationDefault();
   });
 
   ipcMain.handle(IPC_CONV.DELETE, async (_event, id: string): Promise<void> => {
@@ -1926,6 +1896,9 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
    *   （流式窗口内库行可能是半成品，直接读取会丢失实时视图）
    */
   ipcMain.handle(IPC_CONV.GET_MESSAGES, async (_event, conversationId: string) => {
+    // 切换对话即校验方案绑定：绑定的方案已被删除 → 此刻把该会话方案字段置空并落库，
+    // 界面随后呈现「无方案」（下拉无可选项、三块模型配置为空），绝不回填任何替代方案
+    reconcileConversationModelBinding(conversationId);
     const list = listRendererMessages(conversationId);
 
     // running 快照恒优先替换同 id 库行；同一快照条目上的执行中工具占位

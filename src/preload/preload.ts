@@ -30,7 +30,9 @@ const electronAPI = {
   },
   conversations: {
     list: () => ipcRenderer.invoke(IPC_CONV.LIST),
-    create: () => ipcRenderer.invoke(IPC_CONV.CREATE),
+    create: (params?: { modelProfileId?: string }) => ipcRenderer.invoke(IPC_CONV.CREATE, params),
+    /** 新建对话前置检查：返回 { needsProfileSelection, profiles }（全局变量为空时需用户选择方案） */
+    createPrecheck: () => ipcRenderer.invoke(IPC_CONV.CREATE_PRECHECK),
     delete: (id: string) => ipcRenderer.invoke(IPC_CONV.DELETE, id),
     getMessages: (id: string) => ipcRenderer.invoke(IPC_CONV.GET_MESSAGES, id),
     /**
@@ -63,10 +65,10 @@ const electronAPI = {
     listProfiles: (params?: { conversationId?: string }) => ipcRenderer.invoke(IPC_CONFIG.PROFILES_LIST, params),
     /** 另存为模型档案：主进程把当前生效配置（九键+开关/档位）快照为新档案，同名覆盖；blank=true 时创建空白方案（9 文本键空串+开关/档位取默认值） */
     saveProfile: (params: { name: string; blank?: boolean }) => ipcRenderer.invoke(IPC_CONFIG.PROFILES_SAVE, params),
-    /** 删除模型档案；删除激活方案时激活自动转移至剩余第一个方案并应用其 15 键配置（整体事务，任一键失败整体回滚、方案不删除）；剩余为空则清空 activeProfileId，全局配置键保持现状 */
+    /** 删除模型档案；删除即删除（不转移、不补选第一个方案）：被删方案若是当前选中方案则选中态置空，指向它的会话绑定一并清空（这些对话进入无方案状态） */
     deleteProfile: (params: { id: string }) => ipcRenderer.invoke(IPC_CONFIG.PROFILES_DELETE, params),
     /**
-     * 切换模型档案：主进程批量写九键+开关/档位（部分失败不回滚），成功后写 activeProfileId。
+     * 切换模型档案：带 conversationId → 只写该会话的方案绑定（落库并校验写入结果）；不带 → 事务写 15 键 + activeProfileId（任一键失败整体回滚）。
      * 带 conversationId 时把该会话绑定到新方案（返回 conversationProfileId），
      * 其他会话的绑定不受影响（会话级隔离）。
      */

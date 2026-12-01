@@ -27,6 +27,7 @@ import type { AssistantMessageSegment } from '../lib/message-filter';
 import { createThinkingEventMerger } from '../lib/thinking-event-merger';
 import { IPC_CHAT, IPC_CONV } from '@shared/ipc-channels';
 import type { ChatAttachment } from '@shared/types/chat';
+import type { ModelProfile } from '@shared/types/config';
 import type {
   ConversationCleanupOptions,
   ConversationCleanupResult,
@@ -109,6 +110,23 @@ export interface ConversationListItem {
 /** 会话标签（conv:list 聚合返回；可选保证既有消费方向后兼容） */
   tags?: string[];
 }
+
+/** 新建对话前置检查结果（conv:create-precheck）：全局变量为空时需用户选择方案 */
+export interface NewConversationCreatePrecheck {
+  /** true=全局变量为空，需用户选择方案；false=保持现状直接创建 */
+  needsProfileSelection: boolean;
+  /** 当前全部模型配置方案（供弹框选择） */
+  profiles: ModelProfile[];
+}
+
+/**
+ * conv 组创建扩展 API 局部类型：preload 已暴露 create(可带 modelProfileId) 与 createPrecheck，
+ * electron.d.ts 类型墙未同步声明，沿用既有局部断言方式对接（同 ConfigDrawer/Sidebar）。
+ */
+type ConversationsCreateExt = typeof window.electronAPI.conversations & {
+  create: (params?: { modelProfileId?: string }) => Promise<ConversationListItem>;
+  createPrecheck: () => Promise<NewConversationCreatePrecheck>;
+};
 
 /**
  * 极简 message API 接口
@@ -717,14 +735,17 @@ const scheduleProjection = useCallback(() => {
   //   终态事件清理（chat:done / chat:error / chat:aborted 处理器，均已按 conversationId
   //   精确移除），禁止任何跨会话全局清空；
   // - 失败反馈：创建失败经 messageApi 提示并返回 null。
-  const createConversation = useCallback(async () => {
+  const createConversation = useCallback(async (profileId?: string) => {
     if (creatingConversationRef.current) return null; // 在途去重（同步 ref，拦 await 前的连击）
     creatingConversationRef.current = true;
 // await 前同步捕获"发起创建时的基准位置"（发起那一刻的活跃会话身份）
     const baselineConversationId = conversationIdRef.current;
     try {
       if (window.electronAPI) {
-        const conv = await window.electronAPI.conversations.create();
+        const createApi = window.electronAPI.conversations as ConversationsCreateExt;
+        const conv = await createApi.create(
+          profileId === undefined ? undefined : { modelProfileId: profileId },
+        );
         setConversations((prev) => [conv, ...prev]);
 // createConversation 不写入按 conversationId 的加载跳过——
 //   useChat 不存在按 conversationId 触发加载的 effect；
@@ -768,6 +789,22 @@ const scheduleProjection = useCallback(() => {
     }
     return null;
   }, [createRuntimeState]);
+
+  // 新建对话前置检查：读取主进程「最近选择的配置方案 ID」全局变量是否为空
+  // - 为空 → 返回当前方案列表供弹框选择；非空 → 无需选择（保持现状）
+  const prepareNewConversation = useCallback(async (): Promise<NewConversationCreatePrecheck | null> => {
+    if (!window.electronAPI) {
+      return null;
+    }
+    const createApi = window.electronAPI.conversations as ConversationsCreateExt;
+    try {
+      return await createApi.createPrecheck();
+    } catch (err) {
+      console.error('[useChat] 新建对话前置检查失败:', err);
+      messageApiRef.current?.error('新建对话前置检查失败，请重试');
+      return null;
+    }
+  }, []);
 
   // 删除对话
   const deleteConversation = useCallback(async (id: string) => {
@@ -2238,6 +2275,8 @@ const scheduleProjection = useCallback(() => {
     /** 订阅取消待收口"可重发"通知（参数=已收口会话 ID，返回退订函数） */
     onCancelPendingSettleReissue,
     createConversation,
+    /** 新建对话前置检查（全局变量为空时需弹框选择方案） */
+    prepareNewConversation,
     deleteConversation,
     /** 清理对话（会话批量清理） */
     cleanupConversations,

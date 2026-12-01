@@ -95,10 +95,18 @@ export async function sendUserMessageIntoConversation(
 
   try {
     // 2. 主模型 API Key 校验（对齐 chat:send：闸门之后、try 内，finally 统一释放）
-    //    按「会话绑定方案优先」解析本次 run 的配置快照；未绑定时懒绑定当前激活方案，
-    //    无任何方案时回落全局 14 键。快照语义 → 运行中切方案不影响本次 run。
+    //    唯一来源 = 该会话已落库的绑定方案；无方案 → 显式失败（不回落任何其他方案）。
+    //    快照语义 → 运行中切方案不影响本次 run。
     const modelResolution = resolveConversationModelConfig(conversationId);
     const runSettings = modelResolution.settings;
+    // 无方案 = 不可执行：显式失败并回执原因，不回落任何方案/全局键
+    if (!runSettings) {
+      return {
+        ok: false,
+        code: 'ERR_WATCH_MODEL_PROFILE_MISSING',
+        message: '目标会话未绑定模型配置方案（无方案）：本轮指令未注入，请先在界面为该对话选择或新建方案',
+      };
+    }
     const mainModelApiKey = runSettings.mainModelApiKey;
     if (!mainModelApiKey || mainModelApiKey.trim() === '') {
       return { ok: false, code: 'ERR_WATCH_MAIN_MODEL_NOT_CONFIGURED', message: '主模型 API Key 未配置，请在设置中配置 API Key' };

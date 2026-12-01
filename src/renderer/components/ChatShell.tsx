@@ -36,10 +36,11 @@ import { ExecutorRecordDrawer } from './ExecutorRecordDrawer';
 import { useFileUpload } from '../hooks/useFileUpload';
 import { useSettings } from '../hooks/useSettings';
 import type { SidebarConversation } from './Sidebar';
-import type { ConfigMissingItem } from '@shared/types/config';
+import type { ConfigMissingItem, ModelProfile } from '@shared/types/config';
 import type { ConversationCleanupOptions } from '@shared/types/conversation-cleanup';
 import { ConfigCheckModal } from './ConfigCheckModal';
 import { CleanupConversationsModal } from './CleanupConversationsModal';
+import { NewConversationProfileModal } from './NewConversationProfileModal';
 import { useConfigReadiness } from '../hooks/useConfigReadiness';
 
 /**
@@ -76,6 +77,7 @@ export function ChatShell() {
     sendMessage,
     abortChat,
     createConversation,
+    prepareNewConversation,
     deleteConversation,
     cleanupConversations,
     switchConversation,
@@ -169,6 +171,9 @@ const [configDrawerActiveTab, setConfigDrawerActiveTab] = useState<'model' | 'py
 const [showConfigCheckModal, setShowConfigCheckModal] = useState(false);
 const [configCheckMissingItems, setConfigCheckMissingItems] = useState<ConfigMissingItem[]>([]);
 const [cleanupOpen, setCleanupOpen] = useState(false);
+  // 新建对话方案选择弹框：仅当主进程「最近选择的配置方案 ID」全局变量为空时打开
+  const [newChatProfileModalOpen, setNewChatProfileModalOpen] = useState(false);
+  const [newChatProfiles, setNewChatProfiles] = useState<ModelProfile[]>([]);
 
 
 const { check, canCheck } = useConfigReadiness({
@@ -472,9 +477,42 @@ const { check, canCheck } = useConfigReadiness({
     });
   }, [onCancelPendingSettleReissue]);
 
+  // 新建对话入口：先做前置检查——全局变量为空 → 弹框选择方案；非空 → 保持现状直接创建
+  const newChatPrecheckInFlightRef = useRef(false);
   const handleNewChat = useCallback(async () => {
-    await createConversation();
-  }, [createConversation]);
+    if (newChatPrecheckInFlightRef.current) {
+      return; // 前置检查在途去重（防连击重复弹框/重复创建）
+    }
+    newChatPrecheckInFlightRef.current = true;
+    try {
+      const precheck = await prepareNewConversation();
+      if (!precheck) {
+        return;
+      }
+      if (precheck.needsProfileSelection) {
+        setNewChatProfiles(precheck.profiles);
+        setNewChatProfileModalOpen(true);
+        return;
+      }
+      await createConversation();
+    } finally {
+      newChatPrecheckInFlightRef.current = false;
+    }
+  }, [createConversation, prepareNewConversation]);
+
+  // 弹框确认：以所选方案创建对话（主进程校验方案存在 → 创建绑定该方案的对话 → 写入全局变量）
+  const handleNewChatProfileConfirm = useCallback(
+    async (profileId: string) => {
+      setNewChatProfileModalOpen(false);
+      await createConversation(profileId);
+    },
+    [createConversation],
+  );
+
+  // 弹框取消：仅关闭，不创建对话、不写入全局变量
+  const handleNewChatProfileCancel = useCallback(() => {
+    setNewChatProfileModalOpen(false);
+  }, []);
 
   // ：发送被拦截时的用户反馈回调（SenderBox 内 300ms 节流后调用）——
   //   替代原“静默吞回车/吞点击”：目标会话锁定时用户可感知为何发不出去
@@ -672,7 +710,7 @@ const { check, canCheck } = useConfigReadiness({
         configLoading={configLoading}
         conversationId={conversationId}
         // onSave 包裹透传当前会话 id：ConfigDrawer 统一透传 conversationId/profileId，
-        // 此处兜底绑定 ChatShell 作用域的 conversationId（两者同源；无会话上下文时为 null → 主进程回落旧行为）
+        // 此处绑定 ChatShell 作用域的 conversationId（两者同源；无会话上下文时为 null → 主进程按列表态处理）
         onSave={(key, value, conversationIdArg, profileId) =>
           saveConfig(key, value, conversationIdArg ?? conversationId, profileId)
         }
@@ -693,6 +731,13 @@ const { check, canCheck } = useConfigReadiness({
         open={cleanupOpen}
         onCancel={() => setCleanupOpen(false)}
         onOk={handleCleanupConfirm}
+      />
+
+      <NewConversationProfileModal
+        open={newChatProfileModalOpen}
+        profiles={newChatProfiles}
+        onCancel={handleNewChatProfileCancel}
+        onConfirm={handleNewChatProfileConfirm}
       />
 
       {/* 任务执行记录 dock 右栏（固定布局列，非 Drawer/Modal；

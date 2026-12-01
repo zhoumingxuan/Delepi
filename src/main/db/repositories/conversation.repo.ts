@@ -65,14 +65,23 @@ export function listConversations(): ConversationWithTags[] {
   }));
 }
 
-export function createConversation(title = DEFAULT_CONVERSATION_TITLE): ConversationRecord {
+export function createConversation(
+  modelProfileId: string,
+  title = DEFAULT_CONVERSATION_TITLE,
+): ConversationRecord {
   const id = uuidv4();
   const createdAt = nowIso();
   const db = getDb();
-  db.prepare(`
-    INSERT INTO conversations (id, title, is_running, created_at, updated_at)
-    VALUES (?, ?, 0, ?, ?)
-  `).run(id, title, createdAt, createdAt);
+  // 新建对话的 model_profile_id 由调用方显式传入（'' = 无方案）：既不依赖列默认值隐式得到空串，
+  // 也不在本函数内读取任何全局状态；并校验落库行数，
+  // 0 行即视为创建失败，禁止静默返回未落库的会话。
+  const result = db.prepare(`
+    INSERT INTO conversations (id, title, model_profile_id, is_running, created_at, updated_at)
+    VALUES (?, ?, ?, 0, ?, ?)
+  `).run(id, title, modelProfileId, createdAt, createdAt);
+  if (result.changes <= 0) {
+    throw new Error(`新建对话落库失败：conversations 未写入任何行（id=${id}）`);
+  }
   return {
     id,
     title,
