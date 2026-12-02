@@ -195,12 +195,33 @@ export interface ConfigMissingItem {
 export type MainModelMissingKey = 'baseUrl' | 'apiKey' | 'modelName';
 
 /**
+ * 「当前方案」解析原因（唯一产出点 = 主进程 conversation-model-profile.resolveConversationModelConfig）。
+ *
+ * 存在的目的：把「没有任何模型配置方案」与「本对话尚未选择方案」区分开——两者在旧口径下都被渲染成
+ * 「没有模型配置」，导致工程内已存在方案时仍报配置缺失。原因取值只描述解析走到了哪一步，
+ * 不携带任何替代值：
+ * - 'ok'：已解析到可用方案；
+ * - 'no-conversation'：无会话上下文（列表态 / 会话 id 为空串）；
+ * - 'unbound'：会话存在但 conversations.model_profile_id 为空串（尚未选择方案，方案列表可能非空）；
+ * - 'profile-missing'：绑定方案已不存在（解析时当场清空该会话绑定）；
+ * - 'profile-incomplete'：绑定方案缺协议字段（数据不完整，不补任何默认值）。
+ */
+export type ConversationModelConfigReason =
+  | 'ok'
+  | 'no-conversation'
+  | 'unbound'
+  | 'profile-missing'
+  | 'profile-incomplete';
+
+/**
  * 会话模型配置就绪视图（config:conversation-readiness 返回）。
  * 唯一来源 = 主进程 conversation-model-profile.inspectConversationModelReadiness：
  * - 有会话 → 该会话已落库的绑定方案（与 chat:send / 值守注入运行期取值同一解析函数）；
  * - 无会话 → 新建对话即将绑定的方案（与 createUnboundConversation 同一判定）。
  * 无方案 / 方案数据不完整 → profileResolved=false 且三要素缺失全列：调用方必须显式失败，
  * 不得回落全局激活方案、不得选首个方案、不得补任何默认值。
+ * reason / profilesAvailable 是「为什么解析不到」的唯一权威说明，渲染层文案与处置入口一律由它派生，
+ * 禁止再按 missing 数组反推原因。
  */
 export interface ConversationModelReadiness {
   /** 生效方案 id（'' = 无方案） */
@@ -213,4 +234,8 @@ export interface ConversationModelReadiness {
   missing: MainModelMissingKey[];
   /** 非阻断告警（悬空绑定自愈等；渲染层仅记录日志） */
   warnings: string[];
+  /** 解析原因（见 ConversationModelConfigReason） */
+  reason: ConversationModelConfigReason;
+  /** 持久化设置中模型配置方案的真实条数（来源 settings.modelProfiles；0 = 确实没有任何方案） */
+  profilesAvailable: number;
 }

@@ -29,6 +29,8 @@ export const BUILTIN_TOOL_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   query_skill: '技能查询',
   query_memories: '读取记忆',
   record_memories: '写入记忆',
+  delete_memories: '删除记忆',
+  send_email: '发送邮件',
 };
 
 /** 解析工具显示名：toolSummaries 命中优先 → 内置中文映射 → 原始工具名 */

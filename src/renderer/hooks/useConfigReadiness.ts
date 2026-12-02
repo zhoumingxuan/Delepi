@@ -8,6 +8,7 @@
  * - check() 依次检查：
  *   1. 主智能体模型配置 3 项：baseUrl / apiKey / modelName 均非空
  *      （来源=会话绑定方案；无方案 = 三项全缺，调用方显式失败）
+ *      文案与处置入口由主进程 reason 派生：本对话尚未选择方案 ≠ 没有任何方案 ≠ 三要素未填写
  *   2. Python 环境：customPythonPath 非空（自定义模式，全局语义）
  * - 返回 ConfigReadinessResult { isReady, missingItems }
  */
@@ -48,17 +49,39 @@ export function useConfigReadiness({ config }: UseConfigReadinessParams) {
       ? ['baseUrl', 'apiKey', 'modelName']
       : conversationReadiness.missing;
     if (missingKeys.length > 0) {
+      // 文案只按主进程给出的 reason 派生（与 chat:send 失败原因同一判定）：
+      // 会话尚未选择方案 ≠ 没有任何方案 ≠ 三要素未填写，禁止把三者混成「没有模型配置」。
+      const reason = conversationReadiness === null ? null : conversationReadiness.reason;
+      const profilesAvailable = conversationReadiness === null ? 0 : conversationReadiness.profilesAvailable;
+      const profileName = conversationReadiness === null ? '' : conversationReadiness.profileName;
+      const unbound = (reason === 'unbound' || reason === 'no-conversation') && profilesAvailable > 0;
       const detail: string[] = [];
-      if (conversationReadiness !== null && !conversationReadiness.profileResolved) {
-        detail.push('当前对话未绑定可用的模型配置方案（或方案数据不完整）');
+      let label = '大模型配置';
+      if (unbound) {
+        label = '模型配置方案';
+        detail.push(`当前对话尚未选择模型配置方案（已有 ${profilesAvailable} 个方案可选）：请在「模型配置 → 模型配置方案」下拉中选择一个方案`);
+      } else if (reason === 'profile-incomplete') {
+        label = '模型配置方案';
+        detail.push(`当前对话绑定的方案「${profileName}」缺少协议字段（mainModelProtocol/executorModelProtocol）：请补齐协议后再发送`);
+      } else if (reason === 'profile-missing') {
+        label = '模型配置方案';
+        detail.push('当前对话绑定的模型配置方案已被删除：请为该对话重新选择一个方案');
+      } else {
+        if (conversationReadiness === null) {
+          detail.push('未能取回本次发送的模型配置解析结果（IPC 取回失败）：已按不可发送处理，请关闭配置面板后重试');
+        } else if (!conversationReadiness.profileResolved && profilesAvailable === 0) {
+          detail.push('系统中还没有任何模型配置方案：请先在「模型配置」中新建方案');
+        } else if (!conversationReadiness.profileResolved) {
+          detail.push('当前对话绑定的模型配置方案不可用：请重新选择一个方案');
+        }
+        if (missingKeys.includes('baseUrl')) detail.push('API 地址（Base URL）未填写');
+        if (missingKeys.includes('apiKey')) detail.push('API Key 未填写');
+        if (missingKeys.includes('modelName')) detail.push('模型名称未填写');
       }
-      if (missingKeys.includes('baseUrl')) detail.push('API 地址（Base URL）未填写');
-      if (missingKeys.includes('apiKey')) detail.push('API Key 未填写');
-      if (missingKeys.includes('modelName')) detail.push('模型名称未填写');
 
       missingItems.push({
         type: 'llm_config',
-        label: '大模型配置',
+        label,
         targetTab: 'model',
         detail,
       });

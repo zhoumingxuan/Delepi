@@ -33,7 +33,10 @@
 
 import { BrowserWindow } from 'electron';
 import { IPC_CONV } from '@shared/ipc-channels';
-import { resolveConversationModelConfig } from '../config/conversation-model-profile';
+import {
+  describeConversationModelResolutionFailure,
+  resolveConversationModelConfig,
+} from '../config/conversation-model-profile';
 import { ensureConversation, setConversationRunning } from '../../db';
 import type { ConversationRecord } from '../../db/types';
 import { runMainAgent } from '../main-agent/main-agent';
@@ -104,7 +107,8 @@ export async function sendUserMessageIntoConversation(
       return {
         ok: false,
         code: 'ERR_WATCH_MODEL_PROFILE_MISSING',
-        message: '目标会话未绑定模型配置方案（无方案）：本轮指令未注入，请先在界面为该对话选择或新建方案',
+        // 与 chat:send 同一文案源：按解析原因区分「本对话未选方案 / 没有任何方案 / 绑定方案已删除 / 缺协议」
+        message: describeConversationModelResolutionFailure(modelResolution),
       };
     }
     const mainModelApiKey = runSettings.mainModelApiKey;
