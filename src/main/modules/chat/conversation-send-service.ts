@@ -107,7 +107,8 @@ export async function sendUserMessageIntoConversation(
       return {
         ok: false,
         code: 'ERR_WATCH_MODEL_PROFILE_MISSING',
-        // 与 chat:send 同一文案源：按解析原因区分「本对话未选方案 / 没有任何方案 / 绑定方案已删除 / 缺协议」
+        // 与 chat:send 同一文案源：按解析原因区分「本对话未选方案 / 没有任何方案 / 绑定方案已删除」
+        // （协议缺失不构成失败原因：协议取值由 resolveModelProtocolValue 归一为 'cc'）
         message: describeConversationModelResolutionFailure(modelResolution),
       };
     }

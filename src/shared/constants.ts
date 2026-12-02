@@ -89,23 +89,41 @@ export const MODEL_SLOT_CONFIG_KEYS = [
 ] as const;
 
 /**
- * 协议键（必填枚举 'cc' | 'responses'，无空态取值：方案缺该键即方案数据不完整）。
- * 单一事实来源：主进程的方案完整性判定与渲染层的协议字段空态呈现共用本清单；
- * 任一进程另立字面量都会让「方案缺协议键」只剩「静默空白」一种表现形式。
+ * 协议键清单（mainModelProtocol / executorModelProtocol）：协议字段无空态口径——
+ * 缺键 / 空串 / null / 非法值一律经 resolveModelProtocolValue 归一为 'cc'（Chat Completion），
+ * 不构成方案数据不完整，也不阻断切换、发送与导出。
+ * 单一事实来源：主进程（方案槽位取值、运行期合成、列表态切换投影、导出）与渲染层
+ * （显示值、切换回填）共用本清单；任一进程另立字面量都会让协议取值口径分叉。
  */
 export const PROTOCOL_CONFIG_KEYS = ['mainModelProtocol', 'executorModelProtocol'] as const;
 
 /**
- * 协议合法枚举值（必填枚举，无空态取值）：主进程完整性判定与渲染层缺键判定共用同一口径。
- * 值不在本清单内（缺键 / 空串 / null / 非法字符串）一律视为方案数据不完整，只呈现显式空态，
- * 不得合成任何默认协议值。
+ * 协议合法枚举值（cc / responses，两值不变）：主进程解析与渲染层呈现共用同一白名单。
+ * 协议取值统一经 resolveModelProtocolValue 归一：值不在本清单内（缺键 / 空串 / null / 非法字符串）
+ * 一律归为默认 'cc'；无方案空态不归位（保持未选择）。
  */
 export const MODEL_PROTOCOL_VALUES = ['cc', 'responses'] as const;
 
+export type ModelProtocolValue = (typeof MODEL_PROTOCOL_VALUES)[number];
+
+/** 协议默认值（界面显示 Chat Completion）：缺键 / 空串 / 非法值的唯一归一口径 */
+export const DEFAULT_MODEL_PROTOCOL_VALUE: ModelProtocolValue = 'cc';
+
+/**
+ * 取方案协议值（归一化唯一实现）：合法枚举原样返回，其余一律归为默认 'cc'。
+ * 主进程（方案槽位取值、运行期配置合成、列表态切换投影）与渲染层（表单显示值、切换回填）
+ * 全部经本函数取值，界面显示值与实际使用值同源。
+ */
+export function resolveModelProtocolValue(value: unknown): ModelProtocolValue {
+  return (MODEL_PROTOCOL_VALUES as readonly unknown[]).includes(value)
+    ? (value as ModelProtocolValue)
+    : DEFAULT_MODEL_PROTOCOL_VALUE;
+}
+
 /**
  * 模型槽位键的空态取值（无方案时三块模型配置的唯一合法空值）。
- * 仅包含「存在空态取值」的 13 键；协议两键（mainModelProtocol/executorModelProtocol）
- * 为 'cc' | 'responses' 必填枚举、无空态取值，方案缺该键视为方案数据不完整，不得以默认值补齐。
+ * 仅包含「存在空态取值」的 13 键；协议两键（mainModelProtocol/executorModelProtocol）不在本常量内：
+ * 方案侧取值一律经 resolveModelProtocolValue 归一（缺键/空串/非法值 → 'cc'），无方案空态保持未选择。
  */
 export const EMPTY_MODEL_SLOT_VALUES: Readonly<Record<string, string | boolean>> = {
   mainModelBaseUrl: '',

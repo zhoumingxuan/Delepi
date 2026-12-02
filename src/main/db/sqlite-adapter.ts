@@ -281,13 +281,13 @@ interface TeamMemberSeed {
   skillTags: ReadonlyArray<(typeof BUILTIN_EXECUTOR_TASK_TAGS)[number]>;
 }
 
-/** 5 条默认种子人员：执行者 2 / 审核者 2 / 研究者 4 / 实验员 3 / 设计师 4，技能绑定合计 15 条 */
+/** 5 条默认种子人员：执行者 5 / 审核者 2 / 研究者 4 / 实验员 3 / 设计师 4，技能绑定合计 18 条 */
 const TEAM_MEMBER_SEEDS: ReadonlyArray<TeamMemberSeed> = [
   {
     nickname: '虎鲸小汐',
     roleType: 1,
     duty: '负责执行需要实际落地的操作。',
-    skillTags: ['执行变更', '调查研究'],
+    skillTags: ['执行变更', '调查研究', '用例编写', '文书编写'],
   },
   {
     nickname: '水母小澪',
@@ -356,6 +356,146 @@ function seedDefaultTeamMembersIfEmpty(db: Database.Database): void {
   console.log(
     `[SQLite] Default team members seeded (team_members was empty): members=${memberCount}, skills=${skillCount} at ${resolveDbPath()}`
   );
+}
+
+/** 存量技能绑定同步（每次启动幂等执行；按 team_member_skills.created_at 判期且在代码层比较，只就地改值既有行） */
+const TEAM_MEMBER_SKILLS_SYNC_ORCA_NICKNAME = '虎鲸小汐';
+const TEAM_MEMBER_SKILLS_SYNC_ORCA_CUTOFF_DATE_KEY = 20261202;
+const TEAM_MEMBER_SKILLS_SYNC_ORCA_SKILL_TAGS: ReadonlyArray<(typeof BUILTIN_EXECUTOR_TASK_TAGS)[number]> = [
+  '执行变更',
+  '调查研究',
+  '用例编写',
+  '文书编写',
+];
+
+const TEAM_MEMBER_SKILLS_SYNC_ORCA_UPDATE_SQL = `UPDATE team_member_skills SET skill_tag = ? WHERE rowid = ?`;
+
+const TEAM_MEMBER_SKILLS_SYNC_ORCA_INSERT_SQL = `INSERT INTO team_member_skills (nickname, skill_tag, created_at) VALUES (?, ?, datetime('now','localtime'))`;
+
+/** 仅接受 YYYY-MM-DD 与 YYYY-MM-DD HH:MM:SS；返回 yyyymmdd 数值键，格式或取值非法返回 null */
+function parseCreatedAtDateKey(createdAt: string | null): number | null {
+  if (typeof createdAt !== 'string') {
+    return null;
+  }
+  const parts = /^(\d{4})-(\d{2})-(\d{2})(?: (\d{2}):(\d{2}):(\d{2}))?$/.exec(createdAt);
+  if (parts === null) {
+    return null;
+  }
+  const year = Number(parts[1]);
+  const month = Number(parts[2]);
+  const day = Number(parts[3]);
+  const normalized = new Date(Date.UTC(year, month - 1, day));
+  if (
+    normalized.getUTCFullYear() !== year ||
+    normalized.getUTCMonth() !== month - 1 ||
+    normalized.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  if (parts[4] !== undefined) {
+    const hour = Number(parts[4]);
+    const minute = Number(parts[5]);
+    const second = Number(parts[6]);
+    if (hour > 23 || minute > 59 || second > 59) {
+      return null;
+    }
+  }
+  return year * 10000 + month * 100 + day;
+}
+
+/** 技能绑定行自身的 created_at 是否早于 2026-12-02 00:00:00；解析失败与不早于界值均显式判为不满足并记日志 */
+function isOrcaWhaleSkillBindingBeforeCutoff(row: {
+  row_id: number;
+  created_at: string | null;
+}): boolean {
+  const dateKey = parseCreatedAtDateKey(row.created_at);
+  if (dateKey === null) {
+    console.log(
+      `[SQLite] 虎鲸小汐 技能绑定行 rowid=${row.row_id} 的 team_member_skills.created_at 无法解析为 YYYY-MM-DD / YYYY-MM-DD HH:MM:SS（实际值：${String(row.created_at)}），判为不满足 2026-12-02 之前，本次不改写任何技能绑定`
+    );
+    return false;
+  }
+  if (dateKey >= TEAM_MEMBER_SKILLS_SYNC_ORCA_CUTOFF_DATE_KEY) {
+    console.log(
+      `[SQLite] 虎鲸小汐 技能绑定行 rowid=${row.row_id} 的 team_member_skills.created_at=${String(row.created_at)} 不早于 2026-12-02 00:00:00，本次不改写任何技能绑定`
+    );
+    return false;
+  }
+  return true;
+}
+
+function syncOrcaWhaleSkillTagsOnce(db: Database.Database): void {
+  const updateSkillTag = db.prepare(TEAM_MEMBER_SKILLS_SYNC_ORCA_UPDATE_SQL);
+  const insertSkillTag = db.prepare(TEAM_MEMBER_SKILLS_SYNC_ORCA_INSERT_SQL);
+  const targetTags = TEAM_MEMBER_SKILLS_SYNC_ORCA_SKILL_TAGS;
+
+  const apply = db.transaction((): void => {
+    const members = db
+      .prepare('SELECT rowid AS row_id, nickname FROM team_members WHERE nickname = ?')
+      .all(TEAM_MEMBER_SKILLS_SYNC_ORCA_NICKNAME) as Array<{
+      row_id: number;
+      nickname: string | null;
+    }>;
+    if (members.length > 1) {
+      const listed = members.map((member) => `rowid=${member.row_id}`).join('；');
+      console.log(
+        `[SQLite] 虎鲸小汐 在 team_members 命中 ${members.length} 行（${listed}），判为无法精确定位角色行，已中止同步`
+      );
+      return;
+    }
+    if (members.length === 0) {
+      console.log('[SQLite] 虎鲸小汐 角色行尚不存在（首次建库路径），技能绑定同步无事可做');
+      return;
+    }
+    const existing = db
+      .prepare(
+        'SELECT rowid AS row_id, skill_tag, created_at FROM team_member_skills WHERE nickname = ? ORDER BY created_at ASC, rowid ASC'
+      )
+      .all(TEAM_MEMBER_SKILLS_SYNC_ORCA_NICKNAME) as Array<{
+      row_id: number;
+      skill_tag: string | null;
+      created_at: string | null;
+    }>;
+    if (existing.length === 0) {
+      console.log(
+        '[SQLite] 虎鲸小汐 无既有技能绑定行，缺少可判期的 team_member_skills.created_at，本次不做任何写入'
+      );
+      return;
+    }
+    if (existing.length > targetTags.length) {
+      const listedRowIds = existing.map((row) => row.row_id).join(', ');
+      console.log(
+        `[SQLite] 虎鲸小汐 既有技能绑定行数 ${existing.length} 多于目标 ${targetTags.length} 项，按规则不删除任何行、不改写多余行，本次跳过（现有 rowid：${listedRowIds}）`
+      );
+      return;
+    }
+    const notBeforeCutoff = existing.filter((row) => !isOrcaWhaleSkillBindingBeforeCutoff(row));
+    if (notBeforeCutoff.length > 0) {
+      console.log(
+        `[SQLite] 虎鲸小汐 有 ${notBeforeCutoff.length} 行技能绑定行的 team_member_skills.created_at 无法判为 2026-12-02 之前（rowid：${notBeforeCutoff.map((row) => row.row_id).join(', ')}），本次不改写任何技能绑定`
+      );
+      return;
+    }
+    for (let index = 0; index < existing.length; index += 1) {
+      const row = existing[index];
+      const updated = updateSkillTag.run(targetTags[index], row.row_id);
+      if (updated.changes !== 1) {
+        throw new Error(
+          `虎鲸小汐 技能绑定行 rowid=${row.row_id} 就地改值影响行数 ${updated.changes}（应为 1），本次同步整体回滚`
+        );
+      }
+    }
+    let insertedCount = 0;
+    for (let index = existing.length; index < targetTags.length; index += 1) {
+      insertSkillTag.run(TEAM_MEMBER_SKILLS_SYNC_ORCA_NICKNAME, targetTags[index]);
+      insertedCount += 1;
+    }
+    console.log(
+      `[SQLite] 虎鲸小汐 技能绑定同步完成：就地改值 ${existing.length} 行（rowid：${existing.map((row) => row.row_id).join(', ')}），补行 ${insertedCount} 条`
+    );
+  });
+
+  apply();
 }
 
 /** 数据库连接单例 */
@@ -484,6 +624,8 @@ export function getDb(): Database.Database {
   if (tableExists(dbInstance, 'memories')) {
     ensureMemoriesColumns(dbInstance);
   }
+
+  syncOrcaWhaleSkillTagsOnce(dbInstance);
 
   // 人员数据全为空（首次建库 / 存量库表为空）→ 注入默认种子人员（5 角色各 1 名 + 技能绑定）
   seedDefaultTeamMembersIfEmpty(dbInstance);

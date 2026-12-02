@@ -205,7 +205,13 @@ import {
 } from '../modules/chat/conversation-runtime';
 
 import type { ConversationCleanupOptions } from '@shared/types/conversation-cleanup';
-import { DEFAULT_APP_SETTINGS, EMPTY_MODEL_SLOT_VALUES, MODEL_SLOT_CONFIG_KEYS } from '@shared/constants';
+import {
+  EMPTY_MODEL_SLOT_VALUES,
+  MODEL_PROTOCOL_VALUES,
+  MODEL_SLOT_CONFIG_KEYS,
+  PROTOCOL_CONFIG_KEYS,
+  resolveModelProtocolValue,
+} from '@shared/constants';
 import {
   computeConversationCleanupPreview,
   executeConversationCleanup,
@@ -957,8 +963,9 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
       throw new Error('档案名称不能为空');
     }
     // 另存为：以主进程当前生效配置（九键+开关/档位/协议）为权威快照源；同名档案覆盖并保留原 id。
-    // blank=true：新建空白方案——9 个文本键取空串，开关关闭、档位/阈值 ''（不设置）；仅协议键取必填枚举初始值
-    // （禁止存空串：config-manager reload() 过滤空串，重启后默认值回填会造成方案内容漂移）；
+    // blank=true：新建空白方案——9 个文本键取空串，开关关闭、档位/阈值 ''（不设置）；协议两键不写入方案存储
+    // （缺键在读取/呈现/运行期一律经 resolveModelProtocolValue 归一为 'cc'；往存储写默认值会让「方案内协议」
+    // 与「归一默认」变成两份事实来源，重启后各自漂移）；
     // blank 非 true 一律拒绝：必须显式 mode:'snapshot-overwrite' 才放行（见下方守卫）
     // ——防止错位态下把全局值写入非上下文方案。
     const blank = params.blank === true;
@@ -979,16 +986,14 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
           mainModelApiKey: '',
           mainModelName: '',
           // 空白方案 = 槽位空态：文本空串、开关关闭、档位/阈值 ''（不设置）。
-          // 协议两键为必填枚举（无空态取值），是唯一需要初始值的位置，单列于「需用户授权」清单。
+          // 协议两键不写入（空白方案即「协议未设置」）：呈现与运行期由 resolveModelProtocolValue 归一为 'cc'。
           mainModelMultimodal: false,
           mainThinkingLevel: '',
-          mainModelProtocol: DEFAULT_APP_SETTINGS.mainModelProtocol,
           executorModelBaseUrl: '',
           executorModelApiKey: '',
           executorModelName: '',
           executorThinkingLevel: '',
           executorContextCompressionThreshold: '',
-          executorModelProtocol: DEFAULT_APP_SETTINGS.executorModelProtocol,
           visionLlmBaseUrl: '',
           visionLlmApiKey: '',
           visionLlmModel: '',
@@ -1055,9 +1060,8 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     if (!profile) {
       throw new Error('方案不存在或已被删除');
     }
-    // 切换 = 只写绑定身份，不承担方案数据完整性门禁：方案缺少协议键时运行期由
-    // resolveConversationModelConfig 判为 profile-incomplete 并显式失败（不补默认值）。
-    // 在切换处拦截会让「已存在的方案」永久不可选，属于把完整性判定错置到切换链路上。
+    // 切换 = 只写绑定身份，不承担任何数据门禁：方案缺协议键时由 resolveModelProtocolValue
+    // 归一为 'cc'（与界面呈现、运行期取值同一口径），切换处拦截会让「已存在的方案」永久不可选。
     const targetConversationId = typeof params?.conversationId === 'string' ? params.conversationId.trim() : '';
 
     if (targetConversationId) {
@@ -1086,9 +1090,9 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     }
 
     // 列表态（无会话上下文）＝设定「当前选中方案」：可空 13 键先清空后填充，逐键落库 + activeProfileId 同事务。
-    // 协议两键为必填枚举、无空态取值——方案缺该键时不存在任何合法全局投影（不合成默认值、不写空串），
-    // 因此整体回滚并显式失败：全局 15 键绝不接受「新方案 13 键 + 旧方案协议 2 键」的跨方案混合态
-    // （该混合态会被 PROFILES_SAVE 全局快照分支与 config:get 当成真实配置继续使用并落库）。
+    // 协议两键的全局投影取归一值（缺键/空串/非法值 → 'cc'，与运行期取值同源）：全局 15 键绝不接受
+    // 「新方案 13 键 + 旧方案协议 2 键」的跨方案混合态（该混合态会被 PROFILES_SAVE 全局快照分支
+    // 与 config:get 当成真实配置继续使用并落库）。
     const errors: string[] = [];
     const appliedKv: Array<[string, unknown]> = [];
     try {
@@ -1096,9 +1100,14 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
         for (const key of PROFILE_CONFIG_KEYS) {
           try {
             const stored = profile[key];
-            const value: unknown = stored === undefined ? EMPTY_MODEL_SLOT_VALUES[key] : stored;
+            const isProtocolKey = (PROTOCOL_CONFIG_KEYS as readonly string[]).includes(key);
+            const value: unknown = isProtocolKey
+              ? resolveModelProtocolValue(stored)
+              : stored === undefined
+                ? EMPTY_MODEL_SLOT_VALUES[key]
+                : stored;
             if (value === undefined) {
-              throw new Error('方案缺少该键（必填枚举无空态取值）');
+              throw new Error('方案缺少该键（既非协议键，也无空态取值）');
             }
             saveSetting(key, value);
             appliedKv.push([key, value]);
@@ -1128,7 +1137,8 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     return { activeProfileId: profile.id, profileName: profile.name, conversationProfileId: '', resolvedSettings: undefined };
   });
 
-  // ---- 方案导出/导入（文件 IO）：导出=ModelProfile 原样序列化落盘（密钥明文）；导入=白名单容错提取（零补位）+ 追加为新方案，不激活 ----
+  // ---- 方案导出/导入（文件 IO）：导出=库内方案原文序列化落盘（密钥明文；协议两键缺键/非法值归一为 'cc'）；
+  // 导入=白名单容错提取（零补位）+ 追加为新方案，不激活 ----
   /** 导出参数：profileId=当前选中方案 id（唯一数据源）；conversationId=会话上下文（用于服务端核对绑定一致性） */
   type ProfileExportParams = { profileId: string; conversationId?: string };
   type ProfileExportResult =
@@ -1185,8 +1195,15 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
       return { ok: false, canceled: true };
     }
     try {
-      // ModelProfile 原样序列化（2 空格缩进、UTF-8 无 BOM）：三处 API Key 为明文原值，不脱敏/不截断/不掩码
-      await writeFile(result.filePath, JSON.stringify(profile, null, 2), 'utf-8');
+      // 导出内容 = 库内方案原文（2 空格缩进、UTF-8 无 BOM）：三处 API Key 为明文原值，不脱敏/不截断/不掩码。
+      // 唯一例外是协议两键：库内缺键/空串/非法值时按 resolveModelProtocolValue 归一为 'cc' 写入文件，
+      // 使导出文件自身即读作 Chat Completion（纯内存副本，不写库、不改源方案）。
+      const exportedProfile: ModelProfile = {
+        ...profile,
+        mainModelProtocol: resolveModelProtocolValue(profile.mainModelProtocol),
+        executorModelProtocol: resolveModelProtocolValue(profile.executorModelProtocol),
+      };
+      await writeFile(result.filePath, JSON.stringify(exportedProfile, null, 2), 'utf-8');
       return { ok: true, filePath: result.filePath };
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
@@ -1213,19 +1230,20 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     const source = parsed as Record<string, unknown>;
     // 「有什么则导入什么」：15 配置键白名单容错提取——类型合法取文件值，缺失/非法一律保持空态（零补位）。
     // 空态取值唯一来源 = @shared/constants 的 EMPTY_MODEL_SLOT_VALUES（13 键存在空态取值；
-    // 该常量不含协议两键，故协议键缺失时保持「未定义」，方案随之被判为数据不完整——切换被显式拒绝、
-    // 运行期按「无方案」处理），绝不取 DEFAULT_APP_SETTINGS 的任何值补位。
+    // 该常量不含协议两键，故协议键缺失时保持「未定义」——读取/呈现/运行期统一由
+    // resolveModelProtocolValue 归一为 'cc'，导入环节不写任何协议默认值），绝不取 DEFAULT_APP_SETTINGS 的任何值补位。
     // 文件 id 一律忽略、恒新 uuid；结果一律 push 追加为新方案，绝不覆写任何既有方案。
     const validThinkingLevels: readonly string[] = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
-    const validModelProtocols: readonly string[] = ['cc', 'responses'];
     // 压缩阈值档位：'' 为不设置默认值（与 reload 空串过滤相容、无漂移），与 64K/128K/256K 同为合法取值
     const validCompressionThresholds: readonly string[] = ['', '64K', '128K', '256K'];
     const readValidThinkingLevel = (value: unknown): ModelProfile['mainThinkingLevel'] | null =>
       typeof value === 'string' && validThinkingLevels.includes(value)
         ? (value as ModelProfile['mainThinkingLevel'])
         : null;
+    // 协议白名单唯一来源 = @shared/constants 的 MODEL_PROTOCOL_VALUES（本文件不再另立字面量）；
+    // 缺失/非法一律返回 null → 不写该键（导入不补默认值，呈现/运行期由 resolveModelProtocolValue 归一）
     const readValidModelProtocol = (value: unknown): ModelProfile['mainModelProtocol'] | null =>
-      typeof value === 'string' && validModelProtocols.includes(value)
+      typeof value === 'string' && (MODEL_PROTOCOL_VALUES as readonly string[]).includes(value)
         ? (value as ModelProfile['mainModelProtocol'])
         : null;
     const readValidCompressionThreshold = (value: unknown): ModelProfile['executorContextCompressionThreshold'] | null =>
@@ -1239,7 +1257,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     };
     /** 空态开关槽位：唯一来源 EMPTY_MODEL_SLOT_VALUES（仅 true 视为开启） */
     const emptySlotFlag = (key: string): boolean => EMPTY_MODEL_SLOT_VALUES[key] === true;
-    // 全部槽位先落空态（零补位）；协议两键不在此列——缺失即保持未定义，由 isCompleteProfile 判为不完整
+    // 全部槽位先落空态（零补位）；协议两键不在此列——缺失即保持未定义，读取侧由 resolveModelProtocolValue 归一为 'cc'
     const newProfile: ModelProfile = {
       id: uuidv4(),
       name: '',

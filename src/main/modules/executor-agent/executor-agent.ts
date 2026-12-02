@@ -1070,7 +1070,7 @@ function buildMemberSkillPrioritySection(skillTags: string[]): string {
   }
 
   return `
-# 优先使用的【基础技能】清单
+# 优先使用的【基础技能】清单(**特别注意【优先不代表仅能使用这些基础技能】，代表的是这些【基础技能】优先级相对其他【基础技能】高一级**)
 \`\`\`
 ${skillTags.map((tag) => `- ${tag}`).join('\n')}
 \`\`\`

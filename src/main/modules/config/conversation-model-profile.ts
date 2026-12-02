@@ -10,7 +10,7 @@
  *   解析结果统一携带 reason（解析走到哪一步）与 profilesAvailable（方案真实条数），
  *   上层文案与处置入口只按 reason 派生——「本对话尚未选择方案」不得再被渲染成「没有模型配置」。
  * 二、读取口径（零兜底）：
- *   - 绑定方案存在且数据完整 → 该方案三块槽位值为唯一取值来源；
+ *   - 绑定方案存在 → 该方案三块槽位值为唯一取值来源（协议两键缺键/空串/非法值归一为 'cc'）；
  *   - 绑定方案已被删除 → 当场清空该会话绑定并返回「无方案」（不回落激活方案、不回落全局键）；
  *   - 未绑定 → 「无方案」（不懒绑定、不自动选第一个方案）。
  * 三、写入口径：
@@ -31,7 +31,12 @@ import type {
   MainModelMissingKey,
   ModelProfile,
 } from '@shared/types/config';
-import { EMPTY_MODEL_SLOT_VALUES, MODEL_SLOT_CONFIG_KEYS, PROTOCOL_CONFIG_KEYS } from '@shared/constants';
+import {
+  EMPTY_MODEL_SLOT_VALUES,
+  MODEL_SLOT_CONFIG_KEYS,
+  PROTOCOL_CONFIG_KEYS,
+  resolveModelProtocolValue,
+} from '@shared/constants';
 import { configManager } from './config-manager';
 import {
   createConversation,
@@ -43,7 +48,7 @@ import type { ConversationRecord } from '../../db/types';
 /** 方案槽位键全集（15 键，与 config:save 目标判定、PROFILES_SWITCH 写回逐键一致） */
 export const PROFILE_CONFIG_KEYS = MODEL_SLOT_CONFIG_KEYS;
 
-/** 协议键（必填枚举，无空态取值：方案缺该键即数据不完整）——清单唯一来源 = @shared/constants */
+/** 协议键（取值经 resolveModelProtocolValue 归一：缺键/空串/非法值 → 'cc'）——清单唯一来源 = @shared/constants */
 export { PROTOCOL_CONFIG_KEYS };
 
 /** 生效配置来源（'conversation'=会话绑定方案；'none'=无方案，不可运行） */
@@ -79,7 +84,10 @@ export interface ConversationModelProfileView {
   activeProfileName: string;
 }
 
-/** 方案槽位已定义值（只取 15 键，不携带 id/name；未定义键不出现 → 调用方保持空态） */
+/**
+ * 方案槽位已定义值（只取 15 键，不携带 id/name；未定义键不出现 → 调用方保持空态；
+ * 协议两键例外：方案对象存在即归一给出值）。
+ */
 export function pickProfileSlotValues(profile: ModelProfile): Partial<AppSettings> {
   const next: Record<string, unknown> = {};
   const source = profile as unknown as Record<string, unknown>;
@@ -89,20 +97,16 @@ export function pickProfileSlotValues(profile: ModelProfile): Partial<AppSetting
       next[key] = value;
     }
   }
+  for (const key of PROTOCOL_CONFIG_KEYS) {
+    next[key] = resolveModelProtocolValue(source[key]);
+  }
   return next as Partial<AppSettings>;
-}
-
-/** 方案是否具备完整必需枚举键（缺协议键 = 数据不完整，不得以任何默认值补齐） */
-export function isCompleteProfile(profile: ModelProfile): boolean {
-  return PROTOCOL_CONFIG_KEYS.every((key) => {
-    const value = profile[key];
-    return value === 'cc' || value === 'responses';
-  });
 }
 
 /**
  * 由方案合成当次可用配置：先清空 13 个可空槽位键，再逐键填入方案存储值。
- * 全局设置只提供非槽位键（visionEnabled 等）；协议两键由方案提供（调用前须经 isCompleteProfile 校验）。
+ * 全局设置只提供非槽位键（visionEnabled 等）；协议两键由方案提供并归一（缺键/空串/非法值 → 'cc'），
+ * 不沿用全局残留值。
  */
 export function composeSettingsFromProfile(profile: ModelProfile): AppSettings {
   const next: Record<string, unknown> = {
@@ -120,6 +124,9 @@ export function composeSettingsFromProfile(profile: ModelProfile): AppSettings {
       next[key] = value;
     }
   }
+  for (const key of PROTOCOL_CONFIG_KEYS) {
+    next[key] = resolveModelProtocolValue(source[key]);
+  }
   return next as unknown as AppSettings;
 }
 
@@ -130,7 +137,7 @@ export function composeSettingsFromProfile(profile: ModelProfile): AppSettings {
  * 1) 未绑定方案 → settings=null + reason='unbound'（本对话尚未选择方案：profilesAvailable 如实给出
  *    方案条数，调用方据此提示「选择方案」而不是「没有模型配置」）；
  * 2) 绑定方案已被删除 → 清空该会话绑定 + settings=null + reason='profile-missing'，不回落任何其他方案；
- * 3) 绑定方案缺必需协议键 → settings=null + reason='profile-incomplete'，不清空绑定、不补默认值；
+ * 3) 绑定方案缺协议键 → 不构成缺失：协议经 resolveModelProtocolValue 归一为 'cc'，照常返回可用 settings；
  * 4) 无会话上下文 → settings=null + reason='no-conversation'；
  * 5) 运行中切换方案不影响已经在跑的 run（快照语义），只影响下一次 run。
  */
@@ -179,21 +186,6 @@ export function resolveConversationModelConfig(conversationId: string | null): R
       settings: null,
       warnings,
       reason: 'profile-missing',
-      profilesAvailable,
-    };
-  }
-
-  if (!isCompleteProfile(boundProfile)) {
-    warnings.push(
-      `方案「${boundProfile.name}」缺少协议字段（mainModelProtocol/executorModelProtocol）：按「无方案」处理，不补任何默认值`,
-    );
-    return {
-      profileId: boundId,
-      profileName: boundProfile.name,
-      source: 'none',
-      settings: null,
-      warnings,
-      reason: 'profile-incomplete',
       profilesAvailable,
     };
   }
@@ -366,9 +358,6 @@ export function describeConversationModelResolutionFailure(
   if (resolution.reason === 'profile-missing') {
     return '当前对话绑定的模型配置方案已被删除（该对话绑定已清空）：请为该对话重新选择方案后再发送';
   }
-  if (resolution.reason === 'profile-incomplete') {
-    return `当前对话绑定的方案「${resolution.profileName}」缺少协议字段（mainModelProtocol/executorModelProtocol）：请在方案中补齐协议后再发送（不补任何默认值）`;
-  }
   return `解析结果自相矛盾（reason=ok 但无可用设置）：请重新选择方案后再发送`;
 }
 
@@ -397,7 +386,7 @@ function collectMainModelMissing(settings: AppSettings | null): MainModelMissing
  * - 有会话：与 chat:send / 值守注入完全同一函数 resolveConversationModelConfig（含悬空绑定自愈告警），
  *   reason / profilesAvailable 原样透传，渲染层据 reason 区分「本对话尚未选择方案」与「没有任何方案」；
  * - 无会话：与 createUnboundConversation 同一判定（新建对话即将绑定的方案）；
- * - 无方案 / 方案缺必需协议键：profileResolved=false + 三要素缺失全列，调用方显式失败；
+ * - 无方案：profileResolved=false + 三要素缺失全列，调用方显式失败；
  *   不回落全局激活方案、不选首个方案、不补任何默认值。
  */
 export function inspectConversationModelReadiness(conversationId: string | null): ConversationModelReadiness {
@@ -415,16 +404,14 @@ export function inspectConversationModelReadiness(conversationId: string | null)
         profilesAvailable,
       };
     }
-    const pendingSettings = isCompleteProfile(pendingProfile)
-      ? composeSettingsFromProfile(pendingProfile)
-      : null;
+    const pendingSettings = composeSettingsFromProfile(pendingProfile);
     return {
       profileId: pendingProfile.id,
       profileName: pendingProfile.name,
-      profileResolved: pendingSettings !== null,
+      profileResolved: true,
       missing: collectMainModelMissing(pendingSettings),
       warnings: [],
-      reason: pendingSettings !== null ? 'ok' : 'profile-incomplete',
+      reason: 'ok',
       profilesAvailable,
     };
   }

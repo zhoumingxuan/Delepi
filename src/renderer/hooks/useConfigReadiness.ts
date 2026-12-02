@@ -53,16 +53,12 @@ export function useConfigReadiness({ config }: UseConfigReadinessParams) {
       // 会话尚未选择方案 ≠ 没有任何方案 ≠ 三要素未填写，禁止把三者混成「没有模型配置」。
       const reason = conversationReadiness === null ? null : conversationReadiness.reason;
       const profilesAvailable = conversationReadiness === null ? 0 : conversationReadiness.profilesAvailable;
-      const profileName = conversationReadiness === null ? '' : conversationReadiness.profileName;
       const unbound = (reason === 'unbound' || reason === 'no-conversation') && profilesAvailable > 0;
       const detail: string[] = [];
       let label = '大模型配置';
       if (unbound) {
         label = '模型配置方案';
         detail.push(`当前对话尚未选择模型配置方案（已有 ${profilesAvailable} 个方案可选）：请在「模型配置 → 模型配置方案」下拉中选择一个方案`);
-      } else if (reason === 'profile-incomplete') {
-        label = '模型配置方案';
-        detail.push(`当前对话绑定的方案「${profileName}」缺少协议字段（mainModelProtocol/executorModelProtocol）：请补齐协议后再发送`);
       } else if (reason === 'profile-missing') {
         label = '模型配置方案';
         detail.push('当前对话绑定的模型配置方案已被删除：请为该对话重新选择一个方案');

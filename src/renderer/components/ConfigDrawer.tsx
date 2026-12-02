@@ -46,7 +46,7 @@ import {
   UploadOutlined,
 } from '@ant-design/icons';
 import type { AppSettings, ModelProfile, CustomSkillTag } from '@shared/types/config';
-import { EMPTY_MODEL_SLOT_VALUES, MODEL_PROTOCOL_VALUES, MODEL_SLOT_CONFIG_KEYS, PROTOCOL_CONFIG_KEYS } from '@shared/constants';
+import { EMPTY_MODEL_SLOT_VALUES, MODEL_SLOT_CONFIG_KEYS, PROTOCOL_CONFIG_KEYS, resolveModelProtocolValue } from '@shared/constants';
 import { PythonEnvTab } from './PythonEnvTab';
 import { TeamManagementTab } from './TeamManagementTab';
 import { MemoryManagementTab } from './MemoryManagementTab';
@@ -281,22 +281,14 @@ function ApiKeyPassword(props: ComponentProps<typeof Input.Password>) {
 /** 方案下拉内的「新建方案」入口值（选中即弹新建弹窗，不参与切换） */
 const PROFILE_CREATE_OPTION_VALUE = '__create_profile__';
 
-/** 三块模型配置的空态表单值（13 个可空键取空值；协议两键为必填枚举，清空为 undefined 显示「未选择」） */
+/** 三块模型配置的空态表单值（13 个可空键取空值；协议两键清空为 undefined = 无方案空态，方案存在时归一为 'cc'） */
 const EMPTY_SLOT_FORM_VALUES: Record<string, unknown> = {
   ...EMPTY_MODEL_SLOT_VALUES,
   mainModelProtocol: undefined,
   executorModelProtocol: undefined,
 };
 
-/**
- * 协议键缺键时的空态文案（唯一来源）：缺键不合成任何默认协议值，只把「方案缺这个字段」如实呈现出来。
- * 缺 placeholder 的 Select 在值为 undefined 时是一片空白，用户无法区分「方案缺字段」与「界面异常」。
- */
-const PROTOCOL_MISSING_PLACEHOLDER = '未选择（该方案缺少此字段）';
-const PROTOCOL_MISSING_HINT =
-  '该方案未包含 API 协议字段（旧版本创建，或由旧版本文件导入）：请在此选择协议，选择后保存到当前方案；补齐前该方案不能用于发送。';
-
-/** 取方案自身已定义的槽位值（不携带 id/name；未定义键不出现 → 由调用方保持空态） */
+/** 取方案自身已定义的槽位值（不携带 id/name；未定义键不出现 → 由调用方保持空态；协议两键归一给出值） */
 function pickSlotValues(profile: ModelProfile): Partial<AppSettings> {
   const source = profile as unknown as Record<string, unknown>;
   const picked: Record<string, unknown> = {};
@@ -305,6 +297,9 @@ function pickSlotValues(profile: ModelProfile): Partial<AppSettings> {
     if (value !== undefined) {
       picked[key] = value;
     }
+  }
+  for (const key of PROTOCOL_CONFIG_KEYS) {
+    picked[key] = resolveModelProtocolValue(source[key]);
   }
   return picked as Partial<AppSettings>;
 }
@@ -448,7 +443,8 @@ export const ConfigDrawer = memo(function ConfigDrawer({
   /**
    * 表单显示值 = 全局非槽位键（visionEnabled 等）+ 当前选中方案的 15 个槽位键。
    * 先清空 13 个可空槽位键再填方案值：无方案时三块模型配置即为空态，不取任何全局残留值；
-   * 并为 handleSave 的同值跳过提供比较基准。
+   * 协议两键在方案存在时经 resolveModelProtocolValue 归一（缺键/空串/非法值 → 'cc'），
+   * 无方案时保持 undefined（空态不归位）；并为 handleSave 的同值跳过提供比较基准。
    */
   const displayConfig = useMemo<Partial<AppSettings>>(() => {
     const next: Record<string, unknown> = {
@@ -463,21 +459,12 @@ export const ConfigDrawer = memo(function ConfigDrawer({
           next[key] = value;
         }
       }
+      for (const key of PROTOCOL_CONFIG_KEYS) {
+        next[key] = resolveModelProtocolValue(source[key]);
+      }
     }
     return next as Partial<AppSettings>;
   }, [config, selectedProfile]);
-
-  /**
-   * 当前选中方案缺失的协议键（纯事实判定：方案对象里该键的值是否属于合法枚举；不取任何替代值）。
-   * 缺键、空串、null、非法字符串一律判为缺失：antd Select 在值为 undefined/null 且无 placeholder 时
-   * 渲染为可见空白（已实测），必须由占位文案与就地补齐提示把这类空态如实呈现出来。
-   */
-  const missingProtocolKeys = useMemo<string[]>(() => {
-    if (!selectedProfile) return [];
-    const source = selectedProfile as unknown as Record<string, unknown>;
-    const legalValues: readonly unknown[] = MODEL_PROTOCOL_VALUES;
-    return (PROTOCOL_CONFIG_KEYS as readonly string[]).filter((key) => !legalValues.includes(source[key]));
-  }, [selectedProfile]);
 
   /**
    * 视觉模型三字段是否未配置（用于视觉识别开关旁轻量提示）。
@@ -673,7 +660,7 @@ export const ConfigDrawer = memo(function ConfigDrawer({
 
   /**
    * 新建方案（禁止重名）：经 profilesApi.saveProfile({ name, blank: true }) 创建空白方案
-   * （主进程 blank 分支：9 个文本键取空串、协议键取必填枚举默认值；前端不自行拼装方案对象写库）；
+   * （主进程 blank 分支：9 个文本键取空串、协议两键不写入方案存储，呈现即 Chat Completion；前端不自行拼装方案对象写库）；
    * 随后取新方案 id（saveProfile 返回按唯一名匹配，缺失时回退 listProfiles 匹配），
    * 经 switchProfile 链路切换为「当前选中方案」（有会话上下文时带 conversationId → 绑定当前会话）。
    * 表单处理与切换一致：先清空三块模型配置，再只填新方案自身槽位值（空白方案 → 空态），
@@ -1426,21 +1413,11 @@ export const ConfigDrawer = memo(function ConfigDrawer({
                           </span>
                         }
                         name="mainModelProtocol"
-                        extra={
-                          missingProtocolKeys.includes("mainModelProtocol") ? PROTOCOL_MISSING_HINT : undefined
-                        }
                       >
                         <Select
                           options={MODEL_PROTOCOL_OPTIONS}
-                          placeholder={
-                            missingProtocolKeys.includes("mainModelProtocol")
-                              ? PROTOCOL_MISSING_PLACEHOLDER
-                              : "选择 API 协议"
-                          }
+                          placeholder="选择 API 协议"
                           onChange={(value) => {
-                            // 同值跳过（基准=合成显示值）；第 4 参=保存发起时
-                            // 的上下文方案身份（displayProfileId），主进程按载荷定位写入，无需切换窗口拦截
-                            if (value === displayConfig.mainModelProtocol) return;
                             onSave("mainModelProtocol", value, conversationId, displayProfileId);
                           }}
                           style={{ maxWidth: 220 }}
@@ -1602,21 +1579,11 @@ export const ConfigDrawer = memo(function ConfigDrawer({
                           </span>
                         }
                         name="executorModelProtocol"
-                        extra={
-                          missingProtocolKeys.includes("executorModelProtocol") ? PROTOCOL_MISSING_HINT : undefined
-                        }
                       >
                         <Select
                           options={MODEL_PROTOCOL_OPTIONS}
-                          placeholder={
-                            missingProtocolKeys.includes("executorModelProtocol")
-                              ? PROTOCOL_MISSING_PLACEHOLDER
-                              : "选择 API 协议"
-                          }
+                          placeholder="选择 API 协议"
                           onChange={(value) => {
-                            // 同值跳过（基准=合成显示值）；第 4 参=保存发起时
-                            // 的上下文方案身份（displayProfileId），主进程按载荷定位写入，无需切换窗口拦截
-                            if (value === displayConfig.executorModelProtocol) return;
                             onSave("executorModelProtocol", value, conversationId, displayProfileId);
                           }}
                           style={{ maxWidth: 220 }}

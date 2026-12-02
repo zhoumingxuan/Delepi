@@ -73,7 +73,7 @@ export async function compressMessagesToContext(
   signal?: AbortSignal,
 ): Promise<string> {
   const requestMessages: OpenAI.Chat.ChatCompletionMessageParam[] = [
-    ...messages.filter((m) => m.role !== 'system'),
+    ...messages,
     {
       role: 'user',
       content: buildMainAgentTextContent(
@@ -129,7 +129,7 @@ export async function compressMessagesToContextWithInstruction(
   signal?: AbortSignal,
 ): Promise<string> {
   const requestMessages: OpenAI.Chat.ChatCompletionMessageParam[] = [
-    ...messages.filter((m) => m.role !== 'system'),
+    ...messages,
     {
       role: 'user',
       content: buildMainAgentTextContent(
