@@ -1,5 +1,7 @@
 // 本地配置方案（sln_type=1）的 sln_json_data 结构，槽位键取自 config.ts 并含 visionEnabled。
-export class LocalConfigSolution
+import { ConfigSolution } from '../config/config-solution'
+
+export class LocalConfigSolution extends ConfigSolution
 {
     public declare mainModelBaseUrl:string
 
@@ -32,4 +34,9 @@ export class LocalConfigSolution
     public declare visionLlmModel:string
 
     public declare visionEnabled:boolean
+
+    public getSolutionType():string
+    {
+        return 'local';
+    }
 }
