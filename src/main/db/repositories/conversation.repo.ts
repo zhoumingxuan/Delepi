@@ -91,18 +91,13 @@ export function createConversation(
   };
 }
 
-export function ensureConversation(conversationId: string): void {
+export function ensureConversation(conversationId: string): boolean {
   const db = getDb();
+  // 纯存在性校验：命中主键即视为存在，不回读任何列值，也不做任何兜底写入
   const existing = db
-    .prepare('SELECT id FROM conversations WHERE id = ?')
+    .prepare('SELECT 1 FROM conversations WHERE id = ? LIMIT 1')
     .get(conversationId);
-  if (existing) return;
-
-  const createdAt = nowIso();
-  db.prepare(`
-    INSERT INTO conversations (id, title, is_running, created_at, updated_at)
-    VALUES (?, ?, 0, ?, ?)
-  `).run(conversationId, DEFAULT_CONVERSATION_TITLE, createdAt, createdAt);
+  return Boolean(existing);
 }
 
 export function getConversationById(conversationId: string): ConversationRecord | null {

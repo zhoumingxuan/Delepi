@@ -118,7 +118,9 @@ export async function sendUserMessageIntoConversation(
     }
 
     // 3. 确保会话存在（指令侧已按 conversations 表校验存在，此处幂等兜底）
-    ensureConversation(conversationId);
+    if (!ensureConversation(conversationId)) {
+      throw new Error(`会话存在性校验失败：conversations 未找到该会话（conversationId=${conversationId}）`);
+    }
 
     // 4. 标记运行态并推送（setConversationRunning(true) + IPC_CONV.UPDATED）
     emitConversationUpdatedFromWatch(setConversationRunning(conversationId, true));

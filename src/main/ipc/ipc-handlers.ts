@@ -474,7 +474,9 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
       }
 
       // 确保对话存在
-      ensureConversation(conversationId);
+      if (!ensureConversation(conversationId)) {
+        throw new Error(`会话存在性校验失败：conversations 未找到该会话（conversationId=${conversationId}）`);
+      }
       const uploadedFiles = await persistUploadedFiles(conversationId, params.files);
 
       // 更新对话状态为运行中
