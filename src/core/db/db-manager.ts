@@ -254,9 +254,7 @@ export class DbManager {
     seedDefaultTeamMembersIfEmpty(db);
   }
 
-  /**
-   * 释放数据库连接及其直接相关资源（职责对齐 main 侧 closeDb 的「关闭连接并释放句柄」）
-   */
+  /** 释放数据库连接及其直接相关资源 */
   public release(): void {
     const db = this.dbInstance;
     if (!db) {

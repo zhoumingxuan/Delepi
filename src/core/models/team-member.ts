@@ -1,4 +1,4 @@
-// 对应 team_members 表（schema.sql L78-L87）的团队成员行实体。
+// 对应 team_members 表的数据行实体。
 export class TeamMember
 {
     public nickname:string|null = null

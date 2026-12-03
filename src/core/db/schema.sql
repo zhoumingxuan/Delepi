@@ -1,10 +1,9 @@
 -- ============================================================================
 -- SQLite 数据库 Schema
--- 自动生成，请勿手动编辑
--- 包含 10 张表和 8 条索引，全部使用 IF NOT EXISTS
+-- 全部建表与建索引语句均使用 IF NOT EXISTS，可重复执行
 -- ============================================================================
 
--- PRAGMA 配置（仅在新数据库创建时执行）
+-- PRAGMA 配置（随建库一次性执行；foreign_keys 与 synchronous 为连接级设置）
 PRAGMA foreign_keys = OFF;
 PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
@@ -18,7 +17,7 @@ CREATE TABLE IF NOT EXISTS conversations (
     is_running INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    -- 阶段7：会话级模型方案绑定（''=无方案：未选择或方案已被删除，运行期不回落任何其他方案）
+    -- 会话级绑定的模型配置方案 ID，空串表示未绑定方案
     model_profile_id TEXT NOT NULL DEFAULT ''
 );
 
@@ -52,10 +51,7 @@ CREATE TABLE IF NOT EXISTS context_compressions (
 );
 
 -- ============================================================================
--- 4. 设置表（键值对存储用户可配配置项）
--- ============================================================================
--- ============================================================================
--- 5. 对话标签表（方向3：对话列表自定义标签，独立新表零迁移）
+-- 4. 对话标签表（对话列表的自定义标签）
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS conversation_tags (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -65,6 +61,9 @@ CREATE TABLE IF NOT EXISTS conversation_tags (
     UNIQUE (conversation_id, tag)
 );
 
+-- ============================================================================
+-- 5. 设置表（键值对存储用户可配配置项）
+-- ============================================================================
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value_json TEXT NOT NULL CHECK (json_valid(value_json)),
@@ -72,7 +71,7 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 
 -- ============================================================================
--- 6. 团队成员表（团队协作：成员基础画像；无主键、无索引、无约束，仅时间列带本地时区默认值）
+-- 6. 团队成员表（团队成员基础画像）
 -- role_type int 枚举：1=执行者、2=审核者、3=研究者、4=实验员、5=设计师（仅注释说明，不落 CHECK 约束）
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS team_members (
@@ -87,7 +86,7 @@ CREATE TABLE IF NOT EXISTS team_members (
 );
 
 -- ============================================================================
--- 7. 团队成员技能表（团队协作：成员技能标签；无主键、无索引、无约束，仅时间列带本地时区默认值）
+-- 7. 团队成员技能表（成员昵称与技能标签的对应关系）
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS team_member_skills (
     nickname TEXT,
@@ -97,11 +96,9 @@ CREATE TABLE IF NOT EXISTS team_member_skills (
 
 -- ============================================================================
 -- 8. 记忆表（编排者记忆系统）
--- id 为记忆ID：由 settings 表游标批量预分配的整数（INTEGER PRIMARY KEY，单调递增，删除后不复用）
--- applicable_scenes 为「适用场景」：记录时必填的非空文本（长度上限由仓储层校验）
--- created_at / last_queried_at 为本地时区定宽字符串 "YYYY-MM-DD HH:mm:ss"（字典序即时间序）
--- last_queried_at 允许为空：活跃记忆排序以 COALESCE(last_queried_at, created_at) 兜底
--- 关联记忆不在本表存储：见 memory_relations（来源记忆ID + 被关联记忆ID）
+-- id：单调递增，删除后不复用
+-- applicable_scenes：适用场景，写入时必填
+-- created_at / last_queried_at：ISO 8601 UTC 时间字符串（由 new Date().toISOString() 写入，形如 2026-12-03T05:30:00.000Z）
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS memories (
     id INTEGER PRIMARY KEY,
@@ -115,7 +112,6 @@ CREATE TABLE IF NOT EXISTS memories (
 
 -- ============================================================================
 -- 9. 记忆关联表（记忆间关联关系；按 memory_id 一次取回其全部关联记忆）
--- 不设外键：删除记忆时由仓储在同一事务内清理该记忆作为来源与目标的全部关联记录
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS memory_relations (
     memory_id INTEGER NOT NULL,
@@ -125,7 +121,7 @@ CREATE TABLE IF NOT EXISTS memory_relations (
 );
 
 -- ============================================================================
--- 10. 配置方案表（AI 配置方案：sln_type 1=本地配置、2=远端配置；仅建结构，不含任何数据行）
+-- 10. 配置方案表（AI 配置方案）
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS agent_config_sln (
     id TEXT PRIMARY KEY,

@@ -1,4 +1,4 @@
-/** core 层通用 MIME 解析：只依赖标准库，不引用第三方运行时依赖，也不引用项目内业务模块 */
+/** core 层通用 MIME 解析 */
 
 /** 正文纯文本的默认截断上限（字符数） */
 export const MAX_BODY_TEXT_CHARS = 25_000;

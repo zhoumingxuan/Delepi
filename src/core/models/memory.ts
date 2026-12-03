@@ -1,4 +1,4 @@
-// 对应 memories 表（schema.sql L106-L114）的记忆行实体。
+// 对应 memories 表的数据行实体。
 export class Memory
 {
     public declare id:number

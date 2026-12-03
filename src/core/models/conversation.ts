@@ -1,4 +1,4 @@
-// 对应 conversations 表（schema.sql L15-L23）的对话行实体。
+// 对应 conversations 表的数据行实体。
 export class Conversation
 {
     public declare id:string

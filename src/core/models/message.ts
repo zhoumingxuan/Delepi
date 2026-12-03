@@ -1,4 +1,4 @@
-// 对应 messages 表（schema.sql L28-L37）的消息行实体。
+// 对应 messages 表的数据行实体。
 export class Message
 {
     public declare id:string

@@ -1,4 +1,4 @@
-// 对应 context_compressions 表（schema.sql L42-L52）的上下文压缩行实体。
+// 对应 context_compressions 表的数据行实体。
 export class ContextCompression
 {
     public declare id:string

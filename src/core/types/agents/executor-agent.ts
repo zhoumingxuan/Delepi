@@ -5,8 +5,6 @@ import type { TeamMemberProfile } from './team-member-agent';
  * ExecutorAgent 执行者 Agent
  *
  * 职责：承载执行侧的执行工具清单契约与运行入口。
- * 约束：人员画像与技能标签由外部注入，类内不声明角色分类与技能标签事实。
- * 约束：本文件只声明成员签名与只读属性，方法体统一以占位错误收敛，不含业务实现。
  */
 export class ExecutorAgent extends TeamMemberAgent {
   /** 装配人员画像与技能标签。 */
@@ -30,7 +28,7 @@ export class ExecutorAgent extends TeamMemberAgent {
     ];
   }
 
-  /** 运行入口：入参出参沿用 object 信封。骨架占位：尚未实现。 */
+  /** 运行入口：入参出参沿用 object 信封。 */
   public run(request: object): Promise<object> {
     throw new Error('Not implemented');
   }

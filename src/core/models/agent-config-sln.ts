@@ -1,4 +1,4 @@
-// 对应 agent_config_sln 表（schema.sql L130-L138）的配置方案行实体。
+// 对应 agent_config_sln 表的数据行实体。
 export class AgentConfigSln
 {
     public declare id:string

@@ -1,4 +1,4 @@
-// 全局配置域实体，四键取自 Python 环境配置段与客户端自动更新配置段的配置键。
+// 全局配置域实体，承载 Python 环境与客户端自动更新相关的配置项。
 export class GlobalConfig
 {
     public declare useBuiltinPython:boolean

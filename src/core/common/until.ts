@@ -1,4 +1,4 @@
-/** core 层通用工具：只依赖标准库与纯 TypeScript 类型，不引用第三方运行时依赖，也不引用项目内业务模块 */
+/** core 层通用工具 */
 
 /** 仅接受 YYYY-MM-DD 与 YYYY-MM-DD HH:MM:SS；返回 yyyymmdd 数值键，格式或取值非法返回 null */
 export function parseCreatedAtDateKey(createdAt: string | null): number | null {
@@ -29,4 +29,34 @@ export function parseCreatedAtDateKey(createdAt: string | null): number | null {
     }
   }
   return year * 10000 + month * 100 + day;
+}
+
+/** 提取异常的可读文本。 */
+export function toErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** 判断文本是否为合法 JSON。 */
+export function isJsonText(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 字符串集合归一：去首尾空白、丢弃空串与非字符串元素并去重。 */
+export function normalizeUniqueStrings(values: readonly unknown[]): string[] {
+  const normalized: string[] = [];
+  for (const value of values) {
+    if (typeof value !== 'string') {
+      continue;
+    }
+    const text = value.trim();
+    if (text && !normalized.includes(text)) {
+      normalized.push(text);
+    }
+  }
+  return normalized;
 }

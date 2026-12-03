@@ -8,7 +8,7 @@ import { parseMimeMessage } from '../common/mime-parser'
 import { sendSmtpMail } from './smtp-client'
 import type { SmtpSendResult } from './smtp-client'
 
-// QQ 邮箱内置服务商实现，IMAP 993 与 SMTP 465 均为隐式 TLS 端点（config.ts L41）。
+// QQ 邮箱内置服务商实现，IMAP 993 与 SMTP 465 均为隐式 TLS 端点。
 export class QQMailProvider extends MailProvider
 {
     public readonly config:MailConfig
