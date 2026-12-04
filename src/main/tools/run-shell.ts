@@ -5,7 +5,7 @@
  *   Linux: /bin/bash -c <command>），命令经命令行参数直传，工作目录经 spawn cwd 传入，进程执行完即退出；
  * - 无常驻/单例 shell 会话、无模块级可变状态、无临时脚本文件；
  * - timeout 默认 180s（可覆盖），超时 kill 后 returncode=124，abort 后 returncode=130；
- * - suspend 挂起模式：spawn 后立即返回真实子进程 PID，进程独立运行、不等待不采集、无执行超时（参照 script-tool.ts timeout=-1 挂起形态）；
+ * - suspend 挂起模式：spawn 后立即返回真实子进程 PID，进程独立运行、不等待不采集、无执行超时（timeout=-1 挂起形态）；
  * - 结果字段与 run_exe 逐字段一致（success/code/message/data{returncode,stdout,stderr,execId,responseId}；挂起成功附加 pid/platform）。
  */
 import { randomUUID } from 'node:crypto';
@@ -238,7 +238,7 @@ async function runSpawnCommand(
 }
 
 /**
- * 挂起模式执行（参照 script-tool.ts timeout=-1 挂起形态）：只开启执行，无需关心结果直接返回。
+ * 挂起模式执行（timeout=-1 挂起形态）：只开启执行，无需关心结果直接返回。
  * - spawn 后立即返回真实子进程 PID，不等待进程结束、不采集 stdout/stderr（立即 resume 丢弃，防背压）；
  * - 不设超时定时器（timeout 语义=忽略）；
  * - 不挂 abort 监听：进程独立于会话运行，生命周期由调用方经 PID 管理；

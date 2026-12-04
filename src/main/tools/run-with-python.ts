@@ -415,7 +415,7 @@ type SuspendedSpawnResult = {
 };
 
 /**
- * 挂起模式执行（A6-1/A6-2，参照 script-tool.ts timeout=-1 挂起形态）：只开启执行，无需关心结果直接返回。
+ * 挂起模式执行（A6-1/A6-2，timeout=-1 挂起形态）：只开启执行，无需关心结果直接返回。
  * - spawn 成功后立即返回真实子进程 PID，不等待进程结束（timeout 语义=忽略，不设执行超时）；
  * - 不采集 stdout/stderr（立即 resume 丢弃，防背压）；
  * - 不挂 abort 监听：进程独立于会话运行，tmp 脚本与 __pycache__ 保留（由调用方经 scriptPath 在任务结束前清理）；
