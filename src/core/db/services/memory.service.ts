@@ -1,14 +1,12 @@
+import type Database from 'better-sqlite3';
+
 import { DbService } from './db-service';
 
 import { toErrorMessage } from '../../common/until';
 import type { DbResult } from '../../common/types/db-result';
 import type { Memory } from '../../models/memory';
 import type { MemoryRelation } from '../../models/memory-relation';
-import {
-  MEMORY_RELATION_ALLOWED_TARGETS,
-  MEMORY_TYPE_EXPERIENCE,
-  MEMORY_TYPE_KNOWLEDGE,
-} from '../../constants/db-domain';
+import { MEMORY_RELATION_ALLOWED_TARGETS } from '../../constants/db-domain';
 import {
   DB_RESULT_CODE_CONFLICT,
   DB_RESULT_CODE_DB_UNAVAILABLE,
@@ -63,6 +61,25 @@ export type MemoryDeleteOutcome = {
 
 /** 记忆 id、类型与标题的只读投影。 */
 type MemoryMeta = Pick<Memory, 'id' | 'type' | 'title'>;
+
+/** 记忆分页查询条件：type 取自记忆实体，其余为分页与过滤条件。 */
+export type MemoryListQuery = Partial<Pick<Memory, 'type'>> & {
+  /** 页码，从 1 开始。 */
+  page?: number;
+  /** 单页条数。 */
+  pageSize?: number;
+  /** 命中记忆 id 或标题的关键字。 */
+  keyword?: string;
+  /** 创建时间下界，空串表示该端不设边界。 */
+  startTime?: string;
+  /** 创建时间上界，空串表示该端不设边界。 */
+  endTime?: string;
+  /** 是否按创建时间升序。 */
+  ascending?: boolean;
+};
+
+/** 记忆关联行的写入投影。 */
+type MemoryRelationPair = Pick<MemoryRelation, 'memory_id' | 'related_memory_id'>;
 
 /** 记忆写入的归一化中间结构。 */
 type NormalizedRecord = {
@@ -229,15 +246,7 @@ export class MemoryService extends DbService
   }
 
   /** 分页查询记忆列表，支持类型、关键字与创建时间范围过滤。 */
-  public listMemories(
-    page: number = 1,
-    pageSize: number = DEFAULT_PAGE_SIZE,
-    type: Memory['type'] | null = null,
-    keyword: string = '',
-    startTime: string = '',
-    endTime: string = '',
-    ascending: boolean = false,
-  ): DbResult<MemoryListResult>
+  public listMemories(query: MemoryListQuery): DbResult<MemoryListResult>
   {
     const db = this.base_db;
     if (!db)
@@ -249,6 +258,15 @@ export class MemoryService extends DbService
         page_size: DEFAULT_PAGE_SIZE,
       });
     }
+    const {
+      page = 1,
+      pageSize = DEFAULT_PAGE_SIZE,
+      type,
+      keyword = '',
+      startTime = '',
+      endTime = '',
+      ascending = false,
+    } = query;
     const currentPage = Number.isInteger(page) && page > 0 ? page : 1;
     const effectivePageSize = Number.isInteger(pageSize)
       ? Math.min(Math.max(pageSize, 1), MAX_PAGE_SIZE)
@@ -260,7 +278,7 @@ export class MemoryService extends DbService
 
     const conditions: string[] = [];
     const values: Array<string | number> = [];
-    if (this.isMemoryTypeValue(type))
+    if (type !== undefined)
     {
       conditions.push('type = ?');
       values.push(type);
@@ -311,60 +329,29 @@ export class MemoryService extends DbService
     }
   }
 
-  /** 批量写入记忆及其关联关系：单事务内分配 id 并校验关联，任一环节失败整批不写入。 */
-  public recordMemories(inputs: readonly MemoryRecord[]): DbResult<Memory[]>
+  /** 批量写入记忆及其关联关系：单事务内分配 id 并校验关联，任一环节失败整批不写入；返回是否写入成功。 */
+  public recordMemories(inputs: readonly MemoryRecord[]): DbResult<boolean>
   {
     const db = this.base_db;
     if (!db)
     {
-      return this.fail(DB_RESULT_CODE_DB_UNAVAILABLE, DB_RESULT_MESSAGE_DB_UNAVAILABLE, []);
+      return this.fail(DB_RESULT_CODE_DB_UNAVAILABLE, DB_RESULT_MESSAGE_DB_UNAVAILABLE, false);
     }
     if (inputs.length === 0)
     {
-      return this.fail(DB_RESULT_CODE_INVALID_ARGUMENT, '记忆批量写入入参不能为空', []);
+      return this.fail(DB_RESULT_CODE_INVALID_ARGUMENT, '记忆批量写入入参不能为空', false);
     }
 
     const normalized: NormalizedRecord[] = [];
-    for (let index = 0; index < inputs.length; index += 1)
+    for (const input of inputs)
     {
-      const input = inputs[index];
-      if (!this.isMemoryTypeValue(input.type))
-      {
-        return this.fail(DB_RESULT_CODE_INVALID_ARGUMENT, `第 ${index + 1} 条记忆的类型取值非法`, []);
-      }
-      if (typeof input.title !== 'string' || !input.title.trim())
-      {
-        return this.fail(DB_RESULT_CODE_INVALID_ARGUMENT, `第 ${index + 1} 条记忆的标题不能为空`, []);
-      }
-      if (typeof input.content !== 'string' || typeof input.applicable_scenes !== 'string')
-      {
-        return this.fail(DB_RESULT_CODE_INVALID_ARGUMENT, `第 ${index + 1} 条记忆的正文与适用场景必须是文本`, []);
-      }
-      if (!input.applicable_scenes.trim())
-      {
-        return this.fail(DB_RESULT_CODE_INVALID_ARGUMENT, `第 ${index + 1} 条记忆的适用场景不能为空`, []);
-      }
-      const relatedIds = this.normalizeRelatedIds(input.related_ids);
-      if (relatedIds === null)
-      {
-        return this.fail(DB_RESULT_CODE_INVALID_ARGUMENT, `第 ${index + 1} 条记忆的关联 id 必须是整数数组`, []);
-      }
-      let explicitId: number | null = null;
-      if (input.id !== undefined && input.id !== null)
-      {
-        if (typeof input.id !== 'number' || !Number.isInteger(input.id))
-        {
-          return this.fail(DB_RESULT_CODE_INVALID_ARGUMENT, `第 ${index + 1} 条记忆的 id 必须是整数`, []);
-        }
-        explicitId = input.id;
-      }
       normalized.push({
-        explicit_id: explicitId,
+        explicit_id: input.id ?? null,
         type: input.type,
-        title: input.title.trim(),
+        title: input.title,
         content: input.content,
         applicable_scenes: input.applicable_scenes,
-        related_ids: relatedIds,
+        related_ids: Array.from(new Set(input.related_ids ?? [])),
       });
     }
 
@@ -377,12 +364,12 @@ export class MemoryService extends DbService
       }
     }
 
-    let conflict = false;
-    let targetMissing = false;
-    let relationInvalid = false;
+    let conflictMessage = '';
+    let missingMessage = '';
+    let invalidMessage = '';
     try
     {
-      const write = db.transaction((): Memory[] =>
+      const write = db.transaction((): boolean =>
       {
         const maxRow = db.prepare('SELECT MAX(id) AS max_id FROM memories').get() as { max_id: number | null };
         let nextId = typeof maxRow.max_id === 'number' ? maxRow.max_id + 1 : 1;
@@ -402,6 +389,7 @@ export class MemoryService extends DbService
 
         const now = new Date().toISOString();
         const records: Memory[] = [];
+        const relationPairs: MemoryRelationPair[] = [];
         const assignedIds: number[] = [];
         for (let index = 0; index < normalized.length; index += 1)
         {
@@ -411,11 +399,10 @@ export class MemoryService extends DbService
           {
             nextId += 1;
           }
-          const exists = db.prepare('SELECT 1 AS hit FROM memories WHERE id = ? LIMIT 1').get(id);
-          if (assignedIds.includes(id) || exists)
+          if (assignedIds.includes(id) || this.memoryExists(db, id))
           {
-            conflict = true;
-            throw new Error(`记忆 id ${id} 已存在`);
+            conflictMessage = `记忆 id ${id} 已存在`;
+            return false;
           }
           assignedIds.push(id);
 
@@ -423,35 +410,24 @@ export class MemoryService extends DbService
           {
             if (relatedId === id)
             {
-              relationInvalid = true;
-              throw new Error(`记忆 id ${id} 的关联目标指向自身`);
+              invalidMessage = `记忆 id ${id} 的关联目标指向自身`;
+              return false;
             }
             const targetMeta = metaById.get(relatedId);
             if (!targetMeta)
             {
-              targetMissing = true;
-              throw new Error(`第 ${index + 1} 条记忆的关联目标 ${relatedId} 不存在`);
+              missingMessage = `第 ${index + 1} 条记忆的关联目标 ${relatedId} 不存在`;
+              return false;
             }
             const allowedTargets = MEMORY_RELATION_ALLOWED_TARGETS[record.type] ?? [];
             if (!allowedTargets.includes(targetMeta.type))
             {
-              relationInvalid = true;
-              throw new Error(`第 ${index + 1} 条记忆不允许关联类型为「${targetMeta.type}」的记忆`);
+              invalidMessage = `第 ${index + 1} 条记忆不允许关联类型为「${targetMeta.type}」的记忆`;
+              return false;
             }
+            relationPairs.push({ memory_id: id, related_memory_id: relatedId });
           }
 
-          db.prepare(`
-            INSERT INTO memories (id, type, title, content, applicable_scenes, created_at, last_queried_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-          `).run(id, record.type, record.title, record.content, record.applicable_scenes, now, now);
-          const insertRelation = db.prepare(`
-            INSERT INTO memory_relations (memory_id, related_memory_id, created_at)
-            VALUES (?, ?, ?)
-          `);
-          for (const relatedId of record.related_ids)
-          {
-            insertRelation.run(id, relatedId, now);
-          }
           records.push({
             id,
             type: record.type,
@@ -462,25 +438,29 @@ export class MemoryService extends DbService
             last_queried_at: now,
           });
         }
-        return records;
+        this.insertMemoryRecords(db, records, now);
+        this.insertMemoryRelations(db, relationPairs, now);
+        return true;
       });
-      return this.ok(write.immediate());
+
+      const written = write.immediate();
+      if (conflictMessage)
+      {
+        return this.fail(DB_RESULT_CODE_CONFLICT, conflictMessage, false);
+      }
+      if (missingMessage)
+      {
+        return this.fail(DB_RESULT_CODE_NOT_FOUND, missingMessage, false);
+      }
+      if (invalidMessage)
+      {
+        return this.fail(DB_RESULT_CODE_INVALID_ARGUMENT, invalidMessage, false);
+      }
+      return this.ok(written);
     }
     catch (error)
     {
-      if (conflict)
-      {
-        return this.fail(DB_RESULT_CODE_CONFLICT, toErrorMessage(error), []);
-      }
-      if (targetMissing)
-      {
-        return this.fail(DB_RESULT_CODE_NOT_FOUND, toErrorMessage(error), []);
-      }
-      if (relationInvalid)
-      {
-        return this.fail(DB_RESULT_CODE_INVALID_ARGUMENT, toErrorMessage(error), []);
-      }
-      return this.fail(DB_RESULT_CODE_WRITE_FAILED, toErrorMessage(error), []);
+      return this.fail(DB_RESULT_CODE_WRITE_FAILED, toErrorMessage(error), false);
     }
   }
 
@@ -505,10 +485,7 @@ export class MemoryService extends DbService
       const placeholders = this.buildPlaceholders(uniqueIds.length);
       const remove = db.transaction((): MemoryDeleteOutcome =>
       {
-        const existingRows = db
-          .prepare(`SELECT id FROM memories WHERE id IN (${placeholders})`)
-          .all(...uniqueIds) as Array<{ id: number }>;
-        const existingIds = new Set(existingRows.map((row) => row.id));
+        const existingIds = this.existsMemoryIds(db, uniqueIds);
         const targetIds = new Set(uniqueIds);
 
         const referencedBy = new Map<number, number[]>();
@@ -571,12 +548,11 @@ export class MemoryService extends DbService
     {
       return this.fail(DB_RESULT_CODE_INVALID_ARGUMENT, '禁止把记忆关联到自身', false);
     }
-    let sourceMissing = false;
-    let targetMissing = false;
-    let relationInvalid = false;
+    let failureCode = 0;
+    let failureMessage = '';
     try
     {
-      const write = db.transaction((): number =>
+      const write = db.transaction((): boolean =>
       {
         const rows = db.prepare(`
           SELECT id, type, title FROM memories WHERE id IN (?, ?)
@@ -585,39 +561,39 @@ export class MemoryService extends DbService
         const targetMeta = rows.find((row) => row.id === relatedMemoryId);
         if (!sourceMeta)
         {
-          sourceMissing = true;
-          throw new Error(`记忆 ${memoryId} 不存在`);
+          failureCode = DB_RESULT_CODE_NOT_FOUND;
+          failureMessage = `记忆 ${memoryId} 不存在`;
+          return false;
         }
         if (!targetMeta)
         {
-          targetMissing = true;
-          throw new Error(`关联记忆 ${relatedMemoryId} 不存在`);
+          failureCode = DB_RESULT_CODE_NOT_FOUND;
+          failureMessage = `关联记忆 ${relatedMemoryId} 不存在`;
+          return false;
         }
         const allowedTargets = MEMORY_RELATION_ALLOWED_TARGETS[sourceMeta.type] ?? [];
         if (!allowedTargets.includes(targetMeta.type))
         {
-          relationInvalid = true;
-          throw new Error(`类型「${sourceMeta.type}」的记忆不允许关联类型「${targetMeta.type}」的记忆`);
+          failureCode = DB_RESULT_CODE_INVALID_ARGUMENT;
+          failureMessage = `类型「${sourceMeta.type}」的记忆不允许关联类型「${targetMeta.type}」的记忆`;
+          return false;
         }
         const result = db.prepare(`
           INSERT INTO memory_relations (memory_id, related_memory_id, created_at)
           VALUES (?, ?, ?)
           ON CONFLICT(memory_id, related_memory_id) DO NOTHING
         `).run(memoryId, relatedMemoryId, new Date().toISOString());
-        return result.changes;
+        return result.changes > 0;
       });
-      return this.ok(write.immediate() > 0);
+      const added = write.immediate();
+      if (failureMessage)
+      {
+        return this.fail(failureCode, failureMessage, false);
+      }
+      return this.ok(added);
     }
     catch (error)
     {
-      if (sourceMissing || targetMissing)
-      {
-        return this.fail(DB_RESULT_CODE_NOT_FOUND, toErrorMessage(error), false);
-      }
-      if (relationInvalid)
-      {
-        return this.fail(DB_RESULT_CODE_INVALID_ARGUMENT, toErrorMessage(error), false);
-      }
       return this.fail(DB_RESULT_CODE_WRITE_FAILED, toErrorMessage(error), false);
     }
   }
@@ -732,36 +708,64 @@ export class MemoryService extends DbService
     }
   }
 
-  /** 判断字符串是否为合法记忆类型。 */
-  private isMemoryTypeValue(value: unknown): value is Memory['type']
+  /** 判断记忆 id 是否存在于记忆表中。 */
+  public memoryExists(db: Database.Database, memoryId: number): boolean
   {
-    return value === MEMORY_TYPE_KNOWLEDGE || value === MEMORY_TYPE_EXPERIENCE;
+    const row = db
+      .prepare('SELECT COUNT(1) AS total FROM memories WHERE id = ?')
+      .get(memoryId) as { total: number };
+    return row.total > 0;
   }
 
-  /** 关联 id 归一：缺省视为空集合，非数组或含非整数元素返回 null。 */
-  private normalizeRelatedIds(value: unknown): number[] | null
+  /** 批量判断哪些记忆 id 实际存在，返回存在 id 的集合。 */
+  public existsMemoryIds(db: Database.Database, ids: readonly number[]): Set<number>
   {
-    if (value === null || value === undefined)
+    const rows = db
+      .prepare(`SELECT id FROM memories WHERE id IN (${this.buildPlaceholders(ids.length)})`)
+      .all(...ids) as Array<{ id: number }>;
+    return new Set(rows.map((row) => row.id));
+  }
+
+  /** 用一条多值 INSERT 写入全部记忆行。 */
+  public insertMemoryRecords(db: Database.Database, records: readonly Memory[], createdAt: string): void
+  {
+    const valuesSql = records.map(() => '(?, ?, ?, ?, ?, ?, ?)').join(', ');
+    const params: Array<string | number> = [];
+    for (const record of records)
     {
-      return [];
+      params.push(
+        record.id,
+        record.type,
+        record.title,
+        record.content,
+        record.applicable_scenes,
+        createdAt,
+        createdAt,
+      );
     }
-    if (!Array.isArray(value))
+    db.prepare(`
+      INSERT INTO memories (id, type, title, content, applicable_scenes, created_at, last_queried_at)
+      VALUES ${valuesSql}
+    `).run(...params);
+  }
+
+  /** 用一条多值 INSERT 写入全部记忆关联行，无关联时不写入。 */
+  public insertMemoryRelations(db: Database.Database, pairs: readonly MemoryRelationPair[], createdAt: string): void
+  {
+    if (pairs.length === 0)
     {
-      return null;
+      return;
     }
-    const ids: number[] = [];
-    for (const item of value)
+    const valuesSql = pairs.map(() => '(?, ?, ?)').join(', ');
+    const params: Array<string | number> = [];
+    for (const pair of pairs)
     {
-      if (typeof item !== 'number' || !Number.isInteger(item))
-      {
-        return null;
-      }
-      if (!ids.includes(item))
-      {
-        ids.push(item);
-      }
+      params.push(pair.memory_id, pair.related_memory_id, createdAt);
     }
-    return ids;
+    db.prepare(`
+      INSERT INTO memory_relations (memory_id, related_memory_id, created_at)
+      VALUES ${valuesSql}
+    `).run(...params);
   }
 
   /** 生成指定数量的位置占位符。 */

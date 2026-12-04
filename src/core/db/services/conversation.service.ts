@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
+import type Database from 'better-sqlite3';
+
 import { DbService } from './db-service';
 
 import { normalizeUniqueStrings, toErrorMessage } from '../../common/until';
@@ -126,8 +128,10 @@ export class ConversationService extends DbService
     }
     try
     {
-      const row = db.prepare('SELECT 1 AS hit FROM conversations WHERE id = ? LIMIT 1').get(conversationId);
-      return this.ok(Boolean(row));
+      const row = db
+        .prepare('SELECT COUNT(1) AS total FROM conversations WHERE id = ?')
+        .get(conversationId) as { total: number };
+      return this.ok(row.total > 0);
     }
     catch (error)
     {
@@ -135,21 +139,21 @@ export class ConversationService extends DbService
     }
   }
 
-  /** 新建会话。 */
+  /** 新建会话，返回是否新建成功。 */
   public createConversation(
     modelProfileId: string,
     title: string = DEFAULT_CONVERSATION_TITLE,
-  ): DbResult<Conversation | null>
+  ): DbResult<boolean>
   {
     const db = this.base_db;
     if (!db)
     {
-      return this.fail(DB_RESULT_CODE_DB_UNAVAILABLE, DB_RESULT_MESSAGE_DB_UNAVAILABLE, null);
+      return this.fail(DB_RESULT_CODE_DB_UNAVAILABLE, DB_RESULT_MESSAGE_DB_UNAVAILABLE, false);
     }
     const normalizedTitle = title.trim();
     if (!normalizedTitle)
     {
-      return this.fail(DB_RESULT_CODE_INVALID_ARGUMENT, DB_MESSAGE_CONVERSATION_TITLE_REQUIRED, null);
+      return this.fail(DB_RESULT_CODE_INVALID_ARGUMENT, DB_MESSAGE_CONVERSATION_TITLE_REQUIRED, false);
     }
     try
     {
@@ -174,13 +178,13 @@ export class ConversationService extends DbService
       );
       if (result.changes !== 1)
       {
-        return this.fail(DB_RESULT_CODE_WRITE_FAILED, '新建会话未写入任何行', null);
+        return this.fail(DB_RESULT_CODE_WRITE_FAILED, '新建会话未写入任何行', false);
       }
-      return this.ok(conversation);
+      return this.ok(true);
     }
     catch (error)
     {
-      return this.fail(DB_RESULT_CODE_WRITE_FAILED, toErrorMessage(error), null);
+      return this.fail(DB_RESULT_CODE_WRITE_FAILED, toErrorMessage(error), false);
     }
   }
 
@@ -229,42 +233,33 @@ export class ConversationService extends DbService
     }
   }
 
-  /** 写入会话运行中标记并回读该会话。 */
-  public setConversationRunning(conversationId: string, isRunning: boolean): DbResult<Conversation | null>
+  /** 写入会话运行中标记，返回是否写入了会话行。 */
+  public setConversationRunning(conversationId: string, isRunning: boolean): DbResult<boolean>
   {
     const db = this.base_db;
     if (!db)
     {
-      return this.fail(DB_RESULT_CODE_DB_UNAVAILABLE, DB_RESULT_MESSAGE_DB_UNAVAILABLE, null);
+      return this.fail(DB_RESULT_CODE_DB_UNAVAILABLE, DB_RESULT_MESSAGE_DB_UNAVAILABLE, false);
     }
     if (!conversationId)
     {
-      return this.fail(DB_RESULT_CODE_INVALID_ARGUMENT, DB_MESSAGE_CONVERSATION_ID_REQUIRED, null);
+      return this.fail(DB_RESULT_CODE_INVALID_ARGUMENT, DB_MESSAGE_CONVERSATION_ID_REQUIRED, false);
     }
     try
     {
-      const write = db.transaction((): Conversation | null =>
+      const write = db.transaction((): boolean =>
       {
         const result = db.prepare('UPDATE conversations SET is_running = ? WHERE id = ?').run(
           isRunning ? 1 : 0,
           conversationId,
         );
-        if (result.changes === 0)
-        {
-          return null;
-        }
-        const row = db.prepare(`
-          SELECT id, title, is_running, created_at, updated_at, model_profile_id
-          FROM conversations
-          WHERE id = ?
-        `).get(conversationId) as Conversation | undefined;
-        return row ?? null;
+        return result.changes > 0;
       });
       return this.ok(write.immediate());
     }
     catch (error)
     {
-      return this.fail(DB_RESULT_CODE_WRITE_FAILED, toErrorMessage(error), null);
+      return this.fail(DB_RESULT_CODE_WRITE_FAILED, toErrorMessage(error), false);
     }
   }
 
@@ -534,37 +529,33 @@ export class ConversationService extends DbService
     }
   }
 
-  /** 用给定标签整体替换会话标签，返回替换后的标签集合。 */
-  public replaceTags(conversationId: string, tags: readonly string[]): DbResult<string[]>
+  /** 用给定标签整体替换会话标签，返回是否替换成功。 */
+  public replaceTags(conversationId: string, tags: readonly string[]): DbResult<boolean>
   {
     const db = this.base_db;
     if (!db)
     {
-      return this.fail(DB_RESULT_CODE_DB_UNAVAILABLE, DB_RESULT_MESSAGE_DB_UNAVAILABLE, []);
+      return this.fail(DB_RESULT_CODE_DB_UNAVAILABLE, DB_RESULT_MESSAGE_DB_UNAVAILABLE, false);
     }
     if (!conversationId)
     {
-      return this.fail(DB_RESULT_CODE_INVALID_ARGUMENT, DB_MESSAGE_CONVERSATION_ID_REQUIRED, []);
+      return this.fail(DB_RESULT_CODE_INVALID_ARGUMENT, DB_MESSAGE_CONVERSATION_ID_REQUIRED, false);
     }
     const normalizedTags = normalizeUniqueStrings(tags);
     try
     {
       const now = new Date().toISOString();
-      const rebuild = db.transaction((): string[] =>
+      const rebuild = db.transaction((): boolean =>
       {
         db.prepare('DELETE FROM conversation_tags WHERE conversation_id = ?').run(conversationId);
-        const insert = db.prepare('INSERT INTO conversation_tags (conversation_id, tag, created_at) VALUES (?, ?, ?)');
-        for (const tag of normalizedTags)
-        {
-          insert.run(conversationId, tag, now);
-        }
-        return normalizedTags;
+        this.insertTags(db, conversationId, normalizedTags, now);
+        return true;
       });
       return this.ok(rebuild.immediate());
     }
     catch (error)
     {
-      return this.fail(DB_RESULT_CODE_WRITE_FAILED, toErrorMessage(error), []);
+      return this.fail(DB_RESULT_CODE_WRITE_FAILED, toErrorMessage(error), false);
     }
   }
 
@@ -589,5 +580,24 @@ export class ConversationService extends DbService
     {
       return this.fail(DB_RESULT_CODE_READ_FAILED, toErrorMessage(error), []);
     }
+  }
+
+  /** 用一条多值 INSERT 写入会话的全部标签，标签为空时不写入。 */
+  public insertTags(db: Database.Database, conversationId: string, tags: readonly string[], createdAt: string): void
+  {
+    if (tags.length === 0)
+    {
+      return;
+    }
+    const valuesSql = tags.map(() => '(?, ?, ?)').join(', ');
+    const params: string[] = [];
+    for (const tag of tags)
+    {
+      params.push(conversationId, tag, createdAt);
+    }
+    db.prepare(`
+      INSERT INTO conversation_tags (conversation_id, tag, created_at)
+      VALUES ${valuesSql}
+    `).run(...params);
   }
 }
