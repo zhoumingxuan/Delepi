@@ -6,7 +6,6 @@ import { fsSearch } from '@/main/tools/fs-search';
 import { fsList } from '@/main/tools/fs-list';
 import { fsStat } from '@/main/tools/fs-stat';
 import { fsAppendText } from '@/main/tools/fs-append-text';
-import { scriptTool } from '@/main/tools/script-tool';
 import { executorSkillQuery } from '@/main/tools/skill-query';
 import type { ToolRuntimeContext } from '@/main/tools/runtime-context';
 
@@ -120,53 +119,6 @@ function buildInspectMediaDescription(): string {
         '必须提供真实可读取的本地媒体文件路径；禁止虚构路径，禁止把非媒体文件当作图片或视频提交。',
         '输出只能包含提供的【图片或视频】实际存在的事实，实际存在的视觉区域',
     ].join('\n');
-}
-
-function buildScriptToolDescription(): string {
-    return `
-    - 【中优先级】
-    - 用于查看或实际调用由历史沉淀经验而得的【经验工具】的【中介工具】。
-    - 此【中介工具】是【经验工具】【查看协议或调用】的【最优、最佳、最权威、最简洁】途径和方式。
-    - 在使用任何【经验工具】前必须先查看目标【tool_name】的【协议】，明确该如何调用。
-    - 禁用run_with_python或run_shell直接调用【经验工具】。
-    `;
-}
-
-/**
- * use_script_tool 参数 Schema 工厂：tool_name 为自由字符串（不动态枚举目录名）；
- * 空库隐藏仍由委派组装点承担（executor-agent.ts：扫描无合法工具时不注入本工具）。
- * timeout：运行时一概不拦截——-1=挂起类型调用（只启动进程，不等待、不采集输出、不超时终止）；
- * 正整数=超时秒数；其余取值（0、非 -1 负数、小数）按『不设置超时限制』处理；未传时回落协议 timeout_seconds。
- */
-export function buildScriptToolParameters(): Record<string, unknown> {
-    return {
-        type: 'object',
-        properties: {
-            tool_name: {
-                type: 'string',
-                description: '工具名称，即经验库内工具目录名',
-            },
-            action: {
-                type: 'string',
-                enum: ['查看协议', '调用'],
-                description:
-                    '操作类型，枚举值，单选；【查看协议】就是查看【tool_name】的【协议调用说明】；【调用】就是直接发起这个工具调用',
-            },
-            params: {
-                type: 'string',
-                description:
-                    '调用此工具的参数，格式必须符合（CLI/argparse 风格字符串）且只包含main.py所需的启动参数；严格依据获取的【协议调用说明】填写',
-            },
-            timeout: {
-                type: 'number',
-                description:
-                    '调用超时时间，单位秒，默认 180；【若填 -1 为挂起类型调用：只启动进程，不采集输出】',
-                default: 180,
-            },
-        },
-        required: ['tool_name','action'],
-        additionalProperties: false,
-    };
 }
 
 function buildSkillQueryDescription(): string {
@@ -339,16 +291,6 @@ export const EXECUTOR_TOOLS = {
             additionalProperties: false,
         },
         execute: fsAppendText,
-    },
-    use_script_tool: {
-        config: {
-            name: 'use_script_tool',
-            displayName: '经验工具库调用',
-            buildDescription: buildScriptToolDescription(),
-        },
-// tool_name 为自由字符串，无动态枚举注入；此处静态声明即唯一声明，executor-registry.ts 保持零改动。
-        parameters: buildScriptToolParameters(),
-        execute: scriptTool,
     },
     run_with_python: {
         config: {

@@ -25,9 +25,6 @@ import { buildRuntimeAssistantMessage } from './runtime-assistant-message';
 import { buildExecutorSystemPrompt, ensureExecutorSystemPromptDirectories } from './executor-system-prompt';
 import { createExecutorContextCompressionRunner } from './executor-context-compression';
 import {
-  SCRIPTS_TOOLS_DIR,
-} from '../../constants';
-import {
   parseExecutorStructuredPayload,
 } from './executor-structured-payload';
 import type {
@@ -42,7 +39,6 @@ import {
   getDefaultEnabledExecutorToolNames,
   getDynamicExecutorToolMeta,
 } from '../../tools/executor-registry';
-import { scanScriptToolsDir, type ScriptToolScanEntry } from '../../tools/script-tool-protocol';
 import {
   buildToolResult,
   stringifyToolResult,
@@ -425,30 +421,6 @@ function buildExecutorPlainTextPrompt(options: {
   ];
 
   return sections.join('\n\n');
-}
-
-/** 经验库『可适配的工具清单』数据块（纯数据；空库返回空串=整块省略） */
-function buildScriptToolsInventoryBlock(entries: ScriptToolScanEntry[]): string {
-  const valid = entries.filter((entry) => entry.ok);
-  if (valid.length === 0) {
-    return '';
-  }
-  const lines = valid.map((entry) => {
-    const condition =
-      typeof entry.protocol.applicableConditions === 'string' && entry.protocol.applicableConditions.trim()
-        ? entry.protocol.applicableConditions.trim()
-        : '（未声明适用条件）';
-    return {
-      "工具名称(tool_name)":entry.dirName,
-      "适用条件":condition
-    };
-  });
-  return `
-  # 经验工具库以及适用条件清单（**必须通过use_script_tool调用**）
-  \`\`\`json
-  ${JSON.stringify(lines)}
-  \`\`\`
-  `;
 }
 
 async function removeTemporaryPaths(temporaryPaths: string[]): Promise<void> {
@@ -1186,37 +1158,26 @@ export async function runDelegatedTask(
   // 被拒绝注册，动态工具均为非视觉，视觉关闭时保留；空动态表时过滤结果与原硬编码
   // 名单完全一致（等价性约束）。
   // visionEnabled 改读本次 run 快照（原直读 configManager 全局，运行中他处切方案会实时改变工具集）
-  const executorTools = getExecutorOpenAITools(
+  const delegatedExecutorTools = getExecutorOpenAITools(
     options.runtimeSettingsSnapshot.visionEnabled
       ? undefined
       : getDefaultEnabledExecutorToolNames().filter((name) => name !== 'inspect_media'),
   );
 
-  // tool_name 为自由字符串（无枚举）。委派组装期一次性扫描经验库：
-  // 空库（无合法工具）时不注入 use_script_tool；扫描结果同步构建『可适配的工具清单』文本块，
-  // 追加到用户提示词最后面。executor-registry.ts 保持零改动。
-  const scriptToolEntries = await scanScriptToolsDir();
-  const hasValidScriptTools = scriptToolEntries.some((entry) => entry.ok);
-  const scriptToolsInventoryText = buildScriptToolsInventoryBlock(scriptToolEntries);
-  const delegatedExecutorTools = executorTools.filter(
-    (tool) => !(tool.function.name === 'use_script_tool' && !hasValidScriptTools),
-  );
-
-// 构建消息（清单块尾拼在 buildExecutorPlainTextPrompt 产物之后，保证位于用户提示词最后面）
+// 构建消息
   const plainExecutorPrompt = buildExecutorPlainTextPrompt({
     taskInput: parsedInput,
     currentUploadedFiles: options.currentUploadedFiles,
     finalOutputDir: options.finalOutputDir,
     runDir: toolContext.runDir,
   });
-  // 目录即建：构建系统提示词前确保会话目录 / 人员专属技能库 / script-tools 历史工具库真实存在，
-  // 三处路径均为确定值并随后无条件注入提示词（不再以缺省或空白跳过）。
+  // 目录即建：构建系统提示词前确保会话目录 / 人员专属技能库真实存在，
+  // 两处路径均为确定值并随后无条件注入提示词（不再以缺省或空白跳过）。
   const sessionDirectory = normalizeString(toolContext.runDir) || resolveConversationDir(options.conversationId);
   const memberSkillsDir = resolveMemberSkillsDir(parsedInput.memberNickname);
   await ensureExecutorSystemPromptDirectories({
     sessionDirectory,
     memberSkillsDir,
-    scriptsToolsDir: SCRIPTS_TOOLS_DIR,
   });
 
   const initialMessages: RuntimeMessage[] = [
@@ -1225,8 +1186,6 @@ export async function runDelegatedTask(
       content: buildExecutorSystemPrompt({
         deliveryType,
         sessionDirectoryText: `当前对话目录：${sessionDirectory}`,
-        // 经验库根目录绝对路径注入（历史经验工具库说明行消费点）
-        scriptsToolsDirText: SCRIPTS_TOOLS_DIR,
         // 人员专属技能库绝对路径 + 清单章节注入（扩展技能构建/维护规则章节与清单章节消费点）
         memberSkillsDirText: memberSkillsDir,
         memberRoleSkillsSectionText: memberRoleSkillsInjection.sectionText,
@@ -1237,9 +1196,7 @@ export async function runDelegatedTask(
     },
     {
       role: 'user',
-      content: scriptToolsInventoryText
-        ? `${plainExecutorPrompt}\n\n${scriptToolsInventoryText}`
-        : plainExecutorPrompt,
+      content: plainExecutorPrompt,
     },
   ];
   // 领养语义：recordSession 存在时初始消息写入 session.modelMessages

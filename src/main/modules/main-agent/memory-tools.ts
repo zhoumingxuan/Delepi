@@ -41,7 +41,8 @@ export const MAIN_MEMORY_DELETE_TOOL_NAME = 'delete_memories';
 function buildMainMemoryRecordDescription(): string {
   return `
 【记忆】录入器
-- 必须严格准时【知识产生规则】和【记忆关联规则】
+- 必须严格遵守【知识产生规则】和【记忆关联规则】
+- 只有可被复用的【沉淀经验】和可被复用的【知识】才能被录入为【记忆】
 `;
 }
 
@@ -56,7 +57,7 @@ function buildMainMemoryQueryDescription(): string {
 function buildMainMemoryDeleteDescription(): string {
   return `
 【记忆】删除器
-**适用条件：记忆已经失效，记忆录入错误**
+**适用条件：记忆已经失效，记忆录入错误、记忆无法被复用**
 `;
 }
 
@@ -97,13 +98,17 @@ function buildMainMemoryRecordToolParameters(): ToolSchema {
               type: 'string',
               minLength: 1,
               description:
-                '需要记忆的内容，必须完全符合记忆类型；【原子级】表述且必须自包含，禁止任何指代性表述',
+                `需要记忆的内容，要求:
+                  - a. 必须完全符合记忆类型。
+                  - b. 事实相关特征的必须表述准确。
+                  - c. 并且必须保证该内容可被【复用】，不得出现【流水账】。
+                  - d.【原子级】表述且必须自包含，禁止任何指代性表述。`,
             },
             applicable_scenes: {
               type: 'string',
               minLength: 1,
               maxLength: 500,
-              description: '适用场景：若适配通用场景，则写明通用场景；若适配特殊场景，则必须逐条写明特殊场景',
+              description: '适用场景，目的是写明该记忆在哪些【场景】或者哪些【条件】下可被【复用】',
             },
             related_ids: {
               type: 'array',

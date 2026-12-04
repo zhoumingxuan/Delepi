@@ -12,7 +12,7 @@
  * timeout 语义=忽略，挂起进程生命周期由调用方管理（立即返回、不等待不采集、无执行超时）。 */
 export const DEFAULT_TIMEOUT_SECONDS = 180;
 
-/** timeout 上限（秒）：对齐 dyn-tool-loader DYN_TOOL_TIMEOUT_MAX_SECONDS / script-tool-protocol SCRIPT_TOOL_TIMEOUT_MAX_SECONDS 的 3600 语义 */
+/** timeout 上限（秒）：对齐 dyn-tool-loader DYN_TOOL_TIMEOUT_MAX_SECONDS 的 3600 语义 */
 export const TOOL_TIMEOUT_MAX_SECONDS = 3600;
 
 /** 最大命令长度 */

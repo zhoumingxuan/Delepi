@@ -7,7 +7,7 @@ import path from 'node:path';
 
 import { app } from 'electron';
 
-import { ROLES_DIR_NAME, SCRIPTS_TOOLS_DIR_NAME } from './paths';
+import { ROLES_DIR_NAME } from './paths';
 
 // ============================================================
 // 工作流模板
@@ -30,17 +30,6 @@ export const MAIN_AGENT_SKILLS_DIR = path.join(
   app.isPackaged ? process.resourcesPath : process.cwd(),
   'main-skills',
 );
-
-/** 执行子智能体经验库根目录（生产/开发统一：app.getPath('userData')/script-tools；
- * userData 不被卸载器删除（重装不覆盖治本；旧载体由 index.ts 启动期一次性迁移到本新位置，
- * 迁移只增不删、源保留）；EXECUTOR_WORKER_SKILLS_DIR 仍为随包分发只读内容保持不变 */
-export const SCRIPTS_TOOLS_DIR = path.join(
-  app.getPath('userData'),
-  SCRIPTS_TOOLS_DIR_NAME,
-);
-
-/** 经验工具库目录数量上限（超出时扫描期自动剔除创建时间最旧的工具） */
-export const MAX_SCRIPT_TOOLS = 32;
 
 /** 人员专属技能库：源码模板根目录（开发=<cwd>/src/main/resources/roles；打包=<resourcesPath>/roles；只读种子） */
 export const ROLE_SKILLS_TEMPLATE_ROOT_DIR = path.join(
@@ -66,7 +55,6 @@ export const EXECUTOR_TOOL_PROGRESS_NAMES: Record<string, string> = {
   fs_search: '文件系统搜索',
   fs_list: '目录列表',
   fs_stat: '路径详情',
-  use_script_tool: '经验工具库调用',
   fs_append_text: '文本追加',
   query_skill: '技能查询',
 };

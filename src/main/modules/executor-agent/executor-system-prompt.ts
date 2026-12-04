@@ -34,26 +34,22 @@ function buildDeliverableFieldDescription(deliveryType: ExecutorDeliveryType): s
 }
 
 /**
- * 构建提示词前的目录保障：会话目录 / 人员专属技能库 / script-tools 历史工具库，
+ * 构建提示词前的目录保障：会话目录 / 人员专属技能库，
  * 不存在立即建立（recursive）；调用方据此无条件注入对应路径。
  */
 export async function ensureExecutorSystemPromptDirectories(directories: {
   sessionDirectory: string;
   memberSkillsDir: string;
-  scriptsToolsDir: string;
 }): Promise<void> {
   await Promise.all([
     mkdir(directories.sessionDirectory, { recursive: true }),
     mkdir(directories.memberSkillsDir, { recursive: true }),
-    mkdir(directories.scriptsToolsDir, { recursive: true }),
   ]);
 }
 
 export function buildExecutorSystemPrompt(options: {
   /** 当前会话目录文本（无条件注入「# 当前会话目录」章节） */
   sessionDirectoryText: string;
-  /** 经验库根目录绝对路径（「人员扩展技能库使用说明」中的历史经验工具库说明行无条件注入） */
-  scriptsToolsDirText: string;
   /** 当前执行人员专属技能库绝对路径（扩展技能构建/维护规则章节无条件注入） */
   memberSkillsDirText: string;
   /** 技能清单章节文本（同一字符串内含「基础技能清单」与「人员扩展技能清单」两块；插槽无条件保留） */
@@ -65,9 +61,8 @@ export function buildExecutorSystemPrompt(options: {
   /** 可优先使用的技能章节文本（落在「# 角色定义」章节之后；插槽无条件保留） */
   memberSkillSectionText: string;
 }): string {
-  // 六个注入字段均为必填确定值：仅做首尾空白归一，不再以空值决定任何章节或路径是否输出。
+  // 五个注入字段均为必填确定值：仅做首尾空白归一，不再以空值决定任何章节或路径是否输出。
   const sessionDirectoryText = (options.sessionDirectoryText ?? '').trim();
-  const scriptsToolsDir = (options.scriptsToolsDirText ?? '').trim();
   const memberSkillsDir = (options.memberSkillsDirText ?? '').trim();
   const memberProfileText = (options.memberProfileText ?? '').trim();
   const memberSkillSectionText = (options.memberSkillSectionText ?? '').trim();
@@ -171,8 +166,10 @@ flowchart TD
   O2 -- 否 --> J
   O2 -- 是 --> O3{判断【当前任务进度是否等于100】并且完成了所有【任务目标】}
   O3 -- 否 --> J
-  O3 -- 是 --> P[依据【沉淀并更新技能规则】提取所有【可沉淀经验】，并同时记录到摘要中]
-  P --> Q{判断是否需要更新【人员专属技能库】}
+  O3 -- 是 --> P{判断是否还残留一个或多个【待执行项】}
+  P -- 是 --> J
+  P -- 否 --> P1[依据【沉淀并更新技能规则】提取所有【可沉淀经验】，并同时记录到摘要中]
+  P1 --> Q{判断是否需要更新【人员专属技能库】}
   Q -- 是 --> R[以【扩展技能构建规范】和【扩展技能维护规则】为准则，【自主决策】构建或维护【扩展技能】]
   Q -- 否 --> S[清理【当前任务】产生的所有【临时文件】，准备【最终输出】]
   N2 --> S
@@ -228,7 +225,6 @@ flowchart TD
 # 人员扩展技能库使用说明（** 内部规则，必须严格遵守 **）
 \`\`\`
 - 人员专属技能库主目录：\`${memberSkillsDir}\`。
-- 历史经验工具库（script-tools）保留可用，主目录："${scriptsToolsDir}"；其中既有工具仅供 use_script_tool【查看协议】与【调用】，新的沉淀一律不得写入该目录。
 \`\`\`
 
 # 全局执行约束（** 内部规则，必须严格遵守 **）
@@ -237,12 +233,13 @@ flowchart TD
  2.【任务执行逻辑流程图】是【最优、最简便、最权威】的处理逻辑，绝对禁止其他任何优化处理操作。
  3.【任务执行逻辑流程图】具备极高使用价值，绝对不得忽视。
  4.【当前任务】目标、对象、约束、交付物或验收口径缺失且无法补齐时，禁止自行补造。
- 5. 若存在多个相同【浅层特征】并且无法完全区分，必须继续调查分析获取【更深层特征】，直到能够完全区分为止。
- 6. 仅当前任务要求运行或验证，且真实执行报错指向缺少依赖时，才允许安装缺失依赖。
- 7. 工具报错时基于完整错误修正工具名、参数或执行方式；同一问题修复重试超过 5 次仍失败时，停止并返回失败 JSON。
- 8. 执行任务期间，尽量不要使用与用户交互的命令行；**除非尝试多次导致任务阻塞**，然后经过分析发现必须与用户交互才能不会阻塞当前任务，则允许使用与用户交互的命令行。
- 9.**【专业领域基础知识】和【专业决策逻辑】，若具备【访问互联网】条件，则必须获取【最新、最权威】知识；若【无法访问互联网】，则依据现有且符合专业领域的【权威材料】**。
- 10.【备份留存原则】：【受影响对象】具备可行的溯源链路（如：含版本管理工具等）则一律【不保留】备份；否则可【自主决策】是否需要【保留】备份。
+ 5. 若存在（待裁决项、待审核项、待调查项，待研究项，待取证项等）一律视作【待执行项】；**任务结束之前不得残留任何【待执行项】**。
+ 6. 若存在多个相同【浅层特征】并且无法完全区分，必须继续调查分析获取【更深层特征】，直到能够完全区分为止。
+ 7. 仅当前任务要求运行或验证，且真实执行报错指向缺少依赖时，才允许安装缺失依赖。
+ 8. 工具报错时基于完整错误修正工具名、参数或执行方式；同一问题修复重试超过 5 次仍失败时，停止并返回失败 JSON。
+ 9. 执行任务期间，尽量不要使用与用户交互的命令行；**除非尝试多次导致任务阻塞**，然后经过分析发现必须与用户交互才能不会阻塞当前任务，则允许使用与用户交互的命令行。
+ 10.**【专业领域基础知识】和【专业决策逻辑】，若具备【访问互联网】条件，则必须获取【最新、最权威】知识；若【无法访问互联网】，则依据现有且符合专业领域的【权威材料】**。
+ 11.【备份留存原则】：【受影响对象】具备可行的溯源链路（如：含版本管理工具等）则一律【不保留】备份；否则可【自主决策】是否需要【保留】备份。
 \`\`\`
 
 # 最终输出
