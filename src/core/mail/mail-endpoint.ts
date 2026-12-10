@@ -1,4 +1,4 @@
-import type { MailSocketEncryption } from '../../shared/types/config'
+import type { MailSocketEncryption } from './mail-provider'
 
 export interface MailEndpoint
 {

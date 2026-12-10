@@ -1,4 +1,4 @@
-import type { MailProviderType, MailSocketEncryption } from '../../shared/types/config'
+import type { MailProviderType, MailSocketEncryption } from '../mail/mail-provider'
 
 // 邮件服务商配置域实体。
 export class MailConfig

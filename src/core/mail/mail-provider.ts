@@ -1,6 +1,12 @@
-import type { ImapResult } from './imap-client'
+import type { ImapResult } from './imap-result'
 import type { ParsedMimeMessage } from '../common/mime-parser'
 import type { SmtpAttachmentInput, SmtpHeaderInput, SmtpSendResult } from './smtp-client'
+
+/** 邮箱服务商类型：'qq' 为内置 QQ 邮箱端点，'custom' 为自定义端点 */
+export type MailProviderType = 'qq' | 'custom'
+
+/** 邮件端点加密方式：'ssl' 为隐式 TLS，'starttls' 为明文建连后升级为 TLS */
+export type MailSocketEncryption = 'ssl' | 'starttls'
 
 export interface MailAccountInfo
 {

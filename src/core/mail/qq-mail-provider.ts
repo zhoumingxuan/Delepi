@@ -1,5 +1,6 @@
 import { MailConfig } from '../models/mail-config'
-import type { ImapResult, RawImapMessage } from './imap-client'
+import type { RawImapMessage } from './imap-client'
+import type { ImapResult } from './imap-result'
 import { formatImapSearchDate, imapPollSinceDate, imapSelfTest } from './imap-client'
 import type { MailEndpoint } from './mail-endpoint'
 import { MailProvider } from './mail-provider'

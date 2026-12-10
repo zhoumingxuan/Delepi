@@ -1,17 +1,8 @@
 import { connect as netConnect, type Socket } from 'node:net';
 import { connect as tlsConnect, type ConnectionOptions as TlsConnectionOptions, type TLSSocket } from 'node:tls';
+import type { ImapFailure, ImapFailureStage, ImapResult } from './imap-result';
 import type { MailEndpoint } from './mail-endpoint';
 import { maskAuthCode } from './smtp-client';
-
-export type ImapFailureStage = 'connect' | 'auth' | 'recv' | 'timeout';
-
-export interface ImapFailure {
-  ok: false;
-  stage: ImapFailureStage;
-  error: string;
-}
-
-export type ImapResult<T> = { ok: true; data: T } | ImapFailure;
 
 export interface RawImapMessage {
   uid: number;
