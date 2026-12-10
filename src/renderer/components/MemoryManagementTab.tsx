@@ -5,7 +5,7 @@
  * - 记忆列表：类型筛选 / 记忆ID或标题关键字搜索 / 创建时间范围 / 创建时间排序（默认降序）/ 服务端分页
  * - 记忆详情：弹框展示完整内容、创建时间、关联记忆（可点击跳转）
  * - 删除：行内「删除」入口 + 二次确认（仅确认删除对象） + 结果反馈
- * - 手动录入记忆：批量录入（类型默认「知识」）、按来源类型实时过滤可关联记忆、方向冲突禁用提交
+ * - 手动录入记忆：批量录入（类型为自由文本，默认预填「知识」）、关联记忆可选任意类型
  *
  * IPC 说明：
  * - 全部调用经 src/renderer/lib/memory-api.ts 封装；electron.d.ts 已声明 memory 分组，
@@ -52,21 +52,10 @@ import type {
   MemoryRecordInput,
   MemoryRecordView,
   MemoryRelatedItem,
-  MemoryType,
 } from '@shared/types/memory';
-import { ALLOWED_RELATION } from '@shared/types/memory';
 
-/** 记忆类型下拉选项（与主进程 MEMORY_TYPE_VALUES 同源） */
-const MEMORY_TYPE_OPTIONS: Array<{ value: MemoryType; label: string }> = [
-  { value: '知识', label: '知识' },
-  { value: '沉淀经验', label: '沉淀经验' },
-];
-
-/** 记忆类型配色（沿用 antd 预设色，不新增设计令牌） */
-const MEMORY_TYPE_COLOR: Record<MemoryType, string> = {
-  知识: 'geekblue',
-  沉淀经验: 'purple',
-};
+/** 记忆类型标签统一配色（类型已放开为任意字符串，不再按取值区分颜色） */
+const MEMORY_TYPE_TAG_COLOR = 'geekblue';
 
 /** 默认每页条数 */
 const DEFAULT_PAGE_SIZE = 20;
@@ -147,7 +136,7 @@ type MemoryTableColumns = NonNullable<TableProps<MemoryRecordView>['columns']>;
 
 /** 手动录入记忆表单的单条记忆值 */
 interface MemoryEntryFormValue {
-  type: MemoryType;
+  type: string;
   title: string;
   content: string;
   applicableScenes: string;
@@ -159,31 +148,21 @@ interface MemoryRecordFormValues {
   entries: MemoryEntryFormValue[];
 }
 
-/** 新建一条空白记忆（类型默认「知识」） */
+/** 新建一条空白记忆（类型默认预填「知识」，可自由改写为任意非空字符串） */
 function createEmptyEntry(): MemoryEntryFormValue {
   return { type: '知识', title: '', content: '', applicableScenes: '', relatedIds: [] };
 }
 
 interface RelatedMemorySelectProps {
-  /** 来源记忆类型：决定可关联的目标类型（知识→知识、沉淀经验→沉淀经验或知识） */
-  sourceType: MemoryType;
   value?: number[];
   onChange?: (value: number[]) => void;
-  /** 选项加载完成后回传 ID→类型映射，供表单做方向冲突实时校验 */
-  onOptionsLoaded?: (items: Array<{ id: number; type: MemoryType }>) => void;
 }
 
-/**
- * 关联记忆选择器：只列出「当前来源类型允许关联」的记忆（单一目标类型时服务端按 type 过滤），
- * 因此非法方向的记忆根本不会出现在选项里；配合外层 validator 做第二道防线。
- */
+/** 关联记忆选择器：列出库中任意类型的记忆（不按来源类型过滤）。 */
 function RelatedMemorySelect({
-  sourceType,
   value,
   onChange,
-  onOptionsLoaded,
 }: RelatedMemorySelectProps): ReactElement {
-  const allowedTypes = ALLOWED_RELATION[sourceType];
   const [options, setOptions] = useState<Array<{ value: number; label: string }>>([]);
   const [searching, setSearching] = useState(false);
   const [keyword, setKeyword] = useState('');
@@ -198,7 +177,6 @@ function RelatedMemorySelect({
       void (async () => {
         try {
           const result = await memoryApi.list({
-            type: allowedTypes.length === 1 ? allowedTypes[0] : undefined,
             keyword,
             pageSize: 50,
           });
@@ -215,7 +193,6 @@ function RelatedMemorySelect({
               label: `#${item.id} ${item.title || '（无标题）'}`,
             })),
           );
-          onOptionsLoaded?.(result.records.map((item) => ({ id: item.id, type: item.type })));
         } catch {
           if (!cancelled && seq === requestSeqRef.current) {
             setOptions([]);
@@ -231,7 +208,7 @@ function RelatedMemorySelect({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [allowedTypes, keyword, onOptionsLoaded]);
+  }, [keyword]);
 
   return (
     <Select
@@ -244,7 +221,7 @@ function RelatedMemorySelect({
       options={options}
       loading={searching}
       maxTagCount="responsive"
-      placeholder={`搜索并选择「${allowedTypes.join('、')}」（可多选）`}
+      placeholder="搜索并选择记忆（可多选，类型不限）"
       notFoundContent={searching ? <Spin size="small" /> : '无匹配记忆'}
       style={{ width: '100%' }}
     />
@@ -263,7 +240,8 @@ export function MemoryManagementTab(): ReactElement {
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
-  const [typeFilter, setTypeFilter] = useState<MemoryType | undefined>(undefined);
+  const [typeInput, setTypeInput] = useState('');
+  const [typeFilter, setTypeFilter] = useState('');
   const [keywordInput, setKeywordInput] = useState('');
   const [keyword, setKeyword] = useState('');
   const [timeRange, setTimeRange] = useState<[string, string] | null>(null);
@@ -317,8 +295,8 @@ export function MemoryManagementTab(): ReactElement {
     antdMessage.error(`记忆列表加载失败：${loadError}`);
   }, [antdMessage, loadError]);
 
-  const handleTypeFilterChange = useCallback((value?: MemoryType) => {
-    setTypeFilter(value);
+  const handleTypeFilterChange = useCallback((value: string) => {
+    setTypeFilter(value.trim());
     setPage(1);
   }, []);
 
@@ -339,7 +317,8 @@ export function MemoryManagementTab(): ReactElement {
   }, []);
 
   const handleResetFilters = useCallback(() => {
-    setTypeFilter(undefined);
+    setTypeInput('');
+    setTypeFilter('');
     setKeywordInput('');
     setKeyword('');
     setTimeRange(null);
@@ -451,11 +430,8 @@ export function MemoryManagementTab(): ReactElement {
   // ---------------- 手动录入记忆状态 ----------------
   const [recordOpen, setRecordOpen] = useState(false);
   const [recording, setRecording] = useState(false);
-  const [relationTypeMap, setRelationTypeMap] = useState<Record<number, MemoryType>>({});
-  const watchedEntries = Form.useWatch('entries', recordForm) as MemoryEntryFormValue[] | undefined;
 
   const openRecordModal = useCallback(() => {
-    setRelationTypeMap({});
     recordForm.resetFields();
     setRecordOpen(true);
   }, [recordForm]);
@@ -463,77 +439,6 @@ export function MemoryManagementTab(): ReactElement {
   const closeRecordModal = useCallback(() => {
     setRecordOpen(false);
   }, []);
-
-  const handleRelationOptionsLoaded = useCallback(
-    (items: Array<{ id: number; type: MemoryType }>) => {
-      setRelationTypeMap((prev) => {
-        let changed = false;
-        const next = { ...prev };
-        for (const item of items) {
-          if (next[item.id] !== item.type) {
-            next[item.id] = item.type;
-            changed = true;
-          }
-        }
-        return changed ? next : prev;
-      });
-    },
-    [],
-  );
-
-  const validateRelatedDirection = useCallback(
-    (sourceType: MemoryType | undefined, value: number[] | undefined) => {
-      if (!value || value.length === 0 || !sourceType) {
-        return Promise.resolve();
-      }
-      const allowedTypes = ALLOWED_RELATION[sourceType];
-      const conflicts = value.filter((id) => relationTypeMap[id] && !allowedTypes.includes(relationTypeMap[id]));
-      if (conflicts.length > 0) {
-        const detail = conflicts
-          .map((id) => `#${id}（${relationTypeMap[id]}）`)
-          .join('、');
-        return Promise.reject(
-          new Error(`${sourceType}只能关联${allowedTypes.join('、')}，不能关联：${detail}`),
-        );
-      }
-      return Promise.resolve();
-    },
-    [relationTypeMap],
-  );
-
-  /** 实时方向冲突（驱动提交按钮禁用 + 顶部 message 冲突提示） */
-  const directionConflicts = useMemo(() => {
-    const entries = watchedEntries ?? [];
-    const conflicts: string[] = [];
-    entries.forEach((entry, index) => {
-      const sourceType = entry?.type;
-      if (!sourceType) {
-        return;
-      }
-      const allowedTypes = ALLOWED_RELATION[sourceType];
-      for (const relatedId of entry.relatedIds ?? []) {
-        const targetType = relationTypeMap[relatedId];
-        if (targetType && !allowedTypes.includes(targetType)) {
-          conflicts.push(
-            `第${index + 1}条：${sourceType}只能关联${allowedTypes.join('、')}，不能关联「${targetType}」（记忆ID #${relatedId}）`,
-          );
-        }
-      }
-    });
-    return conflicts;
-  }, [watchedEntries, relationTypeMap]);
-
-  /** 关联方向冲突走顶部 message：冲突清单变化时以同 key 原地更新，不堆叠多条 */
-  const directionConflictText = directionConflicts.join('；');
-  useEffect(() => {
-    if (!directionConflictText) {
-      return;
-    }
-    antdMessage.error({
-      key: 'memory-record-direction-conflict',
-      content: `关联方向非法，已禁用提交：${directionConflictText}`,
-    });
-  }, [antdMessage, directionConflictText]);
 
   const handleRecordSubmit = useCallback(async () => {
     let values: MemoryRecordFormValues;
@@ -578,7 +483,7 @@ export function MemoryManagementTab(): ReactElement {
             {result.records.map((item) => (
               <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <Typography.Text code>#{item.id}</Typography.Text>
-                <Tag color={MEMORY_TYPE_COLOR[item.type]}>{item.type}</Tag>
+                <Tag color={MEMORY_TYPE_TAG_COLOR}>{item.type}</Tag>
                 <Typography.Text ellipsis style={{ flex: '1 1 0%', minWidth: 0 }}>
                   {item.title}
                 </Typography.Text>
@@ -617,8 +522,8 @@ export function MemoryManagementTab(): ReactElement {
         dataIndex: 'type',
         key: 'type',
         width: '10%',
-        render: (value: MemoryType) => (
-          <Tag color={MEMORY_TYPE_COLOR[value] ?? 'default'}>{value}</Tag>
+        render: (value: string) => (
+          <Tag color={MEMORY_TYPE_TAG_COLOR}>{value}</Tag>
         ),
       },
       {
@@ -734,7 +639,7 @@ export function MemoryManagementTab(): ReactElement {
             记忆管理
           </Typography.Title>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            编排者记忆库：知识 / 沉淀经验；默认按「录入时间」从新到旧排列。
+            编排者记忆库：记忆类型为自由文本；默认按「录入时间」从新到旧排列。
           </Typography.Text>
         </div>
         <Flex gap={8} wrap>
@@ -749,13 +654,20 @@ export function MemoryManagementTab(): ReactElement {
 
       <Row gutter={[8, 8]}>
         <Col xs={24} sm={12}>
-          <Select
+          <Input.Search
             allowClear
-            placeholder="全部类型"
+            placeholder="筛选记忆类型（文本精确匹配）"
             style={{ width: '100%' }}
-            value={typeFilter}
-            options={MEMORY_TYPE_OPTIONS}
-            onChange={handleTypeFilterChange}
+            value={typeInput}
+            onChange={(event) => {
+              const nextValue = event.target.value;
+              setTypeInput(nextValue);
+              if (nextValue.trim() === '') {
+                handleTypeFilterChange('');
+              }
+            }}
+            onSearch={handleTypeFilterChange}
+            enterButton={<SearchOutlined />}
           />
         </Col>
         <Col xs={24} sm={12}>
@@ -837,7 +749,7 @@ export function MemoryManagementTab(): ReactElement {
         title={
           <Space>
             <span>记忆 #{detail?.id}</span>
-            {detail ? <Tag color={MEMORY_TYPE_COLOR[detail.type]}>{detail.type}</Tag> : null}
+            {detail ? <Tag color={MEMORY_TYPE_TAG_COLOR}>{detail.type}</Tag> : null}
           </Space>
         }
         footer={
@@ -934,7 +846,7 @@ export function MemoryManagementTab(): ReactElement {
                 )}
               </div>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                关联方向规则：知识 → 知识、沉淀经验 → 知识（单向）。点击关联ID可跳转。
+                关联不限制记忆类型方向。点击关联ID可跳转。
               </Typography.Text>
             </div>
           </Flex>
@@ -956,7 +868,7 @@ export function MemoryManagementTab(): ReactElement {
           <Flex vertical gap={12}>
             <div>
               <Typography.Text code>#{deleteTarget.id}</Typography.Text>
-              <Tag color={MEMORY_TYPE_COLOR[deleteTarget.type]} style={{ marginInlineStart: 8 }}>
+              <Tag color={MEMORY_TYPE_TAG_COLOR} style={{ marginInlineStart: 8 }}>
                 {deleteTarget.type}
               </Tag>
               <Typography.Text style={{ marginInlineStart: 8 }}>{deleteTarget.title}</Typography.Text>
@@ -972,7 +884,7 @@ export function MemoryManagementTab(): ReactElement {
         onCancel={closeRecordModal}
         onOk={() => void handleRecordSubmit()}
         okText="提交记录"
-        okButtonProps={{ loading: recording, disabled: directionConflicts.length > 0 }}
+        okButtonProps={{ loading: recording }}
         cancelText="取消"
         width="min(72vw, 56rem)"
         styles={{ body: { maxHeight: '68vh', overflowY: 'auto' } }}
@@ -995,9 +907,6 @@ export function MemoryManagementTab(): ReactElement {
               {(fields, { add, remove }) => (
                 <>
                   {fields.map((field) => {
-                    const entry = watchedEntries?.[field.name];
-                    const sourceType = entry?.type ?? '知识';
-                    const allowedTypes = ALLOWED_RELATION[sourceType];
                     return (
                       <div
                         key={field.key}
@@ -1026,16 +935,10 @@ export function MemoryManagementTab(): ReactElement {
                         <Form.Item
                           name={[field.name, 'type']}
                           label="记忆类型"
-                          rules={[{ required: true, message: '请选择记忆类型' }]}
+                          rules={[{ required: true, whitespace: true, message: '请输入记忆类型' }]}
                           style={{ marginBottom: 8 }}
                         >
-                          <Select
-                            options={MEMORY_TYPE_OPTIONS}
-                            onChange={() => {
-                              // 切换来源类型后，旧关联可能变成非法方向 → 立即清空该条关联
-                              recordForm.setFieldValue(['entries', field.name, 'relatedIds'], []);
-                            }}
-                          />
+                          <Input placeholder="输入记忆类型（自由文本，不能为空）" />
                         </Form.Item>
                         <Form.Item
                           name={[field.name, 'title']}
@@ -1088,21 +991,11 @@ export function MemoryManagementTab(): ReactElement {
                         </Form.Item>
                         <Form.Item
                           name={[field.name, 'relatedIds']}
-                          label={`关联的记忆ID（可选，仅可选「${allowedTypes.join('、')}」）`}
-                          extra={`${sourceType} → ${allowedTypes.join('、')}（单向）；可按记忆ID或标题关键字搜索。`}
-                          rules={[
-                            {
-                              validator: (_rule, value: number[] | undefined) =>
-                                validateRelatedDirection(sourceType, value),
-                            },
-                          ]}
+                          label="关联的记忆ID（可选，类型不限）"
+                          extra="可关联任意类型的记忆；可按记忆ID或标题关键字搜索。"
                           style={{ marginBottom: 0 }}
                         >
-                          <RelatedMemorySelect
-                            key={sourceType}
-                            sourceType={sourceType}
-                            onOptionsLoaded={handleRelationOptionsLoaded}
-                          />
+                          <RelatedMemorySelect />
                         </Form.Item>
                       </div>
                     );

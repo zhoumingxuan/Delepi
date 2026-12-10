@@ -135,7 +135,7 @@ CREATE TABLE IF NOT EXISTS team_member_skills (
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS memories (
     id INTEGER PRIMARY KEY,
-    type TEXT NOT NULL CHECK (type IN ('知识', '沉淀经验')),
+    type TEXT NOT NULL,
     title TEXT NOT NULL,
     content TEXT NOT NULL,
     applicable_scenes TEXT NOT NULL,
@@ -230,7 +230,7 @@ CREATE TABLE IF NOT EXISTS team_member_skills (
  */
 const MEMORIES_DDL = `CREATE TABLE IF NOT EXISTS memories (
     id INTEGER PRIMARY KEY,
-    type TEXT NOT NULL CHECK (type IN ('知识', '沉淀经验')),
+    type TEXT NOT NULL,
     title TEXT NOT NULL,
     content TEXT NOT NULL,
     applicable_scenes TEXT NOT NULL,
@@ -247,6 +247,61 @@ CREATE INDEX IF NOT EXISTS idx_memories_active ON memories(COALESCE(last_queried
 CREATE INDEX IF NOT EXISTS idx_memories_created_at ON memories(created_at);
 CREATE INDEX IF NOT EXISTS idx_memory_relations_related ON memory_relations(related_memory_id);
 `;
+
+/** memories.type 迁移用的临时列名（只在迁移事务内存在，事务末尾改回 type，对上层仓储完全透明） */
+const MEMORIES_TYPE_COLUMN_TEMP = 'type_new';
+
+/**
+ * 判定 memories.type 是否仍是「带枚举 CHECK 的旧列形态」——只看 PRAGMA table_info 的结构事实，
+ * 不读 sqlite_master：旧建表语句把 type 写成 `type TEXT NOT NULL CHECK (type IN (...))`，该列无默认值；
+ * 三步法新增的列是 `type_new TEXT NOT NULL DEFAULT ''`，改名回 type 后默认值留存，
+ * 故「type 列存在且默认值不是空串」即判定为待迁移；迁移完成后再启动即零操作。
+ */
+function memoriesTypeColumnNeedsRebuild(db: Database.Database): boolean {
+  const columns = db.prepare('PRAGMA table_info(memories)').all() as Array<{
+    name?: string;
+    dflt_value?: string | null;
+  }>;
+  const typeColumn = columns.find((column) => column.name === 'type');
+  return typeColumn !== undefined && typeColumn.dflt_value !== "''";
+}
+
+/**
+ * 存量 memories.type 枚举 CHECK 约束迁移（三步法：新增字段 → 搬数据 → 删旧字段）：
+ * ① ALTER TABLE memories ADD COLUMN type_new TEXT NOT NULL DEFAULT ''（新增字段，不带 CHECK）
+ * ② UPDATE memories SET type_new = COALESCE(type, '')（把旧字段数据复制到新字段）
+ * ③ ALTER TABLE memories DROP COLUMN type（删除旧字段；DROP COLUMN 需 SQLite ≥ 3.35）
+ * ④ ALTER TABLE memories RENAME COLUMN type_new TO type（新字段改回原列名，上层 SQL 无需改动）
+ * 列级 CHECK 属于 type 列定义的一部分，第③步随列一起消失；若约束写成表级 CHECK（引用列名），
+ * DROP COLUMN 会被 SQLite 拒绝（error in table memories after drop column: no such column: type），
+ * 此时整段事务回滚、原表一字未改，仅记录告警并保留旧约束，不留半成品状态。
+ * 全程不建新表、不复制全表、不删表、不改写 schema 文本。
+ */
+function migrateMemoriesTypeColumnEnumCheck(db: Database.Database): void {
+  if (!memoriesTypeColumnNeedsRebuild(db)) {
+    return;
+  }
+  const migrate = db.transaction((): void => {
+    if (!columnExists(db, 'memories', MEMORIES_TYPE_COLUMN_TEMP)) {
+      db.exec(`ALTER TABLE memories ADD COLUMN ${MEMORIES_TYPE_COLUMN_TEMP} TEXT NOT NULL DEFAULT '';`);
+    }
+    db.exec(`UPDATE memories SET ${MEMORIES_TYPE_COLUMN_TEMP} = COALESCE(type, '');`);
+    db.exec(`ALTER TABLE memories DROP COLUMN type;`);
+    db.exec(`ALTER TABLE memories RENAME COLUMN ${MEMORIES_TYPE_COLUMN_TEMP} TO type;`);
+    const integrity = db.pragma('integrity_check', { simple: true }) as string;
+    if (integrity !== 'ok') {
+      throw new Error(`memories.type 列重建后 integrity_check 未通过：${integrity}`);
+    }
+  });
+  try {
+    migrate();
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    console.warn(`[SQLite] memories.type column rebuild skipped (old CHECK kept, table unchanged): ${reason}`);
+    return;
+  }
+  console.log('[SQLite] memories.type enum CHECK removed (column rebuilt in place: add → copy → drop → rename)');
+}
 
 /**
  * memories 缺列补建清单（存量库就地补列用）
@@ -623,6 +678,7 @@ export function getDb(): Database.Database {
   // 等列；列齐全时零操作，连续初始化幂等）
   if (tableExists(dbInstance, 'memories')) {
     ensureMemoriesColumns(dbInstance);
+    migrateMemoriesTypeColumnEnumCheck(dbInstance);
   }
 
   syncOrcaWhaleSkillTagsOnce(dbInstance);
