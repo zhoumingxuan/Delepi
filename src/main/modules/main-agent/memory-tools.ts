@@ -10,8 +10,6 @@
 
 import {
   MEMORY_ERR,
-  MEMORY_TYPE_LABELS,
-  MEMORY_TYPE_VALUES,
   deleteMemories,
   describeMemoryValueType,
   queryMemoriesByIds,
@@ -41,7 +39,6 @@ export const MAIN_MEMORY_DELETE_TOOL_NAME = 'delete_memories';
 function buildMainMemoryRecordDescription(): string {
   return `
 【记忆】录入器
-- 必须严格遵守【知识产生规则】和【记忆关联规则】
 - 只有可被复用的【沉淀经验】和可被复用的【知识】才能被录入为【记忆】
 `;
 }
@@ -85,8 +82,7 @@ function buildMainMemoryRecordToolParameters(): ToolSchema {
             },
             type: {
               type: 'string',
-              enum: [...MEMORY_TYPE_VALUES],
-              description: '记忆类型，枚举值，单选',
+              description: '记忆类型，如（沉淀经验/知识/约束规则）等等，不得超过6个字',
             },
             title: {
               type: 'string',
@@ -99,10 +95,10 @@ function buildMainMemoryRecordToolParameters(): ToolSchema {
               minLength: 1,
               description:
                 `需要记忆的内容，要求:
-                  - a. 必须完全符合记忆类型。
-                  - b. 事实相关特征的必须表述准确。
-                  - c. 并且必须保证该内容可被【复用】，不得出现【流水账】。
-                  - d.【原子级】表述且必须自包含，禁止任何指代性表述。`,
+                  - a. 必须准确符合记忆类型。
+                  - b. 表述默认简单，但不得【过度简单】，不得丢失【关键信息】，并且必须自包含，禁止任何指代性表述。
+                  - c. 必须具备【高通用性、高可复用性】。
+                  - d. 禁止出现任何【冗长】且【无任何复用性】的文字描述`,
             },
             applicable_scenes: {
               type: 'string',
@@ -367,7 +363,7 @@ function executeRecordMemories(args: Record<string, unknown>): ToolResult {
       memories: outcome.records.map((record) => ({
         id: record.id,
         type: record.type,
-        type_label: MEMORY_TYPE_LABELS[record.type],
+        type_label: record.type,
         title: record.title,
         applicable_scenes: record.applicable_scenes,
         related_memories: record.related_memories,
@@ -385,7 +381,7 @@ function executeRecordMemories(args: Record<string, unknown>): ToolResult {
 export function toMemoryDisplayItem(record: MemoryRecordView) {
   return {
     记忆ID: record.id,
-    记忆类型: MEMORY_TYPE_LABELS[record.type],
+    记忆类型: record.type,
     记忆标题: record.title,
     记忆内容: record.content,
     适用条件: record.applicable_scenes,

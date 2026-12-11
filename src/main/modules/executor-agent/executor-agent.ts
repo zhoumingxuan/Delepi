@@ -103,7 +103,7 @@ type DelegateExecutorInput = {
   task_name?: unknown;
   member_nickname?: unknown;
   task_target?: unknown;
-  constraints?: unknown;
+  task_boundary?: unknown;
   delivery_type?: unknown;
   delivery_spec?: unknown;
   context?: unknown;
@@ -118,7 +118,7 @@ type ParsedDelegateExecutorInput = {
   taskName: string;
   memberNickname: string;
   taskTarget: string;
-  taskConstraints: string[];
+  taskBoundary: string[];
   contextData: string;
   expectedDelivery: ExpectedDelivery;
 };
@@ -181,7 +181,7 @@ function collectExpectedDelivery(value: DelegateExecutorInput): ExpectedDelivery
   };
 }
 
-function collectTaskConstraintDescriptions(value: unknown): string[] {
+function collectTaskBoundaryDescriptions(value: unknown): string[] {
   if (!Array.isArray(value)) {
     return [];
   }
@@ -303,7 +303,7 @@ function parseDelegateExecutorInput(rawArguments: string): ParsedDelegateExecuto
   const memberNickname = normalizeString(parsed.member_nickname);
   const contextData = normalizeString(parsed.context);
   const taskTarget = normalizeString(parsed.task_target);
-  const taskConstraints = collectTaskConstraintDescriptions(parsed.constraints);
+  const taskBoundary = collectTaskBoundaryDescriptions(parsed.task_boundary);
   const expectedDelivery = collectExpectedDelivery(parsed);
 
   if (issues.length || !expectedDelivery) {
@@ -318,7 +318,7 @@ function parseDelegateExecutorInput(rawArguments: string): ParsedDelegateExecuto
       taskName,
       memberNickname,
       taskTarget,
-      taskConstraints,
+      taskBoundary,
       expectedDelivery,
       contextData,
     },
@@ -330,9 +330,9 @@ function buildExpectedDeliveryText(delivery: ExpectedDelivery): string {
   return `[${delivery.deliveryType}] ${delivery.deliveryDescription}`;
 }
 
-function buildTaskConstraintText(constraints: string[]): string {
-  return constraints
-    .map((constraint, index) => `${index + 1}. ${constraint}`)
+function buildTaskBoundaryText(boundaries: string[]): string {
+  return boundaries
+    .map((boundary, index) => `${index + 1}. ${boundary}`)
     .join('\n');
 }
 
@@ -390,8 +390,8 @@ function buildExecutorTaskIntro(
   ${input.taskName}
 - [任务目标]:
   ${input.taskTarget}
-- [任务规则和约束]：
-${buildTaskConstraintText(input.taskConstraints)}
+- [任务边界]：
+${buildTaskBoundaryText(input.taskBoundary)}
 - [最终交付产物]：
 ${buildExpectedDeliveryText(input.expectedDelivery)}
 \`\`\`

@@ -32,7 +32,6 @@ import { formatCurrentDateTime } from '../../utils/helper';
 import { buildMainSystemPrompt, MAIN_TOOLS, MAIN_SEND_EMAIL_TOOL_NAME } from './prompt';
 import {
   executeMemoryTool,
-  MAIN_MEMORY_DELETE_TOOL_NAME,
   MAIN_MEMORY_QUERY_TOOL_NAME,
   MAIN_MEMORY_RECORD_TOOL_NAME,
 } from './memory-tools';
@@ -40,8 +39,6 @@ import { getLatestCompletedContextCompression, runContextCompressionIfNeeded } f
 import { generateConversationTitle, truncateConversationTitle } from './title-generation';
 import { runDelegatedTask, computeTaskDurationSeconds, type RuntimeSettingsSnapshot } from '../executor-agent/executor-agent';
 import { buildToolResult, stringifyToolResult, type ToolResult } from '../../tools/result';
-import { executeToolCall } from '../../tools/executor-registry';
-import { skillQuery } from '../../tools/skill-query';
 import { executeSendEmailTool } from '../../tools/send-email';
 import { ensureErrorMessage } from '../../utils';
 import type { AssistantRuntimeConfig } from '../executor-agent/assistant-config';
@@ -1464,65 +1461,6 @@ export async function runMainAgent(
           options.signal?.removeEventListener('abort', onSessionAbort);
           unregisterTaskStopController(conversationId, toolCall.id);
         }
-      } else if (toolCall.function.name === 'query_skill') {
-        // 主智能体技能内容读取：owner 固定 'main'。
-        // 禁止改走 executeToolCall：EXECUTOR_TOOLS.query_skill 的 execute 固定 owner='executor'
-        //（见 src/main/modules/executor-agent/prompt.ts:286），复用会导致主技能全部查不到。
-        // 参数解析行为与 executor-registry.parseToolArguments 等价（该函数未导出，无法复用）。
-        let queryResult: ToolResult;
-        try {
-          const parsedArguments = parseMainToolArguments(toolCall.function.arguments);
-          queryResult = await skillQuery(
-            parsedArguments,
-            {
-              conversationId,
-              runDir: resolveConversationDir(conversationId),
-              signal: options.signal,
-            },
-            'main',
-          );
-        } catch (error) {
-          queryResult = buildToolResult({
-            success: false,
-            code: 'TOOL_EXECUTION_EXCEPTION',
-            message: ensureErrorMessage(error),
-          });
-        }
-        const queryResultText = stringifyToolResult(queryResult);
-        const queryFinishedAt = new Date().toISOString();
-        turnMessages.push({
-          role: 'tool',
-          tool_call_id: toolCall.id,
-          content: queryResultText,
-        });
-        eventBus.emit(MAIN_AGENT_TOOL_RESULT_EVENT, {
-          conversationId,
-          callId: toolCall.id,
-          name: toolCall.function.name,
-          result: queryResultText,
-          success: queryResult.success,
-        });
-        toolSlotPaired[slotIndex] = true;
-        pendingToolMessagePayloads.push({
-          role: 'tool',
-          payload: {
-            toolCallId: toolCall.id,
-            name: toolCall.function.name,
-            arguments: toolCall.function.arguments,
-            result: queryResultText,
-            isError: !queryResult.success,
-            startedAt: toolStartedAt,
-            finishedAt: queryFinishedAt,
-          },
-        });
-        batchResults.push({
-          callId: toolCall.id,
-          status: queryResult.success ? 'success' : 'failed',
-        });
-        return {
-          toolCall,
-          status: queryResult.success ? ('success' as const) : ('failed' as const),
-        };
       } else if (toolCall.function.name === MAIN_SEND_EMAIL_TOOL_NAME) {
         // 主智能体 send_email 独立直接工具分支（值守回执唯一发送通道，单轨）。
         //   位置：query_skill 分支之后、read_file/fs_* 直接工具分支之前；
@@ -1592,8 +1530,7 @@ export async function runMainAgent(
         };
       } else if (
         toolCall.function.name === MAIN_MEMORY_RECORD_TOOL_NAME ||
-        toolCall.function.name === MAIN_MEMORY_QUERY_TOOL_NAME ||
-        toolCall.function.name === MAIN_MEMORY_DELETE_TOOL_NAME
+        toolCall.function.name === MAIN_MEMORY_QUERY_TOOL_NAME
       ) {
        
         const memoryToolResult = executeMemoryTool(toolCall.function.name, toolCall.function.arguments);
@@ -1635,75 +1572,6 @@ export async function runMainAgent(
         return {
           toolCall,
           status: memoryToolResult.success ? ('success' as const) : ('failed' as const),
-        };
-      } else if (
-        toolCall.function.name === 'read_file' ||
-        toolCall.function.name === 'fs_search' ||
-        toolCall.function.name === 'fs_list' ||
-        toolCall.function.name === 'fs_stat'
-      ) {
-// 主智能体直接工具执行（轻量文本文件阅读 / 文件系统搜索，不委派执行者）。
-        //   执行入口复用执行者注册表统一入口 executor-registry.executeToolCall——
-        //   参数解析、错误归一（TOOL_ARGUMENTS_INVALID / TOOL_EXECUTION_EXCEPTION /
-        //   ABORTED 等）、结果结构（ToolResult → stringifyToolResult）与执行者侧完全同源；
-        //   read_file 与 fs_search 均为纯 Node fs 只读实现，支持 context.signal 取消。
-        //   工具上下文形状对齐执行者侧既有约定（conversationId/runDir/signal）：
-//   运行层形状见 executor-agent.ts；会话委派 toolContext 构造同本文件会话委派分支。
-        const execution = await executeToolCall(
-          toolCall.function.name,
-          toolCall.function.arguments,
-          toolCall.id,
-          {
-            conversationId,
-            runDir: resolveConversationDir(conversationId),
-            signal: options.signal,
-          },
-        );
-        const directToolResultText = stringifyToolResult(execution.result);
-        const toolFinishedAt = new Date().toISOString();
-
-        // 添加 tool 消息到对话（与委派分支同构：供下一轮模型上下文）
-        turnMessages.push({
-          role: 'tool',
-          tool_call_id: toolCall.id,
-          content: directToolResultText,
-        });
-
-        // 发送 tool-result 事件（复用既有事件；isDelegatedExecutor 恒为 false，
-        //   前端通用分支渲染，不进入委派任务卡链路）
-        eventBus.emit(MAIN_AGENT_TOOL_RESULT_EVENT, {
-          conversationId,
-          callId: toolCall.id,
-          name: toolCall.function.name,
-          result: directToolResultText,
-          success: execution.result.success,
-        });
-
-        // 配对与批次暂存（批次末 insertMessages 单事务落库；同委派成功分支
-        //   与未知工具分支）——必须补配对，保证会话恢复与前端渲染
-        //   依赖的「全部 toolCall 均有配对消息」契约。
-        toolSlotPaired[slotIndex] = true;
-        pendingToolMessagePayloads.push({
-          role: 'tool',
-          payload: {
-            toolCallId: toolCall.id,
-            name: toolCall.function.name,
-            arguments: toolCall.function.arguments,
-            result: directToolResultText,
-            isError: !execution.result.success,
-            startedAt: toolStartedAt,
-            finishedAt: toolFinishedAt,
-          },
-        });
-        batchResults.push({
-          callId: toolCall.id,
-          status: execution.result.success ? 'success' : 'failed',
-        });
-        // 注意：本分支不发 MAIN_AGENT_ERROR_EVENT（工具失败＝普通工具结果，
-        //   与执行者侧工具失败语义一致；UI 由 tool 消息 error 状态表达，不叠加 toast）。
-        return {
-          toolCall,
-          status: execution.result.success ? ('success' as const) : ('failed' as const),
         };
       } else {
         // 未知工具调用 → 返回错误
@@ -2017,20 +1885,4 @@ export async function runMainAgent(
     adapter?.close();
     deleteRunningAssistantMessage(conversationId);
   }
-}
-
-/** 主侧工具参数解析：与 executor-registry.parseToolArguments 行为等价（该函数未导出，无法复用） */
-function parseMainToolArguments(rawArguments: string): Record<string, unknown> {
-  let parsed: unknown;
-  try {
-    parsed = rawArguments ? JSON.parse(rawArguments) : {};
-  } catch (error) {
-    throw new Error(`工具参数不是合法 JSON：${ensureErrorMessage(error)}`);
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('工具参数必须是 JSON 对象');
-  }
-  const next = { ...(parsed as Record<string, unknown>) };
-  delete next.context;
-  return next;
 }

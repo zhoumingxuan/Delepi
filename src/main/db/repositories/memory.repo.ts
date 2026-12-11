@@ -12,8 +12,7 @@
  * 关联关系存储：memory_relations 表（memory_id / related_memory_id / created_at），
  * 读取时按 memory_id 一次 JOIN 取回关联记忆的 id / title / applicable_scenes。
  *
- * 关联规则：
- *   【知识】→【知识】；【沉淀经验】→【沉淀经验】或【知识】（单向）。
+ * 关联规则：仅校验「关联目标必须存在」与「不能关联自己」，不限制记忆类型方向。
  *
  * 时间格式统一为本地时区定宽字符串 "YYYY-MM-DD HH:mm:ss"：字典序即时间序，
  * 时间范围查询（字符串比较）与活跃记忆排序（ORDER BY）均依赖该性质，禁止改成带 Z 的 ISO 格式。
@@ -34,35 +33,11 @@ import type {
 } from '@shared/types/memory';
 
 // ============================================================
-// 记忆类型（枚举即编码：中文标签本身即存储值，避免模型输出与内部标识之间出现映射漂移）
+// 记忆类型（任意非空字符串：中文类型原文即存储值，不做枚举收窄）
 // ============================================================
 
-/** 记忆类型唯一取值来源：校验期逐字比对（===），非法取值一律拒绝整批。 */
-export const MEMORY_TYPE_VALUES = ['知识', '沉淀经验'] as const;
-
-/** 记忆类型：两种取值，与 MEMORY_TYPE_VALUES 同源。 */
-export type MemoryType = (typeof MEMORY_TYPE_VALUES)[number];
-
-/** 记忆类型 → 中文标签映射（编码即中文，映射为恒等；返回结构与提示词渲染统一取值，禁止散写字面量）。 */
-export const MEMORY_TYPE_LABELS: Readonly<Record<MemoryType, string>> = {
-  知识: '知识',
-  沉淀经验: '沉淀经验',
-};
-
-/** 记忆类型守卫：把字符串收窄为 MemoryType。 */
-export function isMemoryType(value: string): value is MemoryType {
-  return MEMORY_TYPE_VALUES.some((item) => item === value);
-}
-
-// ============================================================
-// 关联规则矩阵（类型归并后，方向单向，数量不限）
-// ============================================================
-
-
-export const ALLOWED_RELATION: Readonly<Record<MemoryType, readonly MemoryType[]>> = {
-  知识: ['知识'],
-  沉淀经验: ['沉淀经验', '知识'],
-};
+/** 记忆类型：任意非空字符串（录入时校验非空，不再限定枚举取值）。 */
+export type MemoryType = string;
 
 // ============================================================
 // 常量
@@ -92,7 +67,6 @@ export const MEMORY_ERR = {
   MEMORY_RECORD_INVALID: 'MEMORY_RECORD_INVALID',
   MEMORY_TYPE_INVALID: 'MEMORY_TYPE_INVALID',
   MEMORY_RELATION_NOT_FOUND: 'MEMORY_RELATION_NOT_FOUND',
-  MEMORY_RELATION_TYPE_INVALID: 'MEMORY_RELATION_TYPE_INVALID',
   MEMORY_RELATION_SELF_REFERENCE: 'MEMORY_RELATION_SELF_REFERENCE',
   MEMORY_QUERY_LIMIT_EXCEEDED: 'MEMORY_QUERY_LIMIT_EXCEEDED',
   MEMORY_PERSIST_FAILED: 'MEMORY_PERSIST_FAILED',
@@ -316,9 +290,7 @@ function collectMemoryMetaById(ids: readonly number[]): Map<number, MemoryMeta> 
     )
     .all(...uniqueIds) as Array<{ id: number; type: string; title: string; applicable_scenes: string }>;
   for (const row of rows) {
-    if (isMemoryType(row.type)) {
-      map.set(row.id, { type: row.type, title: row.title, applicable_scenes: row.applicable_scenes });
-    }
+    map.set(row.id, { type: row.type, title: row.title, applicable_scenes: row.applicable_scenes });
   }
   return map;
 }
@@ -429,14 +401,6 @@ export function recordMemories(elements: readonly unknown[]): MemoryRecordBatchO
         'type',
       );
     }
-    if (!isMemoryType(type)) {
-      return failBatch(
-        MEMORY_ERR.MEMORY_TYPE_INVALID,
-        `第${position}个元素的记忆类型"${type}"非法，允许值：知识、沉淀经验`,
-        index,
-        'type',
-      );
-    }
 
     const title = record['title'];
     if (typeof title !== 'string' || title.trim() === '') {
@@ -525,7 +489,7 @@ export function recordMemories(elements: readonly unknown[]): MemoryRecordBatchO
     }
   }
 
-  // ③ 关联强校验（整批 fail-fast）：存在性 + 方向合法性
+  // ③ 关联强校验（整批 fail-fast）：关联目标存在性
   const relatedMetaById = collectMemoryMetaById(inputs.flatMap((item) => item.related_ids));
   for (let index = 0; index < inputs.length; index += 1) {
     const item = inputs[index];
@@ -536,14 +500,6 @@ export function recordMemories(elements: readonly unknown[]): MemoryRecordBatchO
         return failBatch(
           MEMORY_ERR.MEMORY_RELATION_NOT_FOUND,
           `第${position}个元素的关联记忆ID ${relatedId} 不存在：记忆库中无此记忆ID`,
-          index,
-          'related_ids',
-        );
-      }
-      if (!ALLOWED_RELATION[item.type].includes(targetMeta.type)) {
-        return failBatch(
-          MEMORY_ERR.MEMORY_RELATION_TYPE_INVALID,
-          `第${position}个元素的关联记忆ID ${relatedId} 类型为"${targetMeta.type}"，与"${item.type}"的关联关系不符（允许：知识→知识、沉淀经验→沉淀经验或知识）`,
           index,
           'related_ids',
         );
@@ -767,7 +723,7 @@ export const MEMORY_ADMIN_DEFAULT_PAGE_SIZE = 20;
 /** 管理列表单页条数上限（防止一次拉取过多长文本） */
 export const MEMORY_ADMIN_MAX_PAGE_SIZE = 100;
 
-/** 记忆列表行（memories 表直读；type 受 CHECK 约束保护，投影前按 MemoryType 断言） */
+/** 记忆列表行（memories 表直读；type 为任意非空字符串，直取投影） */
 interface MemoryAdminRow {
   id: number;
   type: string;
@@ -785,18 +741,15 @@ function escapeMemoryLikeKeyword(keyword: string): string {
 /** 读取视图投影：关联记忆项由关联表批量取回（与仓储 toViews 同口径） */
 function toMemoryAdminViews(rows: readonly MemoryAdminRow[]): MemoryRecordView[] {
   const relatedByMemoryId = collectRelatedMemoriesByMemoryIds(rows.map((row) => row.id));
-  return rows.map((row) => {
-    const type = row.type as MemoryType;
-    return {
-      id: row.id,
-      type,
-      title: row.title,
-      content: row.content,
-      applicable_scenes: row.applicable_scenes,
-      related_memories: relatedByMemoryId.get(row.id) ?? [],
-      created_at: row.created_at,
-    };
-  });
+  return rows.map((row) => ({
+    id: row.id,
+    type: row.type,
+    title: row.title,
+    content: row.content,
+    applicable_scenes: row.applicable_scenes,
+    related_memories: relatedByMemoryId.get(row.id) ?? [],
+    created_at: row.created_at,
+  }));
 }
 
 /**
@@ -810,7 +763,7 @@ export function listMemoriesForAdmin(params: MemoryListParams): MemoryListResult
   const pageSize = Number.isInteger(params.pageSize)
     ? Math.min(Math.max(params.pageSize as number, 1), MEMORY_ADMIN_MAX_PAGE_SIZE)
     : MEMORY_ADMIN_DEFAULT_PAGE_SIZE;
-  const type = isMemoryType(params.type ?? '') ? params.type : undefined;
+  const type = typeof params.type === 'string' ? params.type.trim() : '';
   const keyword = typeof params.keyword === 'string' ? params.keyword.trim() : '';
   const startTime = typeof params.startTime === 'string' ? params.startTime.trim() : '';
   const endTime = typeof params.endTime === 'string' ? params.endTime.trim() : '';
@@ -926,8 +879,8 @@ export function listActiveMemories(limit: number = ACTIVE_MEMORY_LIMIT): ActiveM
   const relatedByMemoryId = collectRelatedMemoriesByMemoryIds(rows.map((row) => row.id));
   return rows.map((row) => ({
     id: row.id,
-    // type 取值受 memories 表 CHECK 约束保护，此处直取
-    type: row.type as MemoryType,
+    // type 为任意非空字符串，直取
+    type: row.type,
     title: row.title,
     content: row.content,
     applicable_scenes: row.applicable_scenes,

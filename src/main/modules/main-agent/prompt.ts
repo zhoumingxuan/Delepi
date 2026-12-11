@@ -4,16 +4,11 @@ import {
   TASK_TAGS,
 } from '../../constants';
 import { skillQuery } from '../../tools/skill-query';
-import {
-  buildSkillQueryParameters,
-  listSkillTags,
-  listSkillTagsWithConditions,
-} from '../skill-system/skill-registry';
+import { listSkillTagsWithConditions } from '../skill-system/skill-registry';
 import { COMMON_WORKFLOW_PROMPT } from './workflow-prompt';
 import { isWatchRuntimeRunning } from '../watch/watch-runtime-flag';
 import { ACTIVE_MEMORY_LIMIT, listActiveMemories, listEnabledTeamMembers } from '../../db';
 import {
-  buildMainMemoryDeleteTool,
   buildMainMemoryQueryTool,
   buildMainMemoryRecordTool,
   toMemoryDisplayItem,
@@ -148,14 +143,15 @@ function buildDelegateToolParameters(): ToolSchema {
         description:
           `任务目标，必须【自包含】，不得出现任何上下文指代性表述`,
       },
-      constraints: {
+      task_boundary: {
         type: 'array',
         description:
-          `任务规则和约束，必须以【意图分析结果】为【构建来源】不得自行补全，若没有则写【无】，至少覆盖：a. 执行越界判定规则。b. 过度执行判定规则。c. 中止执行判定规则。`,
+          `任务执行边界，必须仅依据【用户最新意图】中所有【非开放型意图】生成；禁止出现用户未提及的边界；禁止自行编造和扩写边界条件。
+           `,
         items: {
           type: 'string',
           description:
-            '单条原子【任务规则和约束】，必须写清【约束对象、规则对象以及严谨的判定条件】',
+            '单条任务执行边界，同时必须明确说明【判定为执行越界】的具体场景',
         },
       },
       context: {
@@ -174,7 +170,7 @@ function buildDelegateToolParameters(): ToolSchema {
       'delivery_type',
       'delivery_spec',
       'task_target',
-      'constraints',
+      'task_boundary',
       'context',
     ],
     additionalProperties: false,
@@ -184,7 +180,8 @@ function buildDelegateToolParameters(): ToolSchema {
 function buildDelegateExecutorDescription(): string {
   return `
 # 工具说明
-  - 编写【任务书】，并且按照不同人员委派任务并执行
+  - 编写【任务书】，并且按照不同人员委派任务并执行。
+  - **特别注意**：通过该工具委派的任何任务都将在【独立环境】下执行；故此，只要严格控制好【context】参数可使得任务执行过程【完全隔离】；因此在符合上述条件下，可对【任务结果】充分信任。
 
 # 注意事项
 \`\`\`
@@ -192,225 +189,10 @@ function buildDelegateExecutorDescription(): string {
  2. 交付物描述会影响任务完成质量和内容详细程度，描述的越详细越好，不得为空。
  3. 交付物类型为【文件链接】或者【图片】，则最优先使用交付包含的URL而不是Path。
  4. 【用户最新意图】中【开放型要求】和【非开放性要求】必须透传到任务信息中；【开放型要求】禁止预设任何执行方向，必须交给【执行者】自主决策和创新。
- 5. **【越界条件】的来源仅依据【用户最新意图】，有明确含义则加，否则不加；禁止自行补全【越界条件】**。
+ 5. **【任务边界】的来源仅依据【用户最新意图】，有明确含义则加，否则不加；禁止自行补全【任务边界】**。
  6. **当任务出现【阻塞】无法继续执行，并且有明确依据，则允许出现【未完成项】；除了【阻塞】之外其他情况，禁止出现任何【未完成项】**。
 \`\`\`
 `;
-}
-
-
-function buildReadFileDescription(): string {
-    return `
-    - 【最高优先级】
-    - 读取【纯文本文件】的工具，按行读取文件，会返回每一行行号，行号从 1 开始；同时支持分段读取和全部读取。
-    - **此工具仅限于搜索本地文件读取，不适配远程文件读取**
-    - 分段读取end_line必填；全部读取则不需要填end_line。
-    - 每次读取都会返回起始行号和实际读取行数。
-    - 读取行数不限制，但读取的总体内容超过16384个字符会触发截断。
-    - 超过【32KB文件大小】的【纯文本文件】禁全量读取，因为必然超过16384个字符。
-    `;
-}
-
-function buildFsSearchDescription(): string {
-    return `
-    - 【低优先级】
-    - 本地文件系统搜索工具，按内容查找文本出现在哪一行，可按正则匹配内容。
-    - **此工具仅限于搜索本地文件系统，不适配远程文件系统**
-    - 需要模式匹配（例如 TODO|FIXME、日志格式、多个关键字任一）时开启正则，匹配文本按 JavaScript 正则语法书写。
-    - 每条命中都会给出：命中文件的绝对路径、命中所在行的文本、命中片段在该行内的起始字符位置与结束字符位置。
-    - 行号和字符位置都从 1 开始数，行号就是文件里的第几行；结束字符位置指的是命中片段的最后一个字符在该行里的位置，首尾都算在命中范围内。
-    - 命中行过长时，返回的行文本只是该行前 8192 个字符的摘要，不是整行；命中位置仍按整行计算，因此摘要中可能看不到命中片段，此时不得判定为未命中。
-    - 结果中给出命中文件总数与命中总处数。
-    - **内容搜索仅支持【纯文本文件搜索】，会跳过二进制文件与不可读文件（如:PDF,Word,Excel文件等)，不要据此判定这些文件不含目标文本。**
-    **必须注意**
-    - a.目录搜索仅在 depth 限定的层级内遍历子目录；file_path 搜索只针对该文件，不受 depth 影响；返回的 file_path 均为绝对路径，命中位置均以完整原始行为准。
-    - b.**尽可能少用或不用【递归列举】**：对某个目录结构未知的情况下，必须先搜索目录，排除不符合条件的目录，然后再进一步进行关键字搜索。
-    `;
-}
-
-function buildFsListDescription(): string {
-    return `
-    - 【高优先级】
-    - 本地文件系统目录列举工具：对【目标目录】做递归遍历，列举全部文件与目录条目（不做任何名称或内容过滤）。
-    - 递归深度由 depth 控制，工具不会超出该深度向下遍历。
-    - **此工具仅限于列举本地文件系统，不适配远程文件系统**
-    - entries 按 path 的 codePoint 升序确定性排序；无法访问的条目记入 skipped_paths（格式为「相对路径: 错误信息」，路径分隔符统一为 /）并跳过，不中断整体列举。
-    **必须注意**
-    - a.entries 中的 path 为绝对路径，name 仅为条目名（不含父目录）；跨工具引用文件时**务必使用绝对路径**。
-    `;
-}
-
-function buildFsStatDescription(): string {
-    return `
-    - 【高优先级】
-    - 本地文件系统路径信息工具：查询单个【文件或目录】路径自身及其指向对象的属性明细；路径不存在时给出明确的不存在判定。
-    - **此工具仅限于查询本地文件系统，不适配远程文件系统**
-    - size_bytes 为字节数（仅 file 与 symlink 有该字段）。
-    **必须注意**
-    - a.路径分隔符随运行平台而异；同一路径在符号链接场景下 real_path 可能与传入路径不同。
-    `;
-}
-
-/** 主智能体工具描述：query_skill（schema 与执行者侧逐字一致；主侧【最高优先级】已由 read_file 占用，本工具为【高优先级】） */
-function buildMainSkillQueryDescription(): string {
-  return `
-    - 【最高优先级】
-    - 工具作用；查询你作为【编排者】可使用的技能内容
-    - 按【技能标签】返回该技能的完整内容。
-  `;
-}
-
-/** 主智能体工具声明：query_skill（enum=主智能体技能集：思路设计/推理分析+归属main的启用自定义） */
-function buildMainSkillQueryTool() {
-  return {
-    type: 'function' as const,
-    function: {
-      name: 'query_skill',
-      description: buildMainSkillQueryDescription(),
-      parameters: buildSkillQueryParameters(listSkillTags('main')),
-    },
-  };
-}
-
-/** 主智能体工具声明：read_file（非空白字符与执行者 EXECUTOR_TOOLS.read_file 逐字一致） */
-function buildMainReadFileTool() {
-  return {
-    type: 'function' as const,
-    function: {
-      name: 'read_file',
-      description: buildReadFileDescription(),
-      parameters: {
-        type: 'object',
-        properties: {
-          path: {
-            type: 'string',
-            description:
-              '必填。要读取的本地【纯文本文件】路径，必须使用绝对路径。',
-          },
-          start_line: {
-            type: 'integer',
-            description: '必填。起始行号，从 1 开始计数的正整数。',
-            minimum: 1,
-          },
-          end_line: {
-            type: 'integer',
-            description:
-              '可选。结束行号（含该行），不得小于 start_line；不传则读取到文件末尾',
-            minimum: 1,
-          },
-          encoding: {
-            type: 'string',
-            description: '可选。文件编码，默认 utf-8',
-          },
-          include_total_lines: {
-            type: 'boolean',
-            description: '可选。是否返回文件总行数，默认 false。',
-            default: false,
-          },
-        },
-        required: ['path', 'start_line'],
-        additionalProperties: false,
-      },
-    },
-  };
-}
-
-/** 主智能体工具声明：fs_search（非空白字符与执行者 EXECUTOR_TOOLS.fs_search 逐字一致） */
-function buildMainFsSearchTool() {
-  return {
-    type: 'function' as const,
-    function: {
-      name: 'fs_search',
-      description: buildFsSearchDescription(),
-      parameters: {
-        type: 'object',
-        properties: {
-          directory: {
-            type: 'string',
-            description: '可选。要搜索的【目标目录】绝对路径；与 file_path 二选一，目录搜索时使用。',
-          },
-          depth: {
-            type: 'integer',
-            description: '可选。目录搜索的递归深度，默认 0（仅搜索当前层直接文件），最大 3；file_path 单文件搜索忽略该参数。',
-            default: 0,
-            minimum: 0,
-            maximum: 3,
-          },
-          file_path: {
-            type: 'string',
-            description: '可选。要搜索的【单个文件】绝对路径；与 directory 二选一，单文件搜索时使用。',
-          },
-          content: {
-            type: 'string',
-            description: '必填。要搜索的匹配文本；regex=false 时按普通字面量匹配，regex=true 时按 JavaScript 正则表达式编译。',
-          },
-          regex: {
-            type: 'boolean',
-            description: '可选。是否将 content 作为 JavaScript 正则表达式；默认 false（普通字面量）。',
-            default: false,
-          },
-          case_sensitive: {
-            type: 'boolean',
-            description: '可选。是否区分大小写；默认 false，不区分大小写。',
-            default: false,
-          },
-        },
-        required: ['content'],
-        additionalProperties: false,
-      },
-    },
-  };
-}
-
-/** 主智能体工具声明：fs_list（非空白字符与执行者 EXECUTOR_TOOLS.fs_list 逐字一致） */
-function buildMainFsListTool() {
-  return {
-    type: 'function' as const,
-    function: {
-      name: 'fs_list',
-      description: buildFsListDescription(),
-      parameters: {
-        type: 'object',
-        properties: {
-          directory: {
-            type: 'string',
-            description: '必填。要列举的【目标目录】绝对路径。',
-          },
-          depth: {
-            type: 'integer',
-            description: '可选。目录递归深度，默认 0，不递归，最大 3。',
-            default: 0,
-            minimum: 0,
-            maximum: 3,
-          },
-        },
-        required: ['directory'],
-        additionalProperties: false,
-      },
-    },
-  };
-}
-
-/** 主智能体工具声明：fs_stat（非空白字符与执行者 EXECUTOR_TOOLS.fs_stat 逐字一致） */
-function buildMainFsStatTool() {
-  return {
-    type: 'function' as const,
-    function: {
-      name: 'fs_stat',
-      description: buildFsStatDescription(),
-      parameters: {
-        type: 'object',
-        properties: {
-          path: {
-            type: 'string',
-            description: '必填。要查询的【目标文件或目录】绝对路径。',
-          },
-        },
-        required: ['path'],
-        additionalProperties: false,
-      },
-    },
-  };
 }
 
 /**
@@ -487,14 +269,8 @@ export function buildMainTools() {
         parameters: buildDelegateToolParameters(),
       },
     },
-    buildMainSkillQueryTool(),
     buildMainMemoryRecordTool(),
     buildMainMemoryQueryTool(),
-    buildMainMemoryDeleteTool(),
-    buildMainReadFileTool(),
-    buildMainFsSearchTool(),
-    buildMainFsListTool(),
-    buildMainFsStatTool(),
   ];
 // 仅值守运行中（isWatchRuntimeRunning）send_email 进入主智能体工具清单
   // ——判定源与执行层拦截（send-email.ts 入口）完全同源；watch:start/stop 与运行期回落关闭经
@@ -525,7 +301,7 @@ export function buildMainSystemPrompt(): string {
   const skillEntries = listSkillTagsWithConditions('main');
   const skillsSection = skillEntries.length
     ? `
-# 技能清单（**可用query_skill工具查询技能详细内容**）
+# 技能清单
 \`\`\`json
 ${JSON.stringify(skillEntries)}
 \`\`\`

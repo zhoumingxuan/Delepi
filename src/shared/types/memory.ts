@@ -5,24 +5,10 @@
  * MemoryQueryOutcome / MemoryDeleteOutcome 一一对应：
  * - 主进程 handler 把仓储返回值直接赋给本文件的类型，字段缺失或不一致会在 tsc 阶段报错；
  * - 渲染端只依赖本文件，不 import 主进程模块（保持渲染端类型边界）。
- *
- * 关联方向矩阵 ALLOWED_RELATION 与 memory.repo.ts 保持一致（渲染端不导入主进程模块）。
  */
 
-/** 记忆类型唯一取值（与 memory.repo.ts 的 MEMORY_TYPE_VALUES 一致） */
-export const MEMORY_TYPES = ['知识', '沉淀经验'] as const;
-
-/** 记忆类型 */
-export type MemoryType = (typeof MEMORY_TYPES)[number];
-
-/**
- * 关联关系矩阵（单向）：知识→知识；沉淀经验→沉淀经验、知识。
- * 非法方向：知识→沉淀经验。
- */
-export const ALLOWED_RELATION: Readonly<Record<MemoryType, readonly MemoryType[]>> = {
-  知识: ['知识'],
-  沉淀经验: ['沉淀经验', '知识'],
-};
+/** 记忆类型：任意非空字符串（不再限定枚举取值；录入时的非空校验由仓储层执行） */
+export type MemoryType = string;
 
 /** 关联记忆项：被关联记忆ID + 标题 + 适用场景；目标记忆不存在时标题与适用场景为空串（渲染端据此标识「已失效」） */
 export interface MemoryRelatedItem {
@@ -68,7 +54,7 @@ export type MemorySortDirection = 'desc' | 'asc';
 
 /** memory:list 请求参数 */
 export interface MemoryListParams {
-  /** 按记忆类型筛选（知识 / 沉淀经验） */
+  /** 按记忆类型精确筛选（任意非空字符串；空串表示不筛选） */
   type?: MemoryType;
   /** 按记忆ID精确匹配或标题关键字模糊匹配（服务端 LIKE，% 与 _ 已转义） */
   keyword?: string;
