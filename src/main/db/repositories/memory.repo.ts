@@ -58,12 +58,7 @@ export function isMemoryType(value: string): value is MemoryType {
 // 关联规则矩阵（类型归并后，方向单向，数量不限）
 // ============================================================
 
-/**
- * 关联关系矩阵：每个来源类型对应一组允许关联的目标类型。
- * 合法：知识→知识；沉淀经验→沉淀经验、知识。
- * 非法：知识→沉淀经验。
- * 只校验目标类型是否属于 ALLOWED_RELATION[来源类型]，不校验反向（A 关联 B 合法不代表 B 可关联 A）。
- */
+
 export const ALLOWED_RELATION: Readonly<Record<MemoryType, readonly MemoryType[]>> = {
   知识: ['知识'],
   沉淀经验: ['沉淀经验', '知识'],

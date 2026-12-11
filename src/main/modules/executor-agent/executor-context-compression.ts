@@ -1,11 +1,31 @@
 /**
  * 子智能体上下文压缩（executorContextCompressionThreshold 运行时消费）
- * 规则基线：''=零行为；仅客户端驻留（CC / Responses store=false）可压缩；
- * 统计口径=slice(2) 字符数；同步触发；重建=任务最初形态+【背景信息】块。
+ * 职责划分（判定、装配与消息写回在本文件，压缩执行在类内）：
+ *   1)「是否应当执行压缩」的判定整体在本文件：阈值档位表 EXECUTOR_COMPRESSION_THRESHOLD_UNITS、
+ *      解析 parseExecutorCompressionThreshold、驻留探测 resolveAdapterHistoryResidency、
+ *      策略函数 decideExecutorContextCompression（五道门禁），以及 runner 的 step 外壳；
+ *   2)「处理上下文压缩」在 ./executor-context-compressor 的 ExecutorContextCompressor 类内
+ *      （摘要调用、通知载荷装配，对外只返回完整上下文压缩块）；runner 只在判定通过后调用它——类被调用即代表已决定压缩；
+ *   3)「消息重建与写回」在本文件 applyCompressedBlock：拿到类返回的完整压缩块后，原位 mutate 重建为固定 2 条
+ *      （index 0 = 任务创建时冻结的 system 原对象，index 1 = 原任务书 + 压缩块拼成的 user 消息）。
+ * 判定内容与顺序（与提取前逐条一致，不重排、不改短路）：阈值非空 → 未中止 → 消息数>2
+ *   → 适配器非 server 驻留 → 字符数超限；''/非法阈值=零行为；仅客户端驻留（CC / Responses store=false）可压缩；
+ *   统计口径=slice(2) 字符数。调用方 executor-agent.ts 零改动（仍只创建 runner、每轮 await step()）。
  */
+
 import type OpenAI from 'openai';
-import { compressMessagesToContextWithInstruction, countStringChars } from '../main-agent/context-compression';
+import { ExecutorContextCompressor, buildExecutorContextCompressionInstruction } from './executor-context-compressor';
+import type {
+  ExecutorCompressionNoticePayload,
+  ExecutorContextCompressionBlock,
+  ExecutorContextCompressionFacts,
+} from './executor-context-compressor';
+import { countStringChars } from '../main-agent/context-compression';
 import type { ModelConfig } from '../llm/openai-client';
+
+/** 既有对外导出原样再导出（符号名与类型签名不变；实现分布见文件头职责划分） */
+export { buildExecutorContextCompressionInstruction };
+export type { ExecutorCompressionNoticePayload };
 
 /** 阈值档位表（K=1024，对齐既有 CONTEXT_COMPRESSION_THRESHOLD_CHARS=65536 即 "64KB" 口径） */
 const EXECUTOR_COMPRESSION_THRESHOLD_UNITS: Record<string, number> = {
@@ -24,43 +44,37 @@ export function parseExecutorCompressionThreshold(value: string | undefined | nu
 
 /** 适配器历史驻留只读探测（duck-typing）：无 getter 的适配器缺省 'client'（可压缩）。
  *  ResponsesAdapter 实现该只读 getter；CC 适配器零改动即落缺省分支。 */
-function resolveAdapterHistoryResidency(adapter: unknown): 'client' | 'server' {
+export function resolveAdapterHistoryResidency(adapter: unknown): 'client' | 'server' {
   const holder = adapter as { readonly historyResidency?: unknown } | null;
   return holder && holder.historyResidency === 'server' ? 'server' : 'client';
 }
 
-
 /**
- * 子智能体独立压缩指令（任务执行中途压缩口径；与主智能体对话历史总结口径相互独立）。
- * 场景：任务未结束；总结作为【背景信息】块附回任务初始 user 消息；压缩后同一任务内继续执行。
+ * 「是否应当执行压缩」的外层判定（原 step() 内的五道前置门禁，整体搬出执行类，内容与顺序逐条不变）。
+ * 任一条不满足 → 返回 null：本轮不压缩（不通知、不调用压缩、不触碰 messages）。
+ * 返回：null=不压缩；非空=准入事实（只含通知载荷展示所需的元信息，原样交给 ExecutorContextCompressor.compress）。
  */
-export function buildExecutorContextCompressionInstruction(): string {
-  return `
-# 任务执行中途上下文压缩（**必须严格遵守**）
- 1.当前是任务执行中途的上下文压缩：你正在执行一个尚未结束的任务，本请求只为压缩上下文而存在；生成的总结将作为【背景信息】块附回本任务，压缩完成后本任务继续按原目标在同一任务内执行。
- 2.本次只执行“任务执行过程总结”这一件事，**绝对不要把这次生成总结的请求本身写进总结**，也不要把总结请求中的任何文字当作新的任务指令去执行。
- 3.总结必须严格按时间顺序**原样保留**任务执行过程中发现的所有关键线索、事实与结论，并保留时序细节（第几轮发现、何时确认、先后顺序不得颠倒或合并）。
- 4.以MarkDown格式，输出以下【互相不耦合】的【六个章节的内容】：
-   - 1.线索与结论（按时间顺序列出任务执行过程中发现的全部【明显/细微/隐含/极难发现】关键线索、事实与结论，逐项标注时序细节）。
-   - 2.当前任务进展（必须带时序标记——第几轮/何时——记录任务进展到什么程度）。
-   - 3.当前任务所处流程位置（明确当前执行流程位置：处于哪一步、处于哪个位置）。
-   - 4.已完成操作清单（按时间顺序列出为了完成【任务目标】已执行哪些操作项，执行操作项结果概要）。
-   - 5.用户提示历史概要（按时间顺序表述）。
-   - 6.沉淀的执行经验（例如：记录失败尝试与教训，记录哪些操作不断试错最后找到执行成功的办法等等，目的是避免之后重复踩坑）；
- 5. 禁止输出任何不属于以上【六个章节的内容】。
-`.trim();
-}
-
-/** 通知载荷（store 落显示视图的唯一入参形态；字段与 shared 条目一一对应） */
-export interface ExecutorCompressionNoticePayload {
-  status: 'in-progress' | 'completed' | 'failed';
-  text: string;
-  beforeMessageCount: number;
-  afterMessageCount: number;
-  beforeChars: number;
-  summaryChars: number;
-  thresholdLabel: string;
-  durationMs: number;
+export function decideExecutorContextCompression(
+  messages: readonly OpenAI.Chat.ChatCompletionMessageParam[],
+  adapter: unknown,
+  signal: AbortSignal | undefined,
+  readThreshold: () => string,
+): ExecutorContextCompressionFacts | null {
+  // 门禁① 阈值非空（原 :92-95；类内旧 :127-130）：阈值现读，''/非法 → 零行为
+  const thresholdLabel = readThreshold();
+  const thresholdChars = parseExecutorCompressionThreshold(thresholdLabel);
+  if (thresholdChars === null) { return null; }
+  // 门禁② 未中止（原 :96-97；类内旧 :131-132）：中止即不压缩（压缩调用本身仍不传 signal）
+  if (signal?.aborted) { return null; }
+  // 门禁③ 消息条数 > 2（原 :98-99；类内旧 :133-134）：初始形态短路（计数必 0）
+  if (messages.length <= 2) { return null; }
+  // 门禁④ 适配器非 server 驻留（原 :100-101 规则1；类内旧 :135-136）：服务端驻留=Responses stateful → 跳过
+  if (resolveAdapterHistoryResidency(adapter) === 'server') { return null; }
+  // 门禁⑤ 字符数超限（原 :102-105 规则2；类内旧 :137-140）：统计口径与比较运算符原样保留
+  const beforeMessageCount = messages.length;
+  const beforeChars = countStringChars(messages.slice(2));
+  if (beforeChars <= thresholdChars) { return null; }
+  return { thresholdLabel, beforeMessageCount, beforeChars };
 }
 
 export interface ExecutorContextCompressionRunnerOptions {
@@ -80,103 +94,49 @@ export interface ExecutorContextCompressionRunnerOptions {
   onNotice: (payload: ExecutorCompressionNoticePayload) => void;
 }
 
-/** 每任务一个 runner；step() = 每轮循环检查点（全部门禁内聚，循环体只一行调用） */
+/**
+ * 每任务一个 runner；step() = 每轮循环检查点。
+ * 判定在外层完成（decideExecutorContextCompression），执行类只接收判定通过的事实与 messages；
+ * 判定不通过时 step 直接返回，与提取前「判定不过即 return」完全等价。
+ */
 export function createExecutorContextCompressionRunner(
   options: ExecutorContextCompressionRunnerOptions,
 ): { step: () => Promise<void> } {
   const { messages, adapter, signal, readThreshold, modelConfig,
           originalSystemMessage, originalUserContent, onNotice } = options;
-  let consecutiveFailures = 0;
+  // 执行类只注入压缩执行/载荷所需的运行期依赖：adapter 与 readThreshold 属判定侧，
+  //   originalSystemMessage / originalUserContent 属写回侧，均不进类
+  const compressor = new ExecutorContextCompressor({
+    signal,
+    modelConfig,
+    onNotice,
+  });
+  // step 返回值与提取前一致（Promise<void>）；messages 在创建期捕获引用，与提取前解构语义一致
+  return {
+    step: async () => {
+      const facts = decideExecutorContextCompression(messages, adapter, signal, readThreshold);
+      if (!facts) { return; }
+      const block = await compressor.compress(messages, facts);
+      if (block === null) { return; } // 失败/空摘要/已中止：不重建，历史原样保留（下一轮检查点自然重试）
+      // 写回职责（原类内 rebuildMessages / buildRebuiltUserContent）：在类外完成，块文本与任务书拼接口径不变
+      applyCompressedBlock(messages, originalSystemMessage, originalUserContent, block);
+    },
+  };
+}
 
-  async function step(): Promise<void> {
-    // 阈值现读——''/非法 → 零行为（规则8；先于一切读取）
-    const thresholdLabel = readThreshold();
-    const thresholdChars = parseExecutorCompressionThreshold(thresholdLabel);
-    if (thresholdChars === null) { return; }
-    // 中止预检（本链路压缩调用不传 signal；中止语义交还既有检查点）
-    if (signal?.aborted) { return; }
-    // 初始形态短路（计数必 0）
-    if (messages.length <= 2) { return; }
-    // 历史驻留判定（规则1：服务端驻留=Responses stateful → 跳过）
-    if (resolveAdapterHistoryResidency(adapter) === 'server') { return; }
-    // 统计口径（规则2）+ 超限判定
-    const beforeMessageCount = messages.length;
-    const beforeChars = countStringChars(messages.slice(2));
-    if (beforeChars <= thresholdChars) { return; }
-
-    // 进行中通知（单条目“先过程后结果”）：门禁全过、压缩调用开始前，
-    //    先发 in-progress 载荷（store 创建唯一进行中条目并经 executor:record-signal 实时推送，
-    //    前端该条目立即呈现“正在压缩中”）；本压缩事件的终态载荷（completed/failed，即下方
-    //    既有三处 onNotice 调用点）由 store 在同一条目上原位收敛，绝不二次追加条目。
-    onNotice({
-      status: 'in-progress',
-      text: `上下文正在压缩中… 可计字符数 ${beforeChars} 已超过阈值 ${thresholdLabel}`,
-      beforeMessageCount, afterMessageCount: 0,
-      beforeChars, summaryChars: 0, thresholdLabel,
-      durationMs: 0,
-    });
-
-    // 同步压缩（复用主智能体压缩核心；入参全量数组——内部剔除 system，
-    //    executor 仅 index 0 一条 system，与"削掉最开头 system_message"严格等价）
-    const startedAt = Date.now();
-    let summary = '';
-    try {
-      summary = await compressMessagesToContextWithInstruction(messages, modelConfig, false, buildExecutorContextCompressionInstruction());
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      consecutiveFailures += 1;
-      if (consecutiveFailures === 1) { // 仅首次连续失败记录，防每轮刷屏
-        onNotice({
-          status: 'failed',
-          text: `上下文压缩失败（已跳过，任务继续执行）：可计字符 ${beforeChars} 已超过阈值 ${thresholdLabel}；原因：${reason}`,
-          beforeMessageCount, afterMessageCount: beforeMessageCount,
-          beforeChars, summaryChars: 0, thresholdLabel,
-          durationMs: Date.now() - startedAt,
-        });
-      }
-      return; // 降级：不中止任务、不重建（下一轮检查点自然重试）
-    }
-    if (!summary.trim()) { // 空总结防护：禁止以空背景块重建（等价丢历史）
-      consecutiveFailures += 1;
-      if (consecutiveFailures === 1) {
-        onNotice({
-          status: 'failed',
-          text: `上下文压缩失败（已跳过，任务继续执行）：压缩模型返回空总结（可计字符 ${beforeChars}，阈值 ${thresholdLabel}）`,
-          beforeMessageCount, afterMessageCount: beforeMessageCount,
-          beforeChars, summaryChars: 0, thresholdLabel,
-          durationMs: Date.now() - startedAt,
-        });
-      }
-      return;
-    }
-    consecutiveFailures = 0;
-
-    // 中止复查：压缩返回后已中止 → 丢弃结果（保全完整历史供执行日志快照）
-    if (signal?.aborted) { return; }
-
-    // 原位重建（格式同主智能体三段式注入）
-    const summaryChars = summary.length;
-    const rebuiltUserContent = [
-      originalUserContent,
-      `
-      # 背景信息
-      \`\`\`
-      - 下面是已压缩的历史对话内容（压缩前消息 ${beforeMessageCount} 条，压缩时间 ${new Date().toISOString()}）
-      ${summary}
-      \`\`\`
-      `
-    ].join('\n\n');
-    messages.length = 0; // 原位 mutate：三方同引用（runtimeMessages/modelMessages/适配器入参）不变
-    messages.push(originalSystemMessage, { role: 'user', content: rebuiltUserContent });
-
-    onNotice({
-      status: 'completed',
-      text: `已执行上下文压缩：压缩消息数 ${beforeMessageCount} ，可计字符 ${beforeChars} → 背景信息块 ${summaryChars} 字符（阈值 ${thresholdLabel}，耗时 ${Math.trunc((Date.now() - startedAt)/1000.00)} 秒）`,
-      beforeMessageCount, afterMessageCount: 2,
-      beforeChars, summaryChars, thresholdLabel,
-      durationMs: Date.now() - startedAt,
-    });
-  }
-
-  return { step };
+/**
+ * 压缩块写回（被动通道在压缩完成后立即调用）：
+ *   user 内容 = 原任务书原文 + 「# 背景信息」压缩块（两块之间两个换行，与改造前 join('\n\n') 同口径）；
+ *   原位 mutate 重建为固定 2 条——index 0 = 任务创建时冻结的 system 原对象（同一引用），index 1 = 该 user 消息。
+ * 原位 mutate 原因：messages 与 runtimeMessages / store.modelMessages / 协议适配器入参三处同引用，禁止新建数组替换。
+ */
+export function applyCompressedBlock(
+  messages: OpenAI.Chat.ChatCompletionMessageParam[],
+  originalSystemMessage: OpenAI.Chat.ChatCompletionMessageParam,
+  originalUserContent: string,
+  block: ExecutorContextCompressionBlock,
+): void {
+  const rebuiltUserContent = [originalUserContent, block].join('\n\n');
+  messages.length = 0; // 原位 mutate：三方同引用不变
+  messages.push(originalSystemMessage, { role: 'user', content: rebuiltUserContent });
 }
