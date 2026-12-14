@@ -1,11 +1,5 @@
 import { mkdir } from 'node:fs/promises';
 
-import {
-  IMAGE_FILES_FIELD_NAME,
-  LOCAL_FILES_FIELD_NAME,
-  type ExecutorDeliveryType,
-} from '../../constants';
-
 function formatCurrentDateTime(): string {
   const now = new Date();
   const year = now.getFullYear();
@@ -16,21 +10,6 @@ function formatCurrentDateTime(): string {
   const second = String(now.getSeconds()).padStart(2, '0');
 
   return `${year}-${month}-${day} ${hour}:${minute}:${second}`;
-}
-
-function buildDeliverableFieldDescription(deliveryType: ExecutorDeliveryType): string {
-  switch (deliveryType) {
-    case '线索集合':
-      return '  - deliverable_filename  交付物实际存在于【最终输出目录】的文件名，固定为 `clues.jsonl`;文件必须为 JSONL 格式，每行必须只有一条有事实依据的【线索】，每行只有一条JSON 对象字符串；禁止出现任何指代性表述。';
-    case '权威结论':
-      return '  - deliverable_filename  交付物实际存在于【最终输出目录】的文件名，固定为 `conclusions.jsonl`;文件必须为 JSONL 格式，每行必须只有一条依据事实产生的可被完整证明的【权威结论】，每行只有一条JSON 对象字符串；禁止出现任何指代性表述。';
-    case '简报':
-      return '  - deliverable_filename  交付物实际存在于【最终输出目录】的文件名，依据【当前任务】实际落地【简报】填写文件名（文件名格式:***.***）;文件格式依据实际任务情况。';
-    case '文件链接':
-      return `  - deliverable_filename  交付物实际存在于【最终输出目录】的文件名，固定为 \`${LOCAL_FILES_FIELD_NAME}.json\`;文件内容必须是 JSON 对象，且只包含 \`${LOCAL_FILES_FIELD_NAME}\` 字段；\`${LOCAL_FILES_FIELD_NAME}\` 必须为非空 string[]，每项必须是已生成、可读取并覆盖验收对象的本地绝对路径。写入后必须用 Python 核验 JSON 可解析且顶层字段只有 \`${LOCAL_FILES_FIELD_NAME}\`。`;
-    case '图片':
-      return `  - deliverable_filename  交付物实际存在于【最终输出目录】的文件名，固定为 \`${IMAGE_FILES_FIELD_NAME}.json\`;文件内容必须是 JSON 对象，且只包含 \`${IMAGE_FILES_FIELD_NAME}\` 字段；\`${IMAGE_FILES_FIELD_NAME}\` 必须为非空 string[]，每项必须是已生成、可读取并覆盖验收对象的本地图片绝对路径。写入后必须用 Python 核验 JSON 可解析且顶层字段只有 \`${IMAGE_FILES_FIELD_NAME}\`。`;
-  }
 }
 
 /**
@@ -54,7 +33,6 @@ export function buildExecutorSystemPrompt(options: {
   memberSkillsDirText: string;
   /** 技能清单章节文本（同一字符串内含「基础技能清单」与「人员扩展技能清单」两块；插槽无条件保留） */
   memberRoleSkillsSectionText: string;
-  deliveryType: ExecutorDeliveryType;
   currentPid?: number;
   /** 执行人员画像注入文本（落在「# 角色定义」章节内部；插槽无条件保留） */
   memberProfileText: string;
@@ -91,16 +69,29 @@ ${memberRoleSkillsSectionText}
 
 # 输入使用规范
 \`\`\`
-- 仅依据【当前任务】、【技能】和已下发材料执行以及可能存在的【用户提示】；禁止假设任何对话历史；禁止假设任何历史任务结果。
+- 仅依据【当前任务】、【技能】和已下发材料执行以及可能存在的【用户提示】、【系统核验提示】；禁止假设任何对话历史；禁止假设任何历史任务结果。
 \`\`\`
 
 # 用户提示处理
 \`\`\`
-- 任务执行期间，可能陆续出现以「【用户提示】」为标题前缀的内容，仅提取对当前【技能】有影响的内容，不改变任务目标。
-- 【用户提示】可能影响【技能】，但无论【用户提示】造成任何影响，当前【技能】都必须保持【逻辑自洽】。
+- 任务执行期间，可能陆续出现以「【用户提示】」为标题前缀的内容，表示用户发送的提示信息。
 - 无论「【用户提示】」内容含有什么，均不得影响【任务目标】和【交付目标】，不得直接结束任务，不得反问用户，需自行理解处理。
--「【用户提示】」内容，若超出当前任务范围之外，明确拒绝执行。
+-「【用户提示】」内容，若超出当前任务边界，可拒绝执行。
 - 每出现一条【用户提示】，需给出【适当、简短、正式】且必须是【纯文本非MarkDown格式】的一个【助手回复】；**不得反问也不要等待用户再次回复，继续执行任务**；严格禁止【助手回复】与【最终输出】融合输出。
+\`\`\`
+
+# 系统核验提示处理
+\`\`\`
+- 任务执行期间，可能出现以「【系统核验提示】」为标题前缀的内容，表示系统核验自动发出的提示信息，不属于【用户提示】。
+- 【系统核验提示】不属于【用户提示】，不适用【用户提示处理】的规则。
+- 每出现一条【系统核验提示】，必须严格按照其内容执行：检查并修复问题之后，重新执行最终输出。
+\`\`\`
+
+# 上下文压缩指令
+\`\`\`
+- 任务执行期间，可能出现以「【上下文压缩指令】」为标题前缀的内容，必须【立刻执行】上下文压缩操作。
+- 执行上下文压缩操作，实际上是依据【历史上下文】对执行当前任务的工作内容做总结和归纳。
+- 执行上下文压缩操作期间，**禁止调用任何类型的工具**，仅按要求严谨输出MarkDown格式的文字；**禁止编造和扩写**。
 \`\`\`
 
 
@@ -155,11 +146,20 @@ flowchart TD
   Q -- 否 --> S[清理【当前任务】产生的所有【临时文件】，准备【最终输出】]
   N2 --> S
   R --> S
-  S --> T{核对【最终输出目录】路径，判断【最终输出目录】是否存在}
-  T -- 是 --> U[严格按照最终输出要求完成【最终输出】]
-  T -- 否 --> V[执行此任务之前【最终输出目录】预置已创建，因此目录【必然存在】；故此说明执行命令出错需修复]
-  V --> S
-  U --> END[结束]
+  S --> T[严谨分析当前任务成果，调用工具用于完成【权威简报】的写入]
+  T --> U[调用工具读取【权威简报】，分析【权威简报】表述特征，对【细微/极难发现】的特征做【重点标记】]
+  U --> V{判断【权威简报】表述内容是否存在问题需要进行修复}
+  V -- 是 --> W[依据【权威简报】的【文件路径】，直接在文件上进行修复]
+  W --> U
+  V -- 否 --> X[严格按照最终输出要求完成【最终输出】]
+  X --> END[结束]
+\`\`\`
+
+# 信息查找和搜索原则（** 内部规则，必须严格遵守 **）
+\`\`\`
+1. 查找或搜索到的信息若与【目标口径】（如：行业、版本、时间、视觉等其他细微口径特征）不适配，则必须**明确标注**。
+2. 若【目标口径】模糊但边界清晰，则不超过边界的则可以视作适配。
+3. 若无法查找或搜索到的与【目标口径】【适配】的信息，则必须明确标注**无法找到**，**研究**
 \`\`\`
 
 # 基础技能读取规则（** 内部规则，必须严格遵守 **）
@@ -312,25 +312,20 @@ O --> END[结束]
 
 # 最终输出
 \`\`\`
-- 1. 严禁把【最终输出目录】作为当前执行产物存储目录。
-- 2. 任务结束前，无论成功还是失败，都必须先把最终输出协议文件写入【最终输出目录】，再输出最终 JSON。
-- 3. 【最终输出目录】在任务开始前已创建你无需自行建立此目录；若检测目录不存在，则必定是路径参数存在【致命错误】
-- 4. 最终输出为一个JSON对象，用 \`\`\`json和\`\`\` 包裹，以下是输出示例（**仅用于说明格式**）:
+- 1. 最终输出为一个JSON对象，用 \`\`\`json和\`\`\` 包裹，以下是输出示例（**仅用于说明格式**）:
   \`\`\`json
   {
     "success": false,
     "warnings": [],
     "errors": [],
-    "summary_filename": "summary.md",
-    "deliverable_filename": ""
+    "report_id": ""
   }
   \`\`\`
-- 5. 字段说明：
+- 2. 字段说明：
   - success  boolean类型  必填。必须依据【完成判定条件】判定当前任务成功还是失败。
   - warnings  string[]类型  必填。只记录不阻断当前任务交付但影响后续判断的限制、假设或覆盖范围；无则为空数组。
   - errors  string[]类型  必填。当前任务失败时记录阻断原因、失败动作、完整错误信息和未完成关键点；当前任务成功时为空数组。
-- summary_filename  string类型  必填，非空，固定为 \`summary.md\`。文件内容必须非空，必须完整写明当前任务已经执行的实际操作流程以及【人员专属技能库】更新记录（**若有**）(注意：**【最终输出目录】相关的执行动作属于内部操作，不得在此处表述 **)；存在阻断时写明阻断发生的节点和边界，不存在阻断时写明无阻断；本文件不做 JSON 处理。
-${buildDeliverableFieldDescription(options.deliveryType)}
+  - report_id  string类型  必填，非空，必须与读取【权威简报】时获取的 report_id 一致（即 report.id 文件内容中的 GUID）。
 \`\`\`
 `.trim();
 
@@ -348,6 +343,21 @@ export function buildExecutorUserTaskMessage(userText: string): string {
 -（仅影响【技能】，不改变当前【任务目标】；助手必须回复）
 - 提示内容（不影响【任务目标】和【交付物类型】以及【最终交付产物】）：
 ${userText}
+\`\`\`
+`.trim();
+}
+
+/**
+ * 系统核验提示注入包装模板：
+ * 系统核验自动发出的提示（如最终输出 report_id 与 report.id 不一致）在进入模型上下文前统一包装；
+ * 标题前缀「【系统核验提示】」与系统提示词「# 系统核验提示处理」章节的识别口径一致；
+ * 不属于 buildExecutorUserTaskMessage 的【用户提示】类别。
+ */
+export function buildExecutorSystemVerificationMessage(verificationText: string): string {
+  return `
+【系统核验提示】
+\`\`\`
+${verificationText}
 \`\`\`
 `.trim();
 }

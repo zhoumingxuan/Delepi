@@ -49,7 +49,7 @@ export function resolveMonthlyOutputDir(date = new Date()): string {
   return path.join(resolveOutputRootDir(), year, month);
 }
 
-/** 单次执行任务临时协议目录（summary.md / image_files.json 等最终输出协议文件） */
+/** 单次执行任务临时协议目录（summary.md 等最终输出协议文件） */
 export function resolveTaskWorkspaceDir(conversationId: string, taskId: string): string {
   return path.join(resolveConversationDir(conversationId), 'tasks', taskId);
 }

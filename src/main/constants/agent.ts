@@ -57,6 +57,8 @@ export const EXECUTOR_TOOL_PROGRESS_NAMES: Record<string, string> = {
   fs_stat: '路径详情',
   fs_append_text: '文本追加',
   query_skill: '技能查询',
+  authoritative_brief_write: '权威简报写入',
+  authoritative_brief_read: '权威简报读取',
 };
 
 /**
@@ -107,38 +109,24 @@ export const JSON_CODE_BLOCK_END = '```';
 // 交付类型判断用常量
 // ============================================================
 
-/** 图片交付类型 */
-export const DELIVERY_TYPE_IMAGE = '图片';
+/** 权威简报交付类型 */
+export const DELIVERY_TYPE_AUTHORITATIVE_REPORT = '权威简报';
 
-/** 文件链接交付类型 */
-export const DELIVERY_TYPE_FILE_LINK = '文件链接';
+/** 权威简报交付类型的历史入参名（仅用于交付类型校验阶段的归一化，禁止在新产出中使用） */
+export const DELIVERY_TYPE_AUTHORITATIVE_REPORT_LEGACY = '简报';
 
-
-/** 简报交付类型 */
-export const DELIVERY_TYPE_RESEARCH_REPORT = '简报';
-
-/** 线索集合交付类型 */
-export const DELIVERY_TYPE_CLUE_COLLECTION = '线索集合';
-/** 权威结论交付类型 */
-export const DELIVERY_TYPE_AUTHORITATIVE_CONCLUSION = '权威结论';
-/** 图片交付类型对应的文件路径字段名 */
+/** 附件文件路径字段名（历史字段名概念，当前无消费点，保留导出） */
 export const IMAGE_FILES_FIELD_NAME = 'image_files';
 
-/** 图片交付类型对应的 FILE URL 字段名 */
-
-/** 文件链接交付类型对应的文件路径字段名 */
+/** 附件本地路径字段名（历史字段名概念，当前无消费点，保留导出） */
 export const LOCAL_FILES_FIELD_NAME = 'local_files';
 
-/** 文件链接交付类型对应的 FILE URL 字段名 */
+/** 附件 URL 字段名（历史字段名概念，当前无消费点，保留导出） */
 export const FILE_URLS_FIELD_NAME = 'can_openfile_url';
 
+/** 权威简报交付类型对应的内容字段名（由交付类型常量派生，避免重复书写中文字面量；权威简报全文以该键写入任务结果输出） */
+export const AUTHORITATIVE_REPORT_CONTENT_FIELD_NAME = `${DELIVERY_TYPE_AUTHORITATIVE_REPORT}内容`;
 
-// ============================================================
-// 交付类型 / 技能标签（统一定义）
-// 
-
-
-// ============================================================
 
 /** 内置技能标签（主智能体2项＋执行子智能体9项，只读锁定：一字不动、不可删除；内置模板映射不可被自定义覆盖） */
 export const BUILTIN_TASK_TAGS = [
@@ -178,15 +166,11 @@ export type TaskTagName = string;
 /** 兼容别名（既有导出消费兼容；语义=内置只读标签集合） */
 export const TASK_TAGS = BUILTIN_TASK_TAGS;
 
-/** 执行子智能体交付类型 */
-export const EXECUTOR_DELIVERY_TYPES = [
-  '线索集合',
-  '简报',
-  '权威结论',
-  '文件链接',
-  '图片',
-] as const;
-export type ExecutorDeliveryType = (typeof EXECUTOR_DELIVERY_TYPES)[number];
+/** 执行子智能体交付类型（单值承载：当前唯一交付类型为「权威简报」，不再以数组形态承载） */
+export const EXECUTOR_DELIVERY_TYPE = DELIVERY_TYPE_AUTHORITATIVE_REPORT;
+
+/** 执行子智能体交付类型（由单值常量派生，取值恒等于 DELIVERY_TYPE_AUTHORITATIVE_REPORT） */
+export type ExecutorDeliveryType = typeof EXECUTOR_DELIVERY_TYPE;
 
 
 /** 内置任务标签集合（O(1) 查找；只读锁定=内置11项，用于自定义重名校验；TASK_TAG_SET 保持内置 11 项全集用于跨侧重名校验，放行集合按 owner 分组取值） */
@@ -231,8 +215,8 @@ export function getAllTaskTags(
   return merged;
 }
 
-/** 已知交付类型集合（性能优化：O(1) 查找） */
-export const EXECUTOR_DELIVERY_TYPE_SET: ReadonlySet<string> = new Set<string>(EXECUTOR_DELIVERY_TYPES);
+/** 已知交付类型集合（O(1) 查找；当前唯一成员为 EXECUTOR_DELIVERY_TYPE） */
+export const EXECUTOR_DELIVERY_TYPE_SET: ReadonlySet<string> = new Set<string>([EXECUTOR_DELIVERY_TYPE]);
 
 // ============================================================
 // 团队成员（team_members）

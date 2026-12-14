@@ -31,6 +31,8 @@ export const BUILTIN_TOOL_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   record_memories: '写入记忆',
   delete_memories: '删除记忆',
   send_email: '发送邮件',
+  authoritative_brief_write: '权威简报写入',
+  authoritative_brief_read: '权威简报读取',
 };
 
 /** 解析工具显示名：toolSummaries 命中优先 → 内置中文映射 → 原始工具名 */

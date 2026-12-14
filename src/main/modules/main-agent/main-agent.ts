@@ -15,7 +15,9 @@
 import OpenAI from 'openai';
 import { v4 as uuidv4 } from 'uuid';
 import { mkdir, rm } from 'node:fs/promises';
+import { appendFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
+import { app } from 'electron';
 import { streamChat, type ModelConfig } from '../llm/openai-client';
 import type { WatchCommandContext } from '../watch/watch-runtime-flag';
 import { initAdapterWithFallback, warnCodingPlanMismatch } from '../llm/adapters/adapter-factory';
@@ -491,6 +493,47 @@ function sanitizeDelegateArguments(raw: string | undefined): string | null {
     } catch {
       return null;
     }
+  }
+}
+
+// ============================================================
+// 模型接口错误持久日志（userData/logs/main.log）
+// - 格式与 ipc-handlers.writeMainLog 完全一致：[ISO] [LEVEL] [stage] message :: detail
+// - 内联实现保持依赖单向（ipc-handlers → main-agent）
+// ============================================================
+
+/** 主进程持久日志文件路径（与 writeMainLog 同一出口：userData/logs/main.log） */
+function resolveMainLogFilePath(): string {
+  try {
+    return path.join(app.getPath('userData'), 'logs', 'main.log');
+  } catch {
+    return 'logs/main.log';
+  }
+}
+
+/** 模型 API 错误写入主进程持久日志（用户可见报错提示要求查看该日志） */
+function writeModelApiErrorLog(conversationId: string, error: unknown): void {
+  try {
+    const logFilePath = resolveMainLogFilePath();
+    mkdirSync(path.dirname(logFilePath), { recursive: true });
+    let detail = '';
+    if (error instanceof Error) {
+      detail = `${error.message}${error.stack ? `\n${error.stack}` : ''}`;
+    } else if (error !== undefined) {
+      const maybeErr = error as { message?: unknown; stack?: unknown };
+      if (maybeErr !== null && typeof maybeErr.message === 'string') {
+        detail = `${maybeErr.message}${typeof maybeErr.stack === 'string' ? `\n${maybeErr.stack}` : ''}`;
+      } else {
+        detail = String(error);
+      }
+    }
+    appendFileSync(
+      logFilePath,
+      `[${new Date().toISOString()}] [ERROR] [main-agent.model-api] conversationId=${conversationId}${detail ? ` :: ${detail}` : ''}\n`,
+      'utf8',
+    );
+  } catch {
+    // 忽略：日志写入失败不影响应用主流程（与 writeMainLog 同策略）
   }
 }
 
@@ -1045,7 +1088,7 @@ export async function runMainAgent(
         thinking: retryBaseline.thinking,
         segments: retryBaseline.segments,
       });
-      // 延迟 1s（对齐 model-retry MODEL_API_BAD_REQUEST_RETRY_DELAY_MS 工程惯例）后整轮重生成
+      // 延迟 1s（对齐 model-retry 快速重试 1s 工程惯例）后整轮重生成
       await new Promise((resolve) => setTimeout(resolve, 1000));
       continue;
     }
@@ -1862,10 +1905,12 @@ export async function runMainAgent(
       schedulePostProcessing(false);
       // aborted 事件已由 ipc-handlers chat:abort → MAIN_AGENT_ABORTED_EVENT 发出
     } else if (modelApiAbortError) {
-      // 模型 API 致命错误（重试耗尽/探查降级链两级失败后），发出 error 事件
+      // 模型 API 致命错误（重试耗尽/探查降级链两级失败后），写入持久日志并发出 error 事件；
+      //   400（内容不可恢复）已由 model-retry 收敛为不可重试错误并进入本分支，报错提示要求查看日志
+      writeModelApiErrorLog(conversationId, error);
       eventBus.emit(MAIN_AGENT_ERROR_EVENT, {
         conversationId,
-        error: ensureErrorMessage(error),
+        error: `${ensureErrorMessage(error)}（请查看日志：${resolveMainLogFilePath()}）`,
         errorType: 'MODEL_API_ERROR',
       });
     } else {

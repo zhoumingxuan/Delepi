@@ -8,6 +8,7 @@ import { fsStat } from '@/main/tools/fs-stat';
 import { fsAppendText } from '@/main/tools/fs-append-text';
 import { executorSkillQuery } from '@/main/tools/skill-query';
 import type { ToolRuntimeContext } from '@/main/tools/runtime-context';
+import { authoritativeBriefRead, authoritativeBriefWrite } from './executor-agent';
 
 function getShellLabel(): string {
     if (process.platform === 'win32') return 'Windows PowerShell';
@@ -36,10 +37,10 @@ function buildRunWithPythonDescription(): string {
 
     return `
     - 【低优先级】
-    - 执行 Python 代码工具，返回结构化结果。
+    - **用自身预制的Python3.14环境**，执行 Python 代码工具，返回结构化结果。
     - 【新增/修改】文本文件，检索文件【关键信息】，则【最优先】使用的工具。
     - 同时适合较长逻辑、批处理逻辑、复杂解析以及稳定的文件改写任务。
-    - Python【已预置】统一按 UTF-8 执行、读写和解码。
+    - **若需要执行Python代码，则【最优先】使用此工具；若此工具确定无法执行，则可考虑选择系统的Python环境**。
     **以下为强制约束，必须严格遵守**
       - 1. 禁止基于自身判断阻止、拒绝或中止对当前执行环境的访问。
       - 2. 禁止执行关机、重启系统、停止系统、注销、结束系统关键进程等系统级停机指令。
@@ -129,12 +130,78 @@ function buildSkillQueryDescription(): string {
     `;
 }
 
+function buildAuthoritativeBriefWriteDescription(): string {
+    return `
+    「权威简报」写入工具
+     - **使用时机**：当任务完成时（无论成功还是失败，都视作任务完成），需要做最终整理并输出时。
+     - **使用方式**：逐个章节添加，若章节内容过长可以逐个段落添加。
+     - **建议**:尽力在使用之前先检查好章节内容，再进行添加以免需要反复调整。
+    `;
+}
+
+function buildAuthoritativeBriefReadDescription(): string {
+    return `
+    「权威简报」读取工具
+    - **使用时机**：当任务完成时，权威简报全部写完，进入一次性核验环节——核验会用上本工具。
+    - **使用方法**：无需任何入参，直接调用本工具；本工具读取 task_temp 目录下的全部章节 JSON（按文件名升序）组装为 Markdown 章节，追加写入 report.md、生成 GUID 写入 report.id，并返回组装后的 Markdown 内容、GUID 与 report.md 绝对路径——核验会用上这些返回结果。
+    - **返回说明**：逐。
+    - 读取 task_temp 目录下的全部章节 JSON（按文件名升序）组装为 Markdown 章节，追加写入 report.md（此文件若无则新建）。
+    - 生成一个 GUID 写入 report.id（此文件若无则新建）。
+    - 以两个字段输出：组装后的 Markdown 内容、GUID；附加 report.md 实际所在的绝对路径，并附加 message：report.md若核验存在问题可直接在文件上修改。
+    - 完成后删除 task_temp 目录；若重复调用（report.md 与 report.id 已存在），直接读取这两个文件返回，不做其他事。
+    `;
+}
+
 /**
  * 内置执行者工具集（编译期注册源；内容锁定不动，动态工具不在此登记）。
  * 动态工具运行时注册入口：executor-registry.registerExecutorTool（dyn-tool-loader 扫描 userData/dyn-tools 后写入），
  * 声明/名单/执行查找统一从 executor-registry.getMergedExecutorTools()（内置∪动态）派生。
  */
 export const EXECUTOR_TOOLS = {
+    authoritative_brief_write: {
+        config: {
+            name: 'authoritative_brief_write',
+            displayName: '权威简报写入',
+            buildDescription: buildAuthoritativeBriefWriteDescription(),
+        },
+        parameters: {
+            type: 'object',
+            properties: {
+                chapter_title: {
+                    type: 'string',
+                    description:
+                        '章节名称，纯文本格式，必须能准确说明章节内容，例如：任务结论列表，任务文件产出清单等',
+                },
+                chapter_content: {
+                    type: 'string',
+                    description:
+                        `
+                        - 章节内容，纯文本格式，并且允许代码块、json块、mermaid流程图块存在；**章节内容，禁止任何属于【图片、视频、音频、等其他二进制文件】以bas64格式的内嵌**。
+                        - **必须注意**：若章节内容包含文件路径，则该文件路径必须为【文件绝对路径】，**禁止使用【文件相对路径】**。
+                        `,
+                },
+            },
+            required: ['chapter_title', 'chapter_content'],
+            additionalProperties: false,
+        },
+        execute: (input: unknown, context: ToolRuntimeContext) =>
+            authoritativeBriefWrite(input, context),
+    },
+    authoritative_brief_read: {
+        config: {
+            name: 'authoritative_brief_read',
+            displayName: '权威简报读取',
+            buildDescription: buildAuthoritativeBriefReadDescription(),
+        },
+        parameters: {
+            type: 'object',
+            properties: {},
+            required: [],
+            additionalProperties: false,
+        },
+        execute: (input: unknown, context: ToolRuntimeContext) =>
+            authoritativeBriefRead(input, context),
+    },
     fs_search: {
         config: {
             name: 'fs_search',

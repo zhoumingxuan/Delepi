@@ -10,9 +10,15 @@
  */
 
 import {
+  appendFile,
+  mkdir,
   readFile,
+  readdir,
   rm,
+  stat,
+  writeFile,
 } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 
 import type OpenAI from 'openai';
@@ -22,7 +28,7 @@ import { initAdapterWithFallback, warnCodingPlanMismatch } from '../llm/adapters
 import type { ProtocolAdapter, AdapterInitConfig } from '../llm/adapters/protocol-adapter';
 import { isModelApiAbortError } from '../llm/model-retry';
 import { buildRuntimeAssistantMessage } from './runtime-assistant-message';
-import { buildExecutorSystemPrompt, ensureExecutorSystemPromptDirectories } from './executor-system-prompt';
+import { buildExecutorSystemPrompt, buildExecutorSystemVerificationMessage, ensureExecutorSystemPromptDirectories } from './executor-system-prompt';
 import { createExecutorContextCompressionRunner } from './executor-context-compression';
 import {
   parseExecutorStructuredPayload,
@@ -59,25 +65,14 @@ import { buildExecutorSkillInventorySection, resolveMemberSkillsDir } from '../s
 import {
   resolveExecutorToolProgressDisplayName,
   EXECUTOR_DELIVERY_TYPE_SET,
-  DELIVERY_TYPE_IMAGE,
-  DELIVERY_TYPE_FILE_LINK,
-  IMAGE_FILES_FIELD_NAME,
-  LOCAL_FILES_FIELD_NAME,
-  FILE_URLS_FIELD_NAME,
+  EXECUTOR_DELIVERY_TYPE,
+  DELIVERY_TYPE_AUTHORITATIVE_REPORT,
+  DELIVERY_TYPE_AUTHORITATIVE_REPORT_LEGACY,
   EXECUTOR_INVALID_TOOL_CALL_NAME,
   ERR_DELEGATED_TASK_INVALID_INPUT,
-  ERR_DELEGATED_TASK_FILE_DELIVERY_FAILED,
   ERR_ABORTED,
   type ExecutorDeliveryType
 } from '../../constants';
-import { IMAGE_URLS_FIELD_NAME } from '../llm/constants';
-import {
-  buildLocalFileUrls,
-} from '../../utils/file-url';
-import {
-  copyFileToOutputDir,
-  copyFilesToOutputDir,
-} from '../../utils/storage-output';
 import { resolveConversationDir } from '../../utils/storage-paths';
 import {
   appendExecutionLogToolCall,
@@ -144,15 +139,16 @@ function extractAssistantReasoning(
 
 function normalizeExpectedDeliveryType(value: unknown): ExecutorDeliveryType | '' {
   const text = normalizeString(value);
-  const mapped =
-    text === '结论' || text === '独立结论'
-      ? '权威结论'
-      : text === '线索' || text === '独立线索'
-        ? '线索集合'
-        : text;
 
-  return EXECUTOR_DELIVERY_TYPE_SET.has(mapped)
-    ? mapped as ExecutorDeliveryType
+  // 交付类型归一化：历史入参「简报」在 Set 校验之前归一为「权威简报」；
+  // 只做别名→规范值的收窄映射，其余取值原样送入校验，不放宽对已删除类型与非法值的拒绝。
+  const normalized =
+    text === DELIVERY_TYPE_AUTHORITATIVE_REPORT_LEGACY
+      ? DELIVERY_TYPE_AUTHORITATIVE_REPORT
+      : text;
+
+  return EXECUTOR_DELIVERY_TYPE_SET.has(normalized)
+    ? normalized as ExecutorDeliveryType
     : '';
 }
 function normalizeTaskTarget(value: DelegateExecutorInput): unknown {
@@ -205,7 +201,7 @@ function formatParamCurrentValue(value: unknown): string {
 
 function collectDelegateExecutorInputIssues(parsed: DelegateExecutorInput): string[] {
   const issues: string[] = [];
-  const deliveryTypeAllowedValues = `[${Array.from(EXECUTOR_DELIVERY_TYPE_SET).join('、')}]`;
+  const deliveryTypeAllowedValues = `[${EXECUTOR_DELIVERY_TYPE}]`;
 
   // 报错文案写法：精确指向失败的单个参数并输出其当前值——值缺失/为空时写“缺失（未提供）”，
   // 值非空时通过 formatParamCurrentValue 原样输出该参数当前值本身（不截断、不截取、不输出入参整体原文）
@@ -369,13 +365,9 @@ ${fileTexts.join('\n')}
 function buildExecutorTaskIntro(
   input: ParsedDelegateExecutorInput,
   currentUploadedFiles?: DelegatedUploadedFile[],
-  finalOutputDir?: string,
   runDir?: string,
 ): string {
   const currentUploadedFilesSection = buildCurrentUploadedFilesText(currentUploadedFiles);
-  const finalOutputDirSection = finalOutputDir
-    ? `# 最终输出目录（**仅用于写入最终输出协议文件**）\n\`${finalOutputDir}\``
-    : '';
   const runDirSection = runDir
     ? `
     # 当前会话目录
@@ -396,7 +388,6 @@ ${buildTaskBoundaryText(input.taskBoundary)}
 ${buildExpectedDeliveryText(input.expectedDelivery)}
 \`\`\`
 ${runDirSection ? `\n${runDirSection}` : ''}
-${finalOutputDirSection ? `\n${finalOutputDirSection}` : ''}
 # 任务上下文（包含任务交接信息等内容）
 \`\`\`
   ${input.contextData}
@@ -408,14 +399,12 @@ ${currentUploadedFilesSection ? `\n\n${currentUploadedFilesSection}` : ''}
 function buildExecutorPlainTextPrompt(options: {
   taskInput: ParsedDelegateExecutorInput;
   currentUploadedFiles?: DelegatedUploadedFile[];
-  finalOutputDir?: string;
   runDir?: string;
 }): string {
   const sections = [
     buildExecutorTaskIntro(
       options.taskInput,
       options.currentUploadedFiles,
-      options.finalOutputDir,
       options.runDir,
     ),
   ];
@@ -436,99 +425,6 @@ async function removeTemporaryPaths(temporaryPaths: string[]): Promise<void> {
       }).catch(() => undefined);
     }),
   );
-}
-
-/**
- * 收集本次交付的源文件路径（复制到 output 前 payload.result 中的原始路径）。
- */
-function collectSourceDeliveredFilePaths(
-  payload: ExecutorStructuredPayload,
-  deliveryType: ExecutorDeliveryType,
-): string[] {
-  const fileFieldName = getFileResultFieldName(deliveryType);
-
-  if (!fileFieldName) {
-    return [];
-  }
-
-  return readStringArrayResultField(payload.result ?? {}, fileFieldName);
-}
-
-/**
- * 收集复制到 output 后的最终交付文件路径（resultData.result 中）。
- */
-function collectResultDeliveredFilePaths(
-  resultData: Record<string, unknown> | undefined,
-  deliveryType: ExecutorDeliveryType,
-): string[] {
-  const fileFieldName = getFileResultFieldName(deliveryType);
-
-  if (!fileFieldName || !resultData || !isRecord(resultData.result)) {
-    return [];
-  }
-
-  return readStringArrayResultField(resultData.result, fileFieldName);
-}
-
-/**
- * 从待清理临时路径中剔除交付文件路径（兜底保护，防止待清理路径
- * 被递归删除时误删本次交付文件，含源文件与 output 副本）。
- * 剔除规则：临时路径与交付路径相同，或交付文件位于临时路径目录之内。
- */
-function excludeDeliveredPathsFromTemporaryPaths(
-  temporaryPaths: string[],
-  deliveredPaths: string[],
-): string[] {
-  if (temporaryPaths.length === 0 || deliveredPaths.length === 0) {
-    return temporaryPaths;
-  }
-
-  const normalizedDeliveredPaths = deliveredPaths
-    .filter((deliveredPath) => Boolean(deliveredPath) && path.isAbsolute(deliveredPath))
-    .map((deliveredPath) => path.resolve(deliveredPath));
-
-  if (normalizedDeliveredPaths.length === 0) {
-    return temporaryPaths;
-  }
-
-  return temporaryPaths.filter((temporaryPath) => {
-    if (!temporaryPath || !path.isAbsolute(temporaryPath)) {
-      return true;
-    }
-
-    const resolvedTemporaryPath = path.resolve(temporaryPath);
-
-    return !normalizedDeliveredPaths.some((deliveredPath) => {
-      const relative = path.relative(resolvedTemporaryPath, deliveredPath);
-
-      return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
-    });
-  });
-}
-
-function getFileResultFieldName(
-  deliveryType: ExecutorDeliveryType,
-): 'image_files' | 'local_files' | null {
-  if (deliveryType === DELIVERY_TYPE_IMAGE) {
-    return IMAGE_FILES_FIELD_NAME;
-  }
-
-  if (deliveryType === DELIVERY_TYPE_FILE_LINK) {
-    return LOCAL_FILES_FIELD_NAME;
-  }
-
-  return null;
-}
-
-function readStringArrayResultField(
-  result: Record<string, unknown>,
-  fieldName: 'image_files' | 'local_files',
-): string[] {
-  const value = result[fieldName];
-
-  return Array.isArray(value)
-    ? value.filter((item): item is string => typeof item === 'string')
-    : [];
 }
 
 function buildWarningsResultData(warnings: string[]): Record<string, unknown> {
@@ -565,120 +461,12 @@ ${errors}
 `;
 }
 
-/**
- * 根据文件路径字段名返回对应的 FILE URL 字段名。
- * 
- *   local_files → can_openfile_url
- *   image_files → image_urls
- * 文件链接复制到 output（源已在 output 内不重复复制、重名自动追加序号），
- * 基于 output 副本路径生成 file:// URL。
- */
-function getFileResultUrlFieldName(
-  fileFieldName: 'image_files' | 'local_files',
-): 'image_urls' | 'can_openfile_url' {
-  return fileFieldName === IMAGE_FILES_FIELD_NAME
-    ? IMAGE_URLS_FIELD_NAME
-    : FILE_URLS_FIELD_NAME;
-}
-
-/** 文件链接交付 local_files 为空时的可观测警告文案 */
-const EMPTY_LOCAL_FILES_WARNING = '本地文件列表为空，未生成文件链接';
-
-/**
- * local_files 逐个复制到输出目录，复制失败时保留原始路径并记录警告。
- * 复用 copyFileToOutputDir 既有模式：源文件已在输出目录内时不重复复制、重名自动追加序号。
- */
-async function copyLocalFilesToOutputDir(
-  sourceFilePaths: string[],
-  outputDir: string | undefined,
-): Promise<{ outputFilePaths: string[]; warnings: string[] }> {
-  const outputFilePaths: string[] = [];
-  const warnings: string[] = [];
-
-  for (const sourcePath of sourceFilePaths) {
-    try {
-      outputFilePaths.push(await copyFileToOutputDir(sourcePath, outputDir));
-    } catch (error) {
-      outputFilePaths.push(sourcePath);
-      warnings.push(
-        `文件复制到输出目录失败，已保留原始路径 ${sourcePath}：${ensureErrorMessage(error)}`,
-      );
-    }
-  }
-
-  return { outputFilePaths, warnings };
-}
-
-async function buildExecutorResultData(options: {
-  payload: ExecutorStructuredPayload;
-  deliveryType: ExecutorDeliveryType;
-  context: ExecutorRuntimeContext;
-  outputDir?: string;
-}): Promise<Record<string, unknown>> {
-  const fileFieldName = getFileResultFieldName(options.deliveryType);
-
-  if (!fileFieldName) {
-    return {
-      result: options.payload.result,
-      ...buildExecutorMetadataResultData(options.payload),
-    };
-  }
-
-  const sourceFilePaths = readStringArrayResultField(
-    options.payload.result ?? {},
-    fileFieldName,
-  );
-
-  if (sourceFilePaths.length === 0) {
-    if (fileFieldName !== LOCAL_FILES_FIELD_NAME) {
-      return {
-        result: options.payload.result,
-        ...buildExecutorMetadataResultData(options.payload),
-      };
-    }
-
-    // local_files 为空时不再静默返回，注入可观测警告（不注入 URL 属合理降级）
-    const warnings = [...options.payload.warnings];
-
-    if (!warnings.includes(EMPTY_LOCAL_FILES_WARNING)) {
-      warnings.push(EMPTY_LOCAL_FILES_WARNING);
-    }
-
-    return {
-      result: options.payload.result,
-      ...buildWarningsResultData(warnings),
-    };
-  }
-
-  if (fileFieldName === LOCAL_FILES_FIELD_NAME) {
-    // local_files 复制到输出目录后，基于 output 副本路径生成 file:// URL
-    const {
-      outputFilePaths,
-      warnings: copyWarnings,
-    } = await copyLocalFilesToOutputDir(sourceFilePaths, options.outputDir);
-    const warnings = [...options.payload.warnings, ...copyWarnings];
-
-    return {
-      result: {
-        ...options.payload.result,
-        [LOCAL_FILES_FIELD_NAME]: outputFilePaths,
-        [FILE_URLS_FIELD_NAME]: buildLocalFileUrls(outputFilePaths),
-      },
-      ...buildWarningsResultData(warnings),
-    };
-  }
-
-  const outputFilePaths = await copyFilesToOutputDir(sourceFilePaths, options.outputDir);
-  const fileUrls = buildLocalFileUrls(outputFilePaths);
-  const urlFieldName = getFileResultUrlFieldName(fileFieldName);
-
+function buildExecutorResultData(
+  payload: ExecutorStructuredPayload,
+): Record<string, unknown> {
   return {
-    result: {
-      ...options.payload.result,
-      [fileFieldName]: outputFilePaths,
-      [urlFieldName]: fileUrls,
-    },
-    ...buildExecutorMetadataResultData(options.payload),
+    result: payload.result,
+    ...buildExecutorMetadataResultData(payload),
   };
 }
 
@@ -1149,6 +937,8 @@ export async function runDelegatedTask(
     jobList,
     // 人员专属技能库定位键：技能查询工具仅从上下文读取人员昵称，模型无法跨人员读取
     memberNickname: parsedInput.memberNickname,
+    // 最终输出目录：权威简报写入/读取工具据此定位 task_temp_* 目录与 report.md / report.id
+    finalOutputDir: options.finalOutputDir,
   };
 
   // 获取工具定义
@@ -1168,7 +958,6 @@ export async function runDelegatedTask(
   const plainExecutorPrompt = buildExecutorPlainTextPrompt({
     taskInput: parsedInput,
     currentUploadedFiles: options.currentUploadedFiles,
-    finalOutputDir: options.finalOutputDir,
     runDir: toolContext.runDir,
   });
   // 目录即建：构建系统提示词前确保会话目录 / 人员专属技能库真实存在，
@@ -1184,7 +973,6 @@ export async function runDelegatedTask(
     {
       role: 'system',
       content: buildExecutorSystemPrompt({
-        deliveryType,
         sessionDirectoryText: `当前对话目录：${sessionDirectory}`,
         // 人员专属技能库绝对路径 + 清单章节注入（扩展技能构建/维护规则章节与清单章节消费点）
         memberSkillsDirText: memberSkillsDir,
@@ -1256,6 +1044,23 @@ export async function runDelegatedTask(
     options.recordSession.registerAdapterInsertSink((message) => adapter.insertMessage(message));
   }
 
+  // 兜底：report_id 与最终输出目录 report.id 文件内容中的 ID 不一致时发送系统核验提示——
+  //   归类为【系统核验提示】（不属于 buildExecutorUserTaskMessage 的【用户提示】类别）；
+  //   优先经任务级交互消息通道（recordSession.enqueueSystemVerificationMessage：记录条目 + 适配器 insert 队列双写，
+  //   安全点消费后进入执行子智能体模型上下文）；recordSession 缺省或拒收时直接经适配器 insert 通道入队。
+  const sendFinalOutputReportIdMismatchSystemVerificationMessage = (): void => {
+    const enqueueResult = options.recordSession?.enqueueSystemVerificationMessage(
+      FINAL_OUTPUT_REPORT_ID_MISMATCH_SYSTEM_VERIFICATION_MESSAGE,
+    );
+    if (enqueueResult?.accepted) {
+      return;
+    }
+    adapter.insertMessage({
+      role: 'user',
+      content: buildExecutorSystemVerificationMessage(FINAL_OUTPUT_REPORT_ID_MISMATCH_SYSTEM_VERIFICATION_MESSAGE),
+    });
+  };
+
 // 上下文压缩 runner（executorContextCompressionThreshold 运行时消费）：
   //   门禁(''/中止/服务端驻留/未超限)→slice(2)统计→同步压缩→原位重建→notice 全内聚于模块内；
   //   阈值 getter：改读本次 run 快照（对齐上方 thinkingLevel 快照范式，不直读全局）；
@@ -1324,19 +1129,30 @@ export async function runDelegatedTask(
         raw: assistantContent,
         deliveryType,
         finalOutputDir: options.finalOutputDir,
-        outputDir: options.outputDir,
       });
 
       if (parseResultPayload.payload) {
-        structuredPayload = parseResultPayload.payload;
-        setExecutionLogStructuredOutput(executionLog, {
-          success: structuredPayload.success,
-          summary: structuredPayload.summary,
-          result: structuredPayload.result,
-          warnings: structuredPayload.warnings,
-          errors: structuredPayload.errors,
-        });
-        break;
+        // 兜底：最终输出协议 JSON 解析之后，校验 JSON 中的 report_id 与最终输出目录 report.id 文件内容中的 ID 是否一致；
+        //   一致 → 认定该输出为最终输出（正常结束任务）；
+        //   不一致（含 report.id 不存在或不可读）→ 发送系统核验提示告知，不结束任务——继续循环，
+        //   由执行子智能体检查并修复问题之后，重新执行最终输出。
+        const reportIdConsistent = await isFinalOutputReportIdConsistent(
+          options.finalOutputDir,
+          parseResultPayload.payload.reportId,
+        );
+        if (reportIdConsistent) {
+          structuredPayload = parseResultPayload.payload;
+          setExecutionLogStructuredOutput(executionLog, {
+            success: structuredPayload.success,
+            summary: structuredPayload.summary,
+            reportId: structuredPayload.reportId,
+            result: structuredPayload.result,
+            warnings: structuredPayload.warnings,
+            errors: structuredPayload.errors,
+          });
+          break;
+        }
+        sendFinalOutputReportIdMismatchSystemVerificationMessage();
       }
 
       // 未命中最终输出判定 = 中间轮 content：以 assistantContent 原文（不剥任何标记、不做任何
@@ -1449,42 +1265,14 @@ export async function runDelegatedTask(
 
   // 构建最终结果（循环唯一 break 点即最终输出判定命中处，structuredPayload 必已赋值非空）
 
-  // 本次交付文件路径（源文件 + output 副本）需在临时路径清理前剔除，防止误删交付文件
-  const deliveredFilePaths: string[] = [];
-
   try {
     const metadataResultData = buildExecutorMetadataResultData(structuredPayload);
     let resultData: Record<string, unknown> | undefined =
       Object.keys(metadataResultData).length > 0 ? metadataResultData : undefined;
 
     if (structuredPayload.success) {
-      // 先收集原始交付源文件路径（复制成功后 result 字段会被 output 副本路径覆盖）
-      deliveredFilePaths.push(...collectSourceDeliveredFilePaths(structuredPayload, deliveryType));
-
-      try {
-        resultData = await buildExecutorResultData({
-          payload: structuredPayload,
-          deliveryType,
-          context: toolContext as ExecutorRuntimeContext,
-          outputDir: options.outputDir,
-        });
-        // 再收集复制到 output 后的最终交付路径
-        deliveredFilePaths.push(...collectResultDeliveredFilePaths(resultData, deliveryType));
-      } catch (error) {
-        const failedResult = buildToolResult({
-          success: false,
-          code: ERR_DELEGATED_TASK_FILE_DELIVERY_FAILED,
-          message: ensureErrorMessage(error),
-        });
-        executionLog.errors.push(failedResult.message);
-
-        return attachTaskOutputTimes({
-          result: failedResult,
-          log: executionLog,
-          finalOutputDir: options.finalOutputDir,
-          startAt: taskStartedAt,
-        });
-      }
+      // 交付类型收敛为唯一「权威简报」：结果数据不再做文件复制与 URL 注入，直接按载荷产出
+      resultData = buildExecutorResultData(structuredPayload);
     }
 
     const finalResult = buildToolResult({
@@ -1509,12 +1297,7 @@ export async function runDelegatedTask(
     //   insert 排队残留上报后清空、回调注册表注销；任务失败统一消息化路径（不上抛）
     //   与 apiErrorHit 现场保留豁免均不因 close 受影响
     adapter.close();
-    await removeTemporaryPaths(
-      excludeDeliveredPathsFromTemporaryPaths(
-        structuredPayload.temporaryPaths,
-        deliveredFilePaths,
-      ),
-    );
+    await removeTemporaryPaths(structuredPayload.temporaryPaths);
   }
   } catch (error) {
 // API 报错保留现场：写盘失败（saveExecutionLogOnError 返回
@@ -1531,5 +1314,319 @@ export async function runDelegatedTask(
   } finally {
 // 任务级进程台账收网：任务收敛统一清理「running 且非挂起」的存活进程；收网自身永不抛错
     await reapTaskJobList(jobList);
+  }
+}
+
+/* ============================================================
+ * 权威简报工具（authoritative_brief_write / authoritative_brief_read）
+ * ============================================================ */
+
+/** 章节 JSON 文件结构（落盘结构逐字一致：{"title":…,"content_list":[…]}） */
+type AuthoritativeBriefChapter = {
+  title: string;
+  content_list: string[];
+};
+
+/** task_temp 目录名前缀：task_temp_{时间戳到秒} */
+const AUTHORITATIVE_BRIEF_TASK_TEMP_PREFIX = 'task_temp_';
+
+/** 最终输出目录下的核验产物文件名 */
+const AUTHORITATIVE_BRIEF_REPORT_MD_FILENAME = 'report.md';
+const AUTHORITATIVE_BRIEF_REPORT_ID_FILENAME = 'report.id';
+
+/** 读取工具统一附加的 message 文案 */
+const AUTHORITATIVE_BRIEF_READ_MESSAGE = 'report.md若核验存在问题可直接在文件上修改';
+
+/** 同一任务会话（同一最终输出目录）内 task_temp 目录复用登记：finalOutputDir → task_temp 目录绝对路径 */
+const authoritativeBriefTaskTempDirByFinalOutputDir = new Map<string, string>();
+
+/** 生成 task_temp 目录路径：task_temp_{时间戳到秒}（秒级 Unix 时间戳） */
+function buildAuthoritativeBriefTaskTempDirPath(finalOutputDir: string): string {
+  return path.join(
+    finalOutputDir,
+    `${AUTHORITATIVE_BRIEF_TASK_TEMP_PREFIX}${Math.floor(Date.now() / 1000)}`,
+  );
+}
+
+/** 判断目标路径是否存在 */
+async function pathExists(targetPath: string): Promise<boolean> {
+  try {
+    await stat(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 取得（必要时创建）当前任务会话的 task_temp 目录：同一 finalOutputDir 内首次调用创建、后续调用复用 */
+async function ensureAuthoritativeBriefTaskTempDir(finalOutputDir: string): Promise<string> {
+  const recorded = authoritativeBriefTaskTempDirByFinalOutputDir.get(finalOutputDir);
+  if (recorded) {
+    return recorded;
+  }
+  const taskTempDir = buildAuthoritativeBriefTaskTempDirPath(finalOutputDir);
+  await mkdir(taskTempDir, { recursive: true });
+  authoritativeBriefTaskTempDirByFinalOutputDir.set(finalOutputDir, taskTempDir);
+  return taskTempDir;
+}
+
+/** 解析当前任务会话的 task_temp 目录：优先取复用登记值；无登记时回扫最终输出目录内 task_temp_* 目录（取字典序最大者） */
+async function resolveAuthoritativeBriefTaskTempDir(finalOutputDir: string): Promise<string | null> {
+  const recorded = authoritativeBriefTaskTempDirByFinalOutputDir.get(finalOutputDir);
+  if (recorded && (await pathExists(recorded))) {
+    return recorded;
+  }
+  const entries = await readdir(finalOutputDir, { withFileTypes: true }).catch(() => []);
+  const taskTempDirNames = entries
+    .filter((entry) => entry.isDirectory() && entry.name.startsWith(AUTHORITATIVE_BRIEF_TASK_TEMP_PREFIX))
+    .map((entry) => entry.name)
+    .sort();
+  if (taskTempDirNames.length === 0) {
+    return null;
+  }
+  return path.join(finalOutputDir, taskTempDirNames[taskTempDirNames.length - 1]);
+}
+
+/** 列出 task_temp 目录下的章节 JSON 文件名（按文件名升序＝毫秒时间戳升序） */
+async function listAuthoritativeBriefChapterFileNames(taskTempDir: string): Promise<string[]> {
+  const entries = await readdir(taskTempDir, { withFileTypes: true });
+  return entries
+    .filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith('.json'))
+    .map((entry) => entry.name)
+    .sort();
+}
+
+/** 读取单个章节 JSON 文件；文件不可解析或结构不符时返回 null */
+async function readAuthoritativeBriefChapterFile(
+  filePath: string,
+): Promise<AuthoritativeBriefChapter | null> {
+  try {
+    const parsed: unknown = JSON.parse(await readFile(filePath, 'utf8'));
+    if (!isRecord(parsed)) {
+      return null;
+    }
+    const title = typeof parsed['title'] === 'string' ? parsed['title'] : '';
+    const rawContentList = parsed['content_list'];
+    const contentList = Array.isArray(rawContentList)
+      ? rawContentList.filter((item): item is string => typeof item === 'string')
+      : [];
+    return { title, content_list: contentList };
+  } catch {
+    return null;
+  }
+}
+
+/** 单个章节 JSON → Markdown 章节（## 标题 + content_list 逐条段落） */
+function buildAuthoritativeBriefChapterMarkdown(chapter: AuthoritativeBriefChapter): string {
+  const contentText = chapter.content_list.join('\n\n');
+  return contentText ? `## ${chapter.title}\n\n${contentText}` : `## ${chapter.title}`;
+}
+
+/** 生成下一个毫秒时间戳文件名（{毫秒时间戳}.json；同毫秒撞名时顺延 1 毫秒直到可用） */
+async function nextAuthoritativeBriefChapterFileName(taskTempDir: string): Promise<string> {
+  let timestampMs = Date.now();
+  while (await pathExists(path.join(taskTempDir, `${timestampMs}.json`))) {
+    timestampMs += 1;
+  }
+  return `${timestampMs}.json`;
+}
+
+/**
+ * authoritative_brief_write：按章节写入权威简报数据。
+ * - 调用时在最终输出目录下建立 task_temp_{时间戳到秒} 目录（同一任务会话内复用同一目录）；
+ * - 每个章节一个 JSON 文件，文件名使用毫秒级时间戳（不得以章节名作文件名）；
+ * - 章节名不同则新建 JSON 文件；章节名相同则向既有 JSON 文件的 content_list 追加该章节内容。
+ */
+export async function authoritativeBriefWrite(
+  input: unknown,
+  context: ToolRuntimeContext,
+): Promise<ToolResult> {
+  const record = isRecord(input) ? input : {};
+  const chapterTitle = normalizeString(record['chapter_title']);
+  const chapterContent = typeof record['chapter_content'] === 'string' ? record['chapter_content'] : '';
+  const finalOutputDir = normalizeString(context?.finalOutputDir);
+
+  if (!chapterTitle) {
+    return buildToolResult({
+      success: false,
+      code: 'AUTHORITATIVE_BRIEF_EMPTY_CHAPTER_TITLE',
+      message: `chapter_title 必须为非空字符串，当前值 ${formatParamCurrentValue(record['chapter_title'])}`,
+    });
+  }
+
+  if (!chapterContent.trim()) {
+    return buildToolResult({
+      success: false,
+      code: 'AUTHORITATIVE_BRIEF_EMPTY_CHAPTER_CONTENT',
+      message: `chapter_content 必须为非空字符串，当前值 ${formatParamCurrentValue(record['chapter_content'])}`,
+    });
+  }
+
+  if (!finalOutputDir) {
+    return buildToolResult({
+      success: false,
+      code: 'AUTHORITATIVE_BRIEF_FINAL_OUTPUT_DIR_MISSING',
+      message: '当前工具上下文缺少 finalOutputDir，无法定位最终输出目录',
+    });
+  }
+
+  const taskTempDir = await ensureAuthoritativeBriefTaskTempDir(finalOutputDir);
+  const chapterFileNames = await listAuthoritativeBriefChapterFileNames(taskTempDir);
+
+  for (const fileName of chapterFileNames) {
+    const filePath = path.join(taskTempDir, fileName);
+    const existing = await readAuthoritativeBriefChapterFile(filePath);
+    if (!existing || existing.title !== chapterTitle) {
+      continue;
+    }
+    const nextContentList = [...existing.content_list, chapterContent];
+    await writeFile(
+      filePath,
+      JSON.stringify({ title: chapterTitle, content_list: nextContentList }),
+      'utf8',
+    );
+
+    return buildToolResult({
+      success: true,
+      code: 'AUTHORITATIVE_BRIEF_CHAPTER_APPENDED',
+      message: `章节「${chapterTitle}」已存在，章节内容已追加到既有 JSON 文件的 content_list（累计 ${nextContentList.length} 项）`,
+      data: {
+        chapter_title: chapterTitle,
+        chapter_file: filePath,
+        content_list_length: nextContentList.length,
+        created: false,
+      },
+    });
+  }
+
+  const fileName = await nextAuthoritativeBriefChapterFileName(taskTempDir);
+  const filePath = path.join(taskTempDir, fileName);
+  await writeFile(
+    filePath,
+    JSON.stringify({ title: chapterTitle, content_list: [chapterContent] }),
+    'utf8',
+  );
+
+  return buildToolResult({
+    success: true,
+    code: 'AUTHORITATIVE_BRIEF_CHAPTER_CREATED',
+    message: `已新建章节「${chapterTitle}」的 JSON 文件（content_list 1 项）`,
+    data: {
+      chapter_title: chapterTitle,
+      chapter_file: filePath,
+      content_list_length: 1,
+      created: true,
+    },
+  });
+}
+
+/**
+ * authoritative_brief_read：读取 task_temp_{时间戳到秒} 目录下全部 JSON（按文件名升序）组装 Markdown 章节，
+ * 追加写入最终输出目录的 report.md（不存在则新建），生成 GUID 写入 report.id（不存在则新建）；
+ * 以两个字段输出（组装后的 Markdown 内容、GUID），并附加 report.md 绝对路径与 message，不做截断等任何其他处理；
+ * 完成后删除 task_temp 目录。重复调用（report.md 与 report.id 已存在）时直接读取这两个文件返回，不做其他事。
+ */
+export async function authoritativeBriefRead(
+  _input: unknown,
+  context: ToolRuntimeContext,
+): Promise<ToolResult> {
+  const finalOutputDir = normalizeString(context?.finalOutputDir);
+
+  if (!finalOutputDir) {
+    return buildToolResult({
+      success: false,
+      code: 'AUTHORITATIVE_BRIEF_READ_FINAL_OUTPUT_DIR_MISSING',
+      message: '当前工具上下文缺少 finalOutputDir，无法定位最终输出目录',
+    });
+  }
+
+  const reportMdPath = path.resolve(finalOutputDir, AUTHORITATIVE_BRIEF_REPORT_MD_FILENAME);
+  const reportIdPath = path.resolve(finalOutputDir, AUTHORITATIVE_BRIEF_REPORT_ID_FILENAME);
+
+  // 重复调用：report.md 与 report.id 均已存在 → 直接读取这两个文件输出，不做其他事
+  if ((await pathExists(reportMdPath)) && (await pathExists(reportIdPath))) {
+    const markdownContent = await readFile(reportMdPath, 'utf8');
+    const guid = await readFile(reportIdPath, 'utf8');
+    return buildToolResult({
+      success: true,
+      code: 'AUTHORITATIVE_BRIEF_READ_SUCCESS',
+      message: AUTHORITATIVE_BRIEF_READ_MESSAGE,
+      data: {
+        markdown_content: markdownContent,
+        guid,
+        report_md_path: reportMdPath,
+      },
+    });
+  }
+
+  const taskTempDir = await resolveAuthoritativeBriefTaskTempDir(finalOutputDir);
+  if (!taskTempDir) {
+    return buildToolResult({
+      success: false,
+      code: 'AUTHORITATIVE_BRIEF_READ_TASK_TEMP_DIR_NOT_FOUND',
+      message: `未在最终输出目录找到 task_temp 目录，无法核验：${finalOutputDir}`,
+    });
+  }
+
+  const chapterFileNames = await listAuthoritativeBriefChapterFileNames(taskTempDir);
+  const chapterBlocks: string[] = [];
+  for (const fileName of chapterFileNames) {
+    const chapter = await readAuthoritativeBriefChapterFile(path.join(taskTempDir, fileName));
+    if (!chapter) {
+      continue;
+    }
+    chapterBlocks.push(buildAuthoritativeBriefChapterMarkdown(chapter));
+  }
+  const markdownContent = chapterBlocks.length > 0 ? `${chapterBlocks.join('\n\n')}\n` : '';
+
+  await appendFile(reportMdPath, markdownContent, 'utf8');
+
+  const guid = randomUUID();
+  await writeFile(reportIdPath, guid, 'utf8');
+
+  await rm(taskTempDir, { recursive: true, force: true });
+  authoritativeBriefTaskTempDirByFinalOutputDir.delete(finalOutputDir);
+
+  return buildToolResult({
+    success: true,
+    code: 'AUTHORITATIVE_BRIEF_READ_SUCCESS',
+    message: AUTHORITATIVE_BRIEF_READ_MESSAGE,
+    data: {
+      markdown_content: markdownContent,
+      guid,
+      report_md_path: reportMdPath,
+    },
+  });
+}
+
+/* ============================================================
+ * 最终输出 report_id 一致性兜底
+ * ============================================================ */
+
+/** 兜底系统核验提示文案：最终输出协议 JSON 中的 report_id 与最终输出目录 report.id 文件内容中的 ID 不一致时发送 */
+const FINAL_OUTPUT_REPORT_ID_MISMATCH_SYSTEM_VERIFICATION_MESSAGE = 'ID 不一致，需检查并修复问题之后，重新执行最终输出';
+
+/**
+ * 最终输出 report_id 一致性兜底校验：
+ * 比较最终输出协议 JSON 中的 report_id 与最终输出目录中 report.id 文件内容中的 ID（两侧 trim 后比较）。
+ * - 未提供 finalOutputDir（无最终输出目录）：无文件可比，不触发兜底（返回 true）；
+ * - report.id 文件不存在或不可读取：无法确认一致，按不一致处理（返回 false）；
+ * - 两侧一致返回 true，不一致返回 false。
+ */
+async function isFinalOutputReportIdConsistent(
+  finalOutputDir: string | undefined,
+  reportId: string,
+): Promise<boolean> {
+  if (!finalOutputDir) {
+    return true;
+  }
+  try {
+    const reportIdContent = await readFile(
+      path.resolve(finalOutputDir, AUTHORITATIVE_BRIEF_REPORT_ID_FILENAME),
+      'utf8',
+    );
+    return reportId.trim() === reportIdContent.trim();
+  } catch {
+    return false;
   }
 }

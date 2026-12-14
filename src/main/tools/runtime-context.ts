@@ -1,6 +1,6 @@
 /**
  * 工具运行时上下文
- * 工具运行时上下文：会话标识 + run 级快照载荷。不包含 signal/emit/rootDir/finalOutputDir——
+ * 工具运行时上下文：会话标识 + run 级快照载荷。不包含 emit/rootDir——
  * signal 由 main-agent/executor-agent 层通过独立 signal 链路透传，事件统一走 eventBus.emit。
  * run 级快照载荷：visionModelConfig/visionEnabled 由 main-agent → runDelegatedTask 经 toolContext
  * 从本次 run 快照透传（inspect_media 与执行层拦截消费）——工具体运行期一律优先读
@@ -15,6 +15,8 @@ import type { WatchCommandContext } from '../modules/watch/watch-runtime-flag';
 export interface ToolRuntimeContext {
   /** 对话 ID */
   conversationId?: string;
+  /** 最终输出目录（委派任务工作目录；权威简报写入/读取工具据此定位 task_temp_* 目录与 report.md / report.id） */
+  finalOutputDir?: string;
   /** 工具默认运行目录；run_dir 未传时使用 */
   runDir?: string;
   /** 任务级进程台账（可选）；由 runDelegatedTask 注入，工具侧经 context?.jobList 读取 */

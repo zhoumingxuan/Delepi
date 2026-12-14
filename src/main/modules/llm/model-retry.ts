@@ -2,15 +2,14 @@
  * 模型API重试策略
  * - 5次重试上限
  * - 限流/网络错误：10秒延迟
- * - 400错误/算法错误：1秒快速重试
- * - 
+ * - 算法错误：1秒快速重试
+ * - 400错误：不重试（请求内容被服务端拒绝，同一报文重发必然再失败，直接按不可重试错误终止）
  */
 
 import { ensureErrorMessage } from '../../utils/index';
 
 export const MODEL_API_RETRY_LIMIT = 5;
 const MODEL_API_RETRY_DELAY_MS = 10_000;
-const MODEL_API_BAD_REQUEST_RETRY_DELAY_MS = 1_000;
 const MODEL_API_GENERATION_ERROR_RETRY_DELAY_MS = 1_000;
 const FAST_RETRY_ERROR_CODES = new Set([
   'InternalError.Algo',
@@ -66,10 +65,15 @@ function getErrorCode(error: unknown): string {
   return typeof code === 'string' ? code : '';
 }
 
+/**
+ * 内容不可恢复类 400（请求内容被服务端以 400 拒绝，同一 messages 重发必然再失败）：
+ * 不进入快速重试路径，由 isFatalModelApiError 收敛为不可重试错误直接终止。
+ */
+function isNonRetryableBadRequestError(error: unknown): boolean {
+  return getErrorStatus(error) === 400;
+}
+
 function isFastRetryModelApiError(error: unknown): boolean {
-  if (getErrorStatus(error) === 400) {
-    return true;
-  }
   return FAST_RETRY_ERROR_CODES.has(getErrorCode(error));
 }
 
@@ -128,13 +132,14 @@ function isRateLimitModelApiError(error: unknown): boolean {
 }
 
 function getRetryDelayMs(error: unknown): number | null {
+  if (isNonRetryableBadRequestError(error)) {
+    return null;
+  }
   if (isRateLimitModelApiError(error)) {
     return MODEL_API_RETRY_DELAY_MS;
   }
   if (isFastRetryModelApiError(error)) {
-    return getErrorStatus(error) === 400
-      ? MODEL_API_BAD_REQUEST_RETRY_DELAY_MS
-      : MODEL_API_GENERATION_ERROR_RETRY_DELAY_MS;
+    return MODEL_API_GENERATION_ERROR_RETRY_DELAY_MS;
   }
   if (isNetworkConnectionError(error)) {
     return MODEL_API_RETRY_DELAY_MS;
@@ -143,6 +148,9 @@ function getRetryDelayMs(error: unknown): number | null {
 }
 
 function isFatalModelApiError(error: unknown): boolean {
+  if (isNonRetryableBadRequestError(error)) {
+    return true;
+  }
   const status = getErrorStatus(error);
 
   return (

@@ -20,7 +20,7 @@
  *  - 纯工具轮无 message item → 缺席（不对称论证）。
  *
  * 自有重试器：不依赖 runModelApiWithRetry 的 CC 错误形态判定；重试节律对齐
- * 工程惯例（1s，MODEL_API_BAD_REQUEST_RETRY_DELAY_MS）；重试边界调用
+ * 工程惯例（1s）；重试边界调用
  * init.hooks.onStreamRetry（复位协议等价承载——end 信号态随思考
  * 增量态一并复位）；上限 5 次，耗尽抛 ModelApiAbortError（宿主 catch 分类链兼容）。
  *

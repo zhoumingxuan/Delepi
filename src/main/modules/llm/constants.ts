@@ -7,7 +7,7 @@
 // 多模态/视觉模型常量
 // ============================================================
 
-/** 图片交付类型对应的 FILE URL 字段名（原 main/constants/agent.ts） */
+/** 视觉模型图像 URL 字段名（原 main/constants/agent.ts；多模态消息渲染用） */
 export const IMAGE_URLS_FIELD_NAME = 'image_urls';
 
 /** 模型图片 JPEG 编码质量（原 main/constants/tools.ts） */

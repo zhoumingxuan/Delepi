@@ -31,7 +31,7 @@ import { EXECUTOR_RECORD_SIGNAL_EVENT } from '../../constants/events';
 import { resolveExecutorToolProgressDisplayName } from '../../constants/agent';
 import { getDynamicExecutorToolMeta } from '../../tools/executor-registry';
 import { ERR_ABORTED } from '../../constants/errors';
-import { buildExecutorUserTaskMessage } from './executor-system-prompt';
+import { buildExecutorSystemVerificationMessage, buildExecutorUserTaskMessage } from './executor-system-prompt';
 import type { ExecutorCompressionNoticePayload } from './executor-context-compression';
 import type {
   ExecutorAssistantReplyRecord,
@@ -163,6 +163,11 @@ export interface ExecutorTaskRecordSession {
    *  queue-full 拒收；records 新增 state=queued 条目（净化文本）+ pendingUserMessages 入队
    *  （原文，真实视图零加工）+ emitSignal(true) 立即信号；返回受理结果） */
   enqueueUserMessage(text: string): ExecutorTaskMessageSendResult;
+  /** 系统核验提示入队（最终输出 report_id 一致性兜底唯一入口；守卫与 enqueueUserMessage 同构：
+   *  terminal/stop-requested/queue-full 拒收；records 新增 state=queued 条目（净化文本）+ pendingUserMessages
+   *  入队（原文，真实视图零加工）+ emitSignal(true) 立即信号；适配器 insert 双写使用
+   *  buildExecutorSystemVerificationMessage 包装（标题前缀【系统核验提示】，不属于【用户提示】）；返回受理结果） */
+  enqueueSystemVerificationMessage(text: string): ExecutorTaskMessageSendResult;
 /** 注册适配器 insert 双写通道（模型上下文注入源；显示视图权威仍在 record 侧） */
   registerAdapterInsertSink(
     sink: (message: { role: 'user'; content: string }) => { accepted: boolean; reason?: string; queuedCount?: number },
@@ -585,6 +590,19 @@ class ExecutorTaskRecordSessionImpl implements ExecutorTaskRecordSession {
   }
 
   enqueueUserMessage(text: string): ExecutorTaskMessageSendResult {
+    return this.enqueueTaskMessage(text, buildExecutorUserTaskMessage);
+  }
+
+  enqueueSystemVerificationMessage(text: string): ExecutorTaskMessageSendResult {
+    return this.enqueueTaskMessage(text, buildExecutorSystemVerificationMessage);
+  }
+
+  /** 任务级消息入队公共实现（enqueueUserMessage / enqueueSystemVerificationMessage 共用；
+   *  wrap 决定适配器 insert 双写内容的标题前缀类别：【用户提示】或【系统核验提示】） */
+  private enqueueTaskMessage(
+    text: string,
+    wrap: (messageText: string) => string,
+  ): ExecutorTaskMessageSendResult {
     if (this.terminal || this.status !== 'running') {
       return { accepted: false, reason: 'terminal' };
     }
@@ -604,11 +622,11 @@ class ExecutorTaskRecordSessionImpl implements ExecutorTaskRecordSession {
     });
     this.pendingUserMessages.push({ seq, text });   // 真实视图：原文零加工
 // 适配器队列同步双写（模型上下文注入源）——与显示记录
-    //   同一次同步调用栈内完成（无时序窗口）；content 为包装后形态（与原 L576 push 形态
-    //   逐字节一致：buildExecutorUserTaskMessage(item.text)，纯函数入队时求值等价）；
+    //   同一次同步调用栈内完成（无时序窗口）；content 为包装后形态（wrap 为
+    //   buildExecutorUserTaskMessage 或 buildExecutorSystemVerificationMessage，纯函数入队时求值等价）；
     //   适配器自带同构守卫（terminal/stop-requested/queue-full/invalid），双拒收一致时行为等价
     if (this.adapterInsertSink) {
-      this.adapterInsertSink({ role: 'user', content: buildExecutorUserTaskMessage(text) });
+      this.adapterInsertSink({ role: 'user', content: wrap(text) });
     }
     this.evictOverflow();
     this.emitSignal(true);               // 立即信号：用户即时回显优先
