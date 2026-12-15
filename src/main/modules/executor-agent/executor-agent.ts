@@ -43,7 +43,6 @@ import {
   executeToolCall,
   getExecutorOpenAITools,
   getDefaultEnabledExecutorToolNames,
-  getDynamicExecutorToolMeta,
 } from '../../tools/executor-registry';
 import {
   buildToolResult,
@@ -471,9 +470,7 @@ function buildExecutorResultData(
 }
 
 function resolveExecutorToolProgressName(toolName: string): string {
-  // 动态工具进度名三级回退（manifest.progressName→displayName→name）；
-  // 内置工具 meta=null 走内置映射，输出逐字节一致（等价性约束）。
-  return resolveExecutorToolProgressDisplayName(toolName, getDynamicExecutorToolMeta(toolName));
+  return resolveExecutorToolProgressDisplayName(toolName);
 }
 
 function buildExecutorToolProgressText(options: {
@@ -942,11 +939,9 @@ export async function runDelegatedTask(
   };
 
   // 获取工具定义
-  // 复用 executor-registry.getExecutorOpenAITools() 从合并视图（内置∪动态）构建 OpenAI 工具声明。
-  // 视觉识别总开关关闭时从合并视图全集排除视觉类工具 inspect_media（声明层过滤；执行层拦截见
-  // executor-registry.executeToolCall）。动态工具全部纳入本禁用名单机制——首期 requiresVision=true
-  // 被拒绝注册，动态工具均为非视觉，视觉关闭时保留；空动态表时过滤结果与原硬编码
-  // 名单完全一致（等价性约束）。
+  // 复用 executor-registry.getExecutorOpenAITools() 从工具注册表（EXECUTOR_TOOLS）构建 OpenAI 工具声明。
+  // 视觉识别总开关关闭时从全集排除视觉类工具 inspect_media（声明层过滤；执行层拦截见
+  // executor-registry.executeToolCall）。
   // visionEnabled 改读本次 run 快照（原直读 configManager 全局，运行中他处切方案会实时改变工具集）
   const delegatedExecutorTools = getExecutorOpenAITools(
     options.runtimeSettingsSnapshot.visionEnabled

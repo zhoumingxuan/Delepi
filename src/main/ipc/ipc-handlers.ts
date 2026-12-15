@@ -12,7 +12,7 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { mkdirSync, appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { IPC_CHAT, IPC_CONFIG, IPC_CONV, IPC_EXECUTOR, IPC_FILE, IPC_PYTHON, IPC_DIALOG, IPC_SKILLS, IPC_TEAM, IPC_MEMORY, IPC_TOOLS, IPC_LOG, IPC_WATCH, IPC_UPDATE } from '@shared/ipc-channels';
+import { IPC_CHAT, IPC_CONFIG, IPC_CONV, IPC_EXECUTOR, IPC_FILE, IPC_PYTHON, IPC_DIALOG, IPC_SKILLS, IPC_TEAM, IPC_MEMORY, IPC_LOG, IPC_WATCH, IPC_UPDATE } from '@shared/ipc-channels';
 import { GET_LAST_ACTIVE_CONVERSATION } from '@shared/last-active-conversation';
 import type {
   ChatSendFileInput,
@@ -88,13 +88,6 @@ import {
   type ConversationModelProfileView,
   type NewConversationCreatePrecheck,
 } from '../modules/config/conversation-model-profile';
-import {
-  loadDynamicTools,
-  reloadDynamicTools,
-  listDynamicTools,
-  type DynToolsLoadResult,
-  type DynToolInfo,
-} from '../tools/dyn-tool-loader';
 import { pythonManager, type SystemPythonInfo } from '../modules/python';
 
 import {
@@ -418,12 +411,6 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
 // 启动链中 configManager.reload() 先于本函数执行（index.ts），此处刷新一次
   // MAIN_TOOLS 使主智能体 query_skill enum 含已持久化的启用自定义标签（live binding，main-agent 零改动）。
   refreshMainTools();
-// 启动扫描注册动态工具（userData/dyn-tools/<tool_name>/{manifest.json,main.py}）。
-  // 异步 fire-and-forget：单目录校验失败仅告警不阻塞启动（A5-2 启动扫描语义；
-  // 重载入口=tools:dyn-reload，运行期任意时刻可手动触发补扫）。
-  void loadDynamicTools().catch((error: unknown) => {
-    console.warn('[ipc-handlers] 动态工具启动扫描失败（不阻塞启动）：', error);
-  });
   // ================================================================
   // 聊天处理器
   // ================================================================
@@ -1794,19 +1781,6 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
       };
     },
   );
-
-  // ================================================================
-  // 动态工具处理器（tools:dyn-reload / tools:dyn-list 两通道；内置3工具锁定）
-  // ================================================================
-
-  ipcMain.handle(IPC_TOOLS.DYN_RELOAD, async (): Promise<DynToolsLoadResult> => {
-    // 手动重载：先注销全部动态注册，再重扫 dyn-tools 目录（幂等；失败目录告警并进 failed 列表）
-    return reloadDynamicTools();
-  });
-
-  ipcMain.handle(IPC_TOOLS.DYN_LIST, async (): Promise<{ tools: DynToolInfo[] }> => {
-    return { tools: listDynamicTools() };
-  });
 
   // ================================================================
   // 对话管理处理器

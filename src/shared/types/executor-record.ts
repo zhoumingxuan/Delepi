@@ -42,7 +42,7 @@ export interface ExecutorToolRecord {
   startedAt: string;
   /** 结束时刻（ISO） */
   finishedAt?: string;
-  /** 查询出口经三级回退映射后的工具显示名（progressName → displayName → 原始名） */
+  /** 查询出口映射后的工具显示名（EXECUTOR_TOOL_PROGRESS_NAMES[toolName] ?? toolName） */
   displayName?: string;
 }
 

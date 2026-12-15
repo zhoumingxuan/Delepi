@@ -6,7 +6,7 @@
  */
 
 import { contextBridge, ipcRenderer } from 'electron';
-import { IPC_CHAT, IPC_CONFIG, IPC_CONV, IPC_EXECUTOR, IPC_FILE, IPC_PYTHON, IPC_DIALOG, IPC_SKILLS, IPC_TEAM, IPC_MEMORY, IPC_TOOLS, IPC_LOG, IPC_WATCH, IPC_UPDATE } from '@shared/ipc-channels';
+import { IPC_CHAT, IPC_CONFIG, IPC_CONV, IPC_EXECUTOR, IPC_FILE, IPC_PYTHON, IPC_DIALOG, IPC_SKILLS, IPC_TEAM, IPC_MEMORY, IPC_LOG, IPC_WATCH, IPC_UPDATE } from '@shared/ipc-channels';
 import { GET_LAST_ACTIVE_CONVERSATION } from '@shared/last-active-conversation';
 import type { ConversationCleanupOptions } from '@shared/types/conversation-cleanup';
 import type {
@@ -123,12 +123,6 @@ const electronAPI = {
     references: (params: MemoryReferencesParams) => ipcRenderer.invoke(IPC_MEMORY.REFERENCES, params),
     /** 删除记忆（物理删除；同一事务内清理其全部关联记录，回显删除前 referenced_by） */
     delete: (params: MemoryDeleteParams) => ipcRenderer.invoke(IPC_MEMORY.DELETE, params),
-  },
-  tools: {
-    /** 重载动态工具：先注销全部动态注册再重扫 userData/dyn-tools 目录（内置3工具锁定不受影响） */
-    dynReload: () => ipcRenderer.invoke(IPC_TOOLS.DYN_RELOAD),
-    /** 列出当前已注册动态工具（name/displayName/description/progressName/timeoutSeconds） */
-    dynList: () => ipcRenderer.invoke(IPC_TOOLS.DYN_LIST),
   },
   file: {
     open: (target: string) => ipcRenderer.invoke(IPC_FILE.OPEN, target),

@@ -153,9 +153,8 @@ function buildAuthoritativeBriefReadDescription(): string {
 }
 
 /**
- * 内置执行者工具集（编译期注册源；内容锁定不动，动态工具不在此登记）。
- * 动态工具运行时注册入口：executor-registry.registerExecutorTool（dyn-tool-loader 扫描 userData/dyn-tools 后写入），
- * 声明/名单/执行查找统一从 executor-registry.getMergedExecutorTools()（内置∪动态）派生。
+ * 执行者工具集（编译期注册源；内容锁定不动）。
+ * 声明/名单/执行查找统一从 executor-registry.getExecutorToolRegistry() 派生。
  */
 export const EXECUTOR_TOOLS = {
     authoritative_brief_write: {

@@ -61,20 +61,8 @@ export const EXECUTOR_TOOL_PROGRESS_NAMES: Record<string, string> = {
   authoritative_brief_read: '权威简报读取',
 };
 
-/**
- * 工具进度名解析（函数式查找——内置映射 + 动态工具三级回退）。
- * 内置工具（dynamicToolMeta 为 null/undefined）：EXECUTOR_TOOL_PROGRESS_NAMES[toolName] ?? toolName，
- *   行为与直查映射等价。
- * 动态工具三级回退：manifest.progressName → displayName → 工具 name（displayName 为 manifest
- *   必填项保证回退链终点非空）。
- */
-export function resolveExecutorToolProgressDisplayName(
-  toolName: string,
-  dynamicToolMeta?: { progressName?: string; displayName?: string } | null,
-): string {
-  if (dynamicToolMeta) {
-    return dynamicToolMeta.progressName || dynamicToolMeta.displayName || toolName;
-  }
+/** 工具进度名解析：EXECUTOR_TOOL_PROGRESS_NAMES[toolName] ?? toolName。 */
+export function resolveExecutorToolProgressDisplayName(toolName: string): string {
   return EXECUTOR_TOOL_PROGRESS_NAMES[toolName] ?? toolName;
 }
 

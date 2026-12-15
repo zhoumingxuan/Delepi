@@ -29,7 +29,6 @@ import type OpenAI from 'openai';
 import { eventBus } from '../event-bus/event-bus';
 import { EXECUTOR_RECORD_SIGNAL_EVENT } from '../../constants/events';
 import { resolveExecutorToolProgressDisplayName } from '../../constants/agent';
-import { getDynamicExecutorToolMeta } from '../../tools/executor-registry';
 import { ERR_ABORTED } from '../../constants/errors';
 import { buildExecutorSystemVerificationMessage, buildExecutorUserTaskMessage } from './executor-system-prompt';
 import type { ExecutorCompressionNoticePayload } from './executor-context-compression';
@@ -94,16 +93,9 @@ function buildResultPreview(message: string): string {
   return sanitizeDisplayText(message ?? '');
 }
 
-/**
- * 工具条目显示名解析（查询出口 buildIncrementalEntries 统一附加）：
- * 内置工具：EXECUTOR_TOOL_PROGRESS_NAMES[toolName] ?? toolName；
- * 动态工具：manifest.progressName → displayName → name 三级回退。
- */
+/** 工具条目显示名解析（查询出口 buildIncrementalEntries 统一附加）：EXECUTOR_TOOL_PROGRESS_NAMES[toolName] ?? toolName。 */
 function resolveToolRecordDisplayName(record: ExecutorToolRecord): string {
-  return resolveExecutorToolProgressDisplayName(
-    record.name,
-    getDynamicExecutorToolMeta(record.name),
-  );
+  return resolveExecutorToolProgressDisplayName(record.name);
 }
 
 function nowIso(): string {
@@ -907,7 +899,7 @@ export function beginExecutorTaskRecord(params: {
  * 增量查询（executor:get-task-record 唯一后端出口）
  * - sinceSeq 缺省/0 = 全量；
  * - 服务端 latestSeq < 请求 sinceSeq → reset=true（会话已清理重建，前端整体重置）；
- * - 工具条目在出口统一经三级回退映射 displayName 后随条目下发。
+ * - 工具条目在出口统一映射 displayName 后随条目下发。
  */
 export function queryExecutorTaskRecord(params: {
   conversationId: string;
