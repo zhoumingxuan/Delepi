@@ -139,9 +139,17 @@ export function ChatShell() {
   // ============================================================
 // 无会话粘贴前置建会话 + 批次级用户反馈注入（粘贴即落盘）
   // ============================================================
+  // 无会话传截图 → 前置建会话激活的新会话 id（一次性标记，BUG2 修复）：
+  //   下方草稿换装 useLayoutEffect 据此识别「上传隐式建会话」的 null→新会话切换，
+  //   跳过换装、保留输入框文字
+  const uploadCarryoverConversationIdRef = useRef<string | null>(null);
 // 无会话粘贴 → 前置创建会话（复用 useChat.createConversation：在途去重/基准判定均沿用）
   const ensureConversationForUpload = useCallback(async (): Promise<string | null> => {
     const conv = await createConversation();
+    if (conv?.id) {
+      // 标记本次前置建会话激活的新会话（草稿换装 useLayoutEffect 的 carryover 分支一次性消费）
+      uploadCarryoverConversationIdRef.current = conv.id;
+    }
     return conv?.id ?? null;
   }, [createConversation]);
   // 粘贴批次级用户反馈（预筛跳过 / 会话创建失败 / 批次聚合失败 toast，接 messageApi）
@@ -289,6 +297,17 @@ const { check } = useConfigReadiness({ config });
   useLayoutEffect(() => {
     const prevId = prevDraftConversationIdRef.current;
     if (prevId === conversationId) return;
+    // 无会话传截图前置建会话（ensureConversationForUpload）触发的 null→新会话激活：
+    //   不是用户显式切会话，不做草稿换装——输入框文字原样保留（随新会话）；
+    //   无会话态草稿位同步清掉，防该文本之后被复活回输入框。该标记一次性消费：
+    //   任何会话切换边界都先作废，避免未激活/过期标记误命中后续切换
+    const uploadCarryoverId = uploadCarryoverConversationIdRef.current;
+    uploadCarryoverConversationIdRef.current = null;
+    if (prevId === null && uploadCarryoverId !== null && conversationId === uploadCarryoverId) {
+      draftsRef.current.delete(null);
+      prevDraftConversationIdRef.current = conversationId;
+      return;
+    }
     // 会话已删除（含删除活跃会话触发的 →null 切换）不保存其草稿，防已删会话草稿残留
     const prevStillExists = prevId === null || conversations.some((c) => c.id === prevId);
     if (prevStillExists) {
