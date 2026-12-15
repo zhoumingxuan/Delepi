@@ -14,7 +14,7 @@
 
 import OpenAI from 'openai';
 import { v4 as uuidv4 } from 'uuid';
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
@@ -74,7 +74,6 @@ import {
 } from './running-assistant-message-map';
 import {
   beginExecutorTaskRecord,
-  clearExecutorTaskRecords,
   registerTaskStopController,
   unregisterTaskStopController,
 } from '../executor-agent/executor-task-record-store';
@@ -393,19 +392,6 @@ function loadHistoryMessages(
   conversationId: string,
 ): StoredMessageRecord[] {
   return listStoredMessages(conversationId);
-}
-
-async function resetConversationTasksDir(conversationId: string): Promise<void> {
-  // 任务记录会话重置时机与 tasks 目录完全相同（轮末唯一调用点）；
-  //   文件清理失败可吞错，内存清理必须无条件执行；终态记录保留至此刻（供完成后回看）；幂等
-  clearExecutorTaskRecords(conversationId);
-  try {
-    const tasksDir = path.join(resolveConversationDir(conversationId), 'tasks');
-    await rm(tasksDir, { recursive: true, force: true });
-    await mkdir(tasksDir, { recursive: true });
-  } catch {
-    // 清理临时任务目录失败不影响当前对话结果。
-  }
 }
 
 /**
@@ -832,12 +818,10 @@ export async function runMainAgent(
 
 // 分时机落库：assistant 行幂等演进状态（同一 assistantMessageId 在库中
   //   始终至多一行）——assistantPersistSeq 首次落库取号后钉死（防收尾轮覆盖漂移）、
-  //   assistantRowPersisted 行存在标志、assistantPersistedAt 首次 createdAt（覆盖写时回传防漂移）；
-  //   apiErrorHit：本轮委派任务 API 报错命中标志（轮末 tasks 重置豁免判定依据）。
+  //   assistantRowPersisted 行存在标志、assistantPersistedAt 首次 createdAt（覆盖写时回传防漂移）。
   let assistantPersistSeq: number | null = null;
   let assistantRowPersisted = false;
   let assistantPersistedAt: string | undefined;
-  let apiErrorHit = false;
 
   const schedulePostProcessing = (includeTitleGeneration: boolean): void => {
     void (async () => {
@@ -1432,13 +1416,6 @@ export async function runMainAgent(
           // catch 内中止不上抛中止错误——中止与非中止失败统一走下方失败消息化路径
           //   （不 throw——单个任务失败不阻塞其他任务）
 
-// API 报错保留现场：委派任务 API 报错命中标记（isModelApiAbortError
-          //   覆盖 model-retry 重试耗尽与不可重试致命错误两类 ModelApiAbortError）——轮末重置
-          //   豁免判定依据。
-          if (isModelApiAbortError(error)) {
-            apiErrorHit = true;
-          }
-
           const failureResult = buildDelegatedTaskFailureResult(
             error,
             Boolean(taskStopController.signal.aborted),
@@ -1872,16 +1849,6 @@ export async function runMainAgent(
     messageId: assistantMessageId,
     durationMs,
   });
-
-  // 
-  // 再统一清理整个 tasks/ 目录并重建，便于同一轮后续委派任务通过路径读取前序任务临时文件。
-// API 报错保留现场：本轮命中委派任务 API 报错
-  //   （apiErrorHit）时豁免 resetConversationTasksDir——内存任务记录与磁盘 tasks 目录均保留，
-  //   保证报错轮 execution_log_path 指向的任务现场与终态任务记录回看窗口持续有效；下一次无
-  //   API 报错的轮末照常统一清理（豁免仅当轮生效；conv:delete 仍无条件清理，无泄漏死角）。
-  if (!apiErrorHit) {
-    await resetConversationTasksDir(conversationId);
-  }
 
   // 12. 对话后处理：标题生成和上下文压缩均异步非阻塞
   schedulePostProcessing(true);
