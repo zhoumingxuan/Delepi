@@ -33,6 +33,7 @@ export const BUILTIN_TOOL_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   send_email: '发送邮件',
   authoritative_brief_write: '权威简报写入',
   authoritative_brief_read: '权威简报读取',
+  write_task_log: '写入任务日志',
 };
 
 /** 解析工具显示名：toolSummaries 命中优先 → 内置中文映射 → 原始工具名 */

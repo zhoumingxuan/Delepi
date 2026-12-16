@@ -59,6 +59,7 @@ export const EXECUTOR_TOOL_PROGRESS_NAMES: Record<string, string> = {
   query_skill: '技能查询',
   authoritative_brief_write: '权威简报写入',
   authoritative_brief_read: '权威简报读取',
+  write_task_log: '写入任务日志',
 };
 
 /** 工具进度名解析：EXECUTOR_TOOL_PROGRESS_NAMES[toolName] ?? toolName。 */

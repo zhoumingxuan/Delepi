@@ -8,7 +8,7 @@ import { fsStat } from '@/main/tools/fs-stat';
 import { fsAppendText } from '@/main/tools/fs-append-text';
 import { executorSkillQuery } from '@/main/tools/skill-query';
 import type { ToolRuntimeContext } from '@/main/tools/runtime-context';
-import { authoritativeBriefRead, authoritativeBriefWrite } from './executor-agent';
+import { authoritativeBriefRead, authoritativeBriefWrite, writeTaskLog } from './executor-agent';
 
 function getShellLabel(): string {
     if (process.platform === 'win32') return 'Windows PowerShell';
@@ -130,6 +130,14 @@ function buildSkillQueryDescription(): string {
     `;
 }
 
+function buildWriteTaskLogDescription(): string {
+    return `
+    「写入任务日志」工具
+     - **使用时机**：出现或解除【执行阻塞】、取得【阶段性成果】、得出或推翻【关键结论】时，自主决定是否记录。
+     - **目的**：避免【上下文压缩】遗漏影响后续执行的关键信息。
+    `;
+}
+
 function buildAuthoritativeBriefWriteDescription(): string {
     return `
     「权威简报」写入工具
@@ -157,6 +165,43 @@ function buildAuthoritativeBriefReadDescription(): string {
  * 声明/名单/执行查找统一从 executor-registry.getExecutorToolRegistry() 派生。
  */
 export const EXECUTOR_TOOLS = {
+    write_task_log: {
+        config: {
+            name: 'write_task_log',
+            displayName: '写入任务日志',
+            buildDescription: buildWriteTaskLogDescription(),
+        },
+        parameters: {
+            type: 'object',
+            properties: {
+                progress: {
+                    type: 'number',
+                    minimum: 0,
+                    maximum: 100,
+                    description: '当前任务的【整体执行进度】，取值范围 0~100。',
+                },
+                log_type: {
+                    type: 'string',
+                    enum: ['错误', '警告', '信息'],
+                    description: '日志类型，枚举值，单选。',
+                },
+                content: {
+                    type: 'string',
+                    description: '能独立读懂的简短记录，但不得过度简单，以免遗漏关键信息或者【细微特征】。',
+                },
+                severity: {
+                    type: 'integer',
+                    minimum: 3,
+                    maximum: 10,
+                    description: '日志内容对【后续执行】的关键程度，取值范围 3~10，数值越大越关键。',
+                },
+            },
+            required: ['progress', 'log_type', 'content', 'severity'],
+            additionalProperties: false,
+        },
+        execute: (input: unknown, context: ToolRuntimeContext) =>
+            writeTaskLog(input, context),
+    },
     authoritative_brief_write: {
         config: {
             name: 'authoritative_brief_write',

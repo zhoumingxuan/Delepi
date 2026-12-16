@@ -30,6 +30,7 @@ import { isModelApiAbortError } from '../llm/model-retry';
 import { buildRuntimeAssistantMessage } from './runtime-assistant-message';
 import { buildExecutorSystemPrompt, buildExecutorSystemVerificationMessage, ensureExecutorSystemPromptDirectories } from './executor-system-prompt';
 import { createExecutorContextCompressionRunner } from './executor-context-compression';
+import { TASK_LOG_FILENAME, TASK_LOG_TYPE_VALUES } from './executor-task-log';
 import {
   parseExecutorStructuredPayload,
 } from './executor-structured-payload';
@@ -989,8 +990,7 @@ export async function runDelegatedTask(
     ? options.recordSession.adoptMessages(initialMessages)
     : initialMessages;
 
-// 压缩基准冻结（上下文压缩重建基准）：重建恒以任务最初形态为基准（system 原对象+user 原文）；
-  //   二次压缩不依赖反解重建消息（bg(n-1) 已在压缩入参 slice(2) 范围内被总结覆盖）。
+  // 阈值只统计下标 2 起的增量。摘要读取完整历史，每次重建均从原任务书开始。
   const executorCompressionBase = {
     originalSystemMessage: initialMessages[0],
     originalUserContent: String(initialMessages[1]?.content ?? ''),
@@ -1056,20 +1056,17 @@ export async function runDelegatedTask(
     });
   };
 
-// 上下文压缩 runner（executorContextCompressionThreshold 运行时消费）：
-  //   门禁(''/中止/服务端驻留/未超限)→slice(2)统计→同步压缩→原位重建→notice 全内聚于模块内；
-  //   阈值 getter：改读本次 run 快照（对齐上方 thinkingLevel 快照范式，不直读全局）；
-  //   压缩模型=executorModel 三键（任务内冻结）；无 recordSession 时 notice 跳过、重建照常。
-  const executorCompressionStep = createExecutorContextCompressionRunner({
+  const executorCompression = createExecutorContextCompressionRunner({
     messages: runtimeMessages,
     adapter,
+    finalOutputDir: options.finalOutputDir,
     signal: options.signal,
     readThreshold: () => options.runtimeSettingsSnapshot.executorContextCompressionThreshold,
     modelConfig: options.assistantConfig.executorModel,
     originalSystemMessage: executorCompressionBase.originalSystemMessage,
     originalUserContent: executorCompressionBase.originalUserContent,
     onNotice: (payload) => { options.recordSession?.appendContextCompressionNotice(payload); },
-  }).step;
+  });
 
   let structuredPayload: ExecutorStructuredPayload | null = null;
   const toolCallLogById = new Map<string, ExecutorExecutionLogToolCall>();
@@ -1077,8 +1074,8 @@ export async function runDelegatedTask(
   // 工具调用循环
   while (true) {
 
-// 上下文压缩检查点（每轮唯一插队点：门禁→统计→同步压缩→原位重建→notice；'' 时仅一次阈值纯读即返回）
-    await executorCompressionStep();
+    // 上轮工具均已结束。先更新任务日志和压缩上下文，再投递排队中的新提示。
+    await executorCompression.step();
 
 // 任务级交互消息·安全点二（工具批次结束/循环轮起点）：到达此点必经 Promise.all 汇聚
     //   （并发批次全部结束）+ 全部 role:'tool' 已 push 同步收口，或无工具轮回填
@@ -1183,6 +1180,8 @@ export async function runDelegatedTask(
       invalidToolCallResults.map((item) => [item.id, item]),
     );
 
+    // 同批多条日志按模型调用顺序追加，避免更正记录先于原记录落盘。其他工具仍可并发。
+    let lastLogWrite: Promise<unknown> | undefined;
     for (const toolCall of toolCalls) {
       if (options.signal?.aborted) {
         throw options.signal.reason ?? new Error(ERR_ABORTED);
@@ -1208,13 +1207,15 @@ export async function runDelegatedTask(
         continue;
       }
 
-      const executionThread = executeToolCall(
+      const execute = () => executeToolCall(
         toolCall.function.name,
         toolCall.function.arguments,
         toolCall.id,
         toolContext,
       );
-
+      const isLogWrite = toolCall.function.name === 'write_task_log';
+      const executionThread = isLogWrite && lastLogWrite ? lastLogWrite.then(execute) : execute();
+      if (isLogWrite) lastLogWrite = executionThread;
       threads.push(executionThread);
     }
 
@@ -1246,14 +1247,18 @@ export async function runDelegatedTask(
 
       const logToolCall = toolCallLogById.get(findToolCallEntity.id);
       completeExecutionLogToolCall(logToolCall, execution);
+      const logAppended = execution.success && findToolCallEntity.function.name === 'write_task_log';
       if (!execution.success) {
         executionLog.errors.push(execution.message);
+      } else if (logAppended) {
+        executorCompression.markTaskLogChanged();
       }
 
+      // 日志正文已在调用参数和任务日志中。仅精简模型回执，执行记录保留完整结果。
       runtimeMessages.push({
         role: 'tool',
         tool_call_id: findToolCallEntity.id,
-        content: stringifyToolResult(execution),
+        content: stringifyToolResult(logAppended ? { ...execution, data: undefined } : execution),
       });
     }
   }
@@ -1310,6 +1315,94 @@ export async function runDelegatedTask(
 // 任务级进程台账收网：任务收敛统一清理「running 且非挂起」的存活进程；收网自身永不抛错
     await reapTaskJobList(jobList);
   }
+}
+
+/* ============================================================
+ * 任务日志工具（write_task_log）
+ * ============================================================ */
+
+/**
+ * write_task_log：写入任务日志。
+ * - 每次调用向最终输出目录下的 task_log.jsonl 追加恰好一行 JSON 记录（纯追加，永不覆盖）；
+ * - 入参恰好四个：progress（任务进度 0~100）、log_type（日志类型：错误/警告/信息）、
+ *   content（日志内容）、severity（关键程度：最小 3 最大 10）；
+ * - 每行记录字段（键序固定）：time / progress / log_type / content / severity；
+ * - 文件编码 UTF-8，每行以 \n 结尾。
+ */
+export async function writeTaskLog(
+  input: unknown,
+  context: ToolRuntimeContext,
+): Promise<ToolResult> {
+  const record = isRecord(input) ? input : {};
+  const rawProgress = record['progress'];
+  const logType = normalizeString(record['log_type']);
+  const content = typeof record['content'] === 'string' ? record['content'] : '';
+  const rawSeverity = record['severity'];
+  const finalOutputDir = normalizeString(context?.finalOutputDir);
+
+  if (typeof rawProgress !== 'number' || !Number.isFinite(rawProgress) || rawProgress < 0 || rawProgress > 100) {
+    return buildToolResult({
+      success: false,
+      code: 'WRITE_TASK_LOG_INVALID_PROGRESS',
+      message: `progress 必须为 0~100 的数值，当前值 ${formatParamCurrentValue(record['progress'])}`,
+    });
+  }
+
+  if (!TASK_LOG_TYPE_VALUES.includes(logType)) {
+    return buildToolResult({
+      success: false,
+      code: 'WRITE_TASK_LOG_INVALID_LOG_TYPE',
+      message: `log_type 必须为 错误 / 警告 / 信息 之一，当前值 ${formatParamCurrentValue(record['log_type'])}`,
+    });
+  }
+
+  if (!content.trim()) {
+    return buildToolResult({
+      success: false,
+      code: 'WRITE_TASK_LOG_EMPTY_CONTENT',
+      message: `content 必须为非空字符串，当前值 ${formatParamCurrentValue(record['content'])}`,
+    });
+  }
+
+  if (typeof rawSeverity !== 'number' || !Number.isInteger(rawSeverity) || rawSeverity < 3 || rawSeverity > 10) {
+    return buildToolResult({
+      success: false,
+      code: 'WRITE_TASK_LOG_INVALID_SEVERITY',
+      message: `severity 必须为 3~10 的整数，当前值 ${formatParamCurrentValue(record['severity'])}`,
+    });
+  }
+
+  if (!finalOutputDir) {
+    return buildToolResult({
+      success: false,
+      code: 'WRITE_TASK_LOG_FINAL_OUTPUT_DIR_MISSING',
+      message: '当前工具上下文缺少 finalOutputDir，无法定位最终输出目录',
+    });
+  }
+
+  const logPath = path.resolve(finalOutputDir, TASK_LOG_FILENAME);
+  const row = {
+    time: formatCurrentDateTime(),
+    progress: rawProgress,
+    log_type: logType,
+    content,
+    severity: rawSeverity,
+  };
+  await mkdir(finalOutputDir, { recursive: true });
+  await appendFile(logPath, `${JSON.stringify(row)}\n`, 'utf8');
+
+  return buildToolResult({
+    success: true,
+    code: 'WRITE_TASK_LOG_APPENDED',
+    message: `已向任务日志追加 1 行：${logPath}`,
+    data: {
+      task_log_path: logPath,
+      progress: rawProgress,
+      log_type: logType,
+      content,
+      severity: rawSeverity,
+    },
+  });
 }
 
 /* ============================================================

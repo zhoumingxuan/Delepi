@@ -4,7 +4,6 @@ import {
   TASK_TAGS,
 } from '../../constants';
 import { skillQuery } from '../../tools/skill-query';
-import { listSkillTagsWithConditions } from '../skill-system/skill-registry';
 import { COMMON_WORKFLOW_PROMPT } from './workflow-prompt';
 import { isWatchRuntimeRunning } from '../watch/watch-runtime-flag';
 import { ACTIVE_MEMORY_LIMIT, listActiveMemories, listEnabledTeamMembers } from '../../db';
@@ -285,19 +284,9 @@ export function refreshMainTools(): void {
 }
 
 /**
- * 主智能体系统提示工厂：SYSTEM_PROMPT 主体 + 主智能体技能清单（内置4项+归属main的启用自定义）。
- * 清单与 query_skill enum 同源（listSkillTags），每次构建实时读取，自定义技能变更后无需重启即入下一轮。
+ * 主智能体系统提示工厂：SYSTEM_PROMPT 主体 + 活跃的记忆章节。
  */
 export function buildMainSystemPrompt(): string {
-  const skillEntries = listSkillTagsWithConditions('main');
-  const skillsSection = skillEntries.length
-    ? `
-# 技能清单
-\`\`\`json
-${JSON.stringify(skillEntries)}
-\`\`\`
-`
-    : '';
   const activeMemories = listActiveMemories().map(toMemoryDisplayItem);
   const activeMemorySection = activeMemories.length
     ? `
@@ -308,5 +297,5 @@ ${JSON.stringify(activeMemories)}
 `
     : '';
   const systemPromptBody = buildSystemPromptBody();
-  return `${systemPromptBody}${skillsSection}${activeMemorySection}`;
+  return `${systemPromptBody}${activeMemorySection}`;
 }
