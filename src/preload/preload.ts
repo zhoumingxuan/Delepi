@@ -6,7 +6,7 @@
  */
 
 import { contextBridge, ipcRenderer } from 'electron';
-import { IPC_CHAT, IPC_CONFIG, IPC_CONV, IPC_EXECUTOR, IPC_FILE, IPC_PYTHON, IPC_DIALOG, IPC_SKILLS, IPC_TEAM, IPC_MEMORY, IPC_LOG, IPC_WATCH, IPC_UPDATE } from '@shared/ipc-channels';
+import { IPC_CHAT, IPC_CONFIG, IPC_CONV, IPC_EXECUTOR, IPC_FILE, IPC_SSH, IPC_PYTHON, IPC_DIALOG, IPC_SKILLS, IPC_TEAM, IPC_MEMORY, IPC_LOG, IPC_WATCH, IPC_UPDATE } from '@shared/ipc-channels';
 import { GET_LAST_ACTIVE_CONVERSATION } from '@shared/last-active-conversation';
 import type { ConversationCleanupOptions } from '@shared/types/conversation-cleanup';
 import type {
@@ -40,12 +40,9 @@ const electronAPI = {
      * 主进程内存维护，重启后返回 null → 场景C退化
      */
     getRestoreConversationId: () => ipcRenderer.invoke(GET_LAST_ACTIVE_CONVERSATION),
-/** 重命名对话（主进程先安全关闭在途标题生成再写入；返回带 tags 的会话摘要） */
+/** 重命名对话（主进程先安全关闭在途标题生成再写入；返回会话摘要） */
     rename: (params: { id: string; title: string }) =>
       ipcRenderer.invoke(IPC_CONV.RENAME, params),
-/** 移除对话标签；返回最新 tags */
-    removeTag: (params: { id: string; tag: string }) =>
-      ipcRenderer.invoke(IPC_CONV.TAG_REMOVE, params),
     /** 清理对话：条件预览统计（纯只读，不删数据） */
     cleanupPreview: (params: ConversationCleanupOptions) =>
       ipcRenderer.invoke(IPC_CONV.CLEANUP_PREVIEW, params),
@@ -211,9 +208,17 @@ const electronAPI = {
       message: string;
     }) => ipcRenderer.invoke(IPC_EXECUTOR.SEND_TASK_MESSAGE, params),
   },
+  ssh: {
+    check: (target: import('@shared/project-ssh').ProjectSsh) =>
+      ipcRenderer.invoke(IPC_SSH.CHECK, target),
+    list: (target: import('@shared/project-ssh').ProjectSsh, relative: string) =>
+      ipcRenderer.invoke(IPC_SSH.LIST, target, relative),
+    readText: (target: import('@shared/project-ssh').ProjectSsh, relative: string) =>
+      ipcRenderer.invoke(IPC_SSH.READ_TEXT, target, relative),
+    saveText: (target: import('@shared/project-ssh').ProjectSsh, relative: string, draft: import('@shared/project-ssh').RemoteDraft) =>
+      ipcRenderer.invoke(IPC_SSH.SAVE_TEXT, target, relative, draft),
+  },
   python: {
-    checkProjectSsh: (target: import('@shared/project-ssh').SshTarget) =>
-      ipcRenderer.invoke(IPC_PYTHON.CHECK_PROJECT_SSH, target),
     download: () => ipcRenderer.invoke(IPC_PYTHON.DOWNLOAD),
     selectCustom: () => ipcRenderer.invoke(IPC_PYTHON.SELECT_CUSTOM),
   },

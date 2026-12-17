@@ -67,7 +67,7 @@ export function QuickOpen({ conversations, projects, commands, onSelect, onClose
   for (const item of conversations) {
     if (options.length >= 40) break;
     const label = item.title?.trim() || '未命名对话';
-    const info = [owners.get(item.id), ...(item.tags ?? []), (item.updatedAt || item.createdAt)?.slice(0, 10)]
+    const info = [owners.get(item.id), (item.updatedAt || item.createdAt)?.slice(0, 10)]
       .filter(Boolean).join(' · ');
     if ((label + ' ' + info).toLocaleLowerCase().includes(query)) {
       options.push({ id: item.id, label, info, run: () => onSelect(item.id) });
@@ -80,7 +80,7 @@ export function QuickOpen({ conversations, projects, commands, onSelect, onClose
   };
   return <Modal open onCancel={onClose} footer={null} closable={false} width={580} className="quick-open">
     <Input autoFocus prefix={<SearchOutlined />} variant="borderless" value={text}
-      aria-label="快速查找" placeholder="搜索对话、项目、标签或操作" onChange={e => { setText(e.target.value); setIndex(0); }}
+      aria-label="快速查找" placeholder="搜索对话、项目或操作" onChange={e => { setText(e.target.value); setIndex(0); }}
       onKeyDown={e => {
         if (e.nativeEvent.isComposing || !options.length) return;
         if (e.key === 'Enter') select(index);

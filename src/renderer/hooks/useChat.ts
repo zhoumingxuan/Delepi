@@ -107,8 +107,6 @@ export interface ConversationListItem {
   isRunning: boolean;
   createdAt: string;
   updatedAt: string;
-/** 会话标签（conv:list 聚合返回；可选保证既有消费方向后兼容） */
-  tags?: string[];
 }
 
 /** 新建对话前置检查结果（conv:create-precheck）：全局变量为空时需用户选择方案 */
@@ -849,15 +847,13 @@ const scheduleProjection = useCallback(() => {
   );
 
   // ============================================================
-// 重命名 + 标签（乐观更新 + IPC；electron.d.ts 类型墙用局部断言）
+// 重命名（乐观更新 + IPC；electron.d.ts 类型墙用局部断言）
   // ============================================================
 
   /** conv 组扩展 API（preload 已暴露，electron.d.ts 声明文件在白名单外未同步） */
   const convExtApi = (window.electronAPI?.conversations ?? {}) as Partial<{
     rename: (params: { id: string; title: string }) =>
-      Promise<(ConversationListItem & { tags?: string[] }) | null>;
-    removeTag: (params: { id: string; tag: string }) =>
-      Promise<(ConversationListItem & { tags?: string[] }) | null>;
+      Promise<ConversationListItem | null>;
   }>;
 
   /** 重命名对话：乐观更新标题 + manual 标志（立即丢弃后到的 generated），失败回滚为重拉列表 */
@@ -875,42 +871,13 @@ const scheduleProjection = useCallback(() => {
         const updated = await convExtApi.rename({ id, title: trimmed });
         if (updated) {
           setConversations((prev) =>
-            prev.map((c) => (c.id === id ? { ...c, title: updated.title, tags: updated.tags ?? c.tags } : c)),
+            prev.map((c) => (c.id === id ? { ...c, title: updated.title } : c)),
           );
         }
         return true;
       } catch (err) {
         console.error('[useChat] 重命名对话失败:', err);
         manualRenamedConversationIdsRef.current.delete(id);
-        await loadConversations();
-        return false;
-      }
-    },
-    [loadConversations],
-  );
-
-  /** 移除标签：乐观移除，失败回滚为重拉列表 */
-  const removeConversationTag = useCallback(
-    async (id: string, tag: string): Promise<boolean> => {
-      const trimmed = tag.trim();
-      if (!trimmed || !convExtApi.removeTag) {
-        return false;
-      }
-      setConversations((prev) =>
-        prev.map((c) =>
-          c.id === id ? { ...c, tags: (c.tags ?? []).filter((t) => t !== trimmed) } : c,
-        ),
-      );
-      try {
-        const updated = await convExtApi.removeTag({ id, tag: trimmed });
-        if (updated) {
-          setConversations((prev) =>
-            prev.map((c) => (c.id === id ? { ...c, tags: updated.tags ?? c.tags } : c)),
-          );
-        }
-        return true;
-      } catch (err) {
-        console.error('[useChat] 移除标签失败:', err);
         await loadConversations();
         return false;
       }
@@ -1241,6 +1208,7 @@ const scheduleProjection = useCallback(() => {
       text: string,
       attachments: SendAttachment[] = [],
       targetConversationId?: string | null,
+      executionTarget?: import('@shared/project-ssh').ExecutionTarget,
     ): Promise<boolean> => {
       const trimmed = text.trim();
       // ============================================================
@@ -1353,6 +1321,7 @@ const scheduleProjection = useCallback(() => {
         // 只传 storageKey 元数据，主进程从磁盘读取已上传文件
         if (window.electronAPI && convId) {
           await window.electronAPI.chat.send({
+            executionTarget,
             conversationId: convId,
             message: trimmed,
             assistantMessageId: assistantMsgId,
@@ -2281,9 +2250,7 @@ const scheduleProjection = useCallback(() => {
     /** 清理对话（会话批量清理） */
     cleanupConversations,
     switchConversation,
-/** 重命名 / 标签管理（乐观更新 + conv:rename / conv:tag-* IPC） */
     renameConversation,
-    removeConversationTag,
     /** 守卫 + 状态相关 */
     /** 守卫 2：是否在等待对话发送结果 */
     /** 守卫 3 helper：当前活跃会话是否在发送中 */

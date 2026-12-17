@@ -26,26 +26,27 @@ export function ProjectEditor({ initial, onSave, onCancel }: Props) {
 
   function change(fields: Partial<ProjectSsh>) {
     revision.current++;
+    setTesting(false);
     setStatus(undefined);
     setRemote(old => ({ ...old, ...fields }));
   }
 
   async function test() {
-    if (!target || testing) return;
+    if (!ssh || testing) return;
     const version = ++revision.current;
     setTesting(true);
     setStatus(undefined);
     try {
-      const result = await window.electronAPI.python.checkProjectSsh(target);
+      const result = await window.electronAPI.ssh.check(ssh);
       if (revision.current === version) setStatus(result);
     } catch {
       if (revision.current === version) setStatus('failed');
     } finally {
-      setTesting(false);
+      if (revision.current === version) setTesting(false);
     }
   }
 
-  return <Modal open title={initial.id ? '编辑项目' : '新建项目'} onCancel={onCancel}
+  return <Modal open centered title={initial.id ? '编辑项目' : '新建项目'} onCancel={onCancel}
     okText={initial.id ? '保存' : '创建'} cancelText="取消"
     okButtonProps={{ disabled: !valid }} onOk={() => {
       if (valid) onSave({ id: initial.id, name: name.trim(), path: path.trim(), ssh });
@@ -72,13 +73,13 @@ export function ProjectEditor({ initial, onSave, onCancel }: Props) {
         {remote.host && remote.username && !target && <small role="alert">请分开填写主机、端口和用户名，不要输入密码或连接串。</small>}
         {target && !ssh && <small role="alert">远程目录请以 / 或 ~ 开头。</small>}
         <div className="project-ssh-test">
-          <Button disabled={!target} loading={testing} onClick={test}>测试连接</Button>
+          <Button disabled={!ssh} loading={testing} onClick={test}>测试连接</Button>
           <span role="status" data-ok={status === 'connected'} data-error={!!status && status !== 'connected'}>
-            {status ? sshStatus[status] : '内置 Python · 使用本机 SSH 密钥或代理'}
+            {testing ? '正在检查登录和目录访问…' : status ? sshStatus[status] : '使用本机 SSH 密钥或代理'}
           </span>
         </div>
       </>}
-      <span>{enabled ? '保存不会连接服务器。点击「引用 SSH」才会把连接信息放入草稿。'
+      <span>{enabled ? '保存后，在对话中选择本机或 SSH 执行。'
         : '路径可手动插入草稿，交付位置保持不变。'}</span>
     </div>
   </Modal>;

@@ -609,7 +609,7 @@ export function MemoryManagementTab(): ReactElement {
         </Flex>
       </div>
       <Flex justify="space-between" align="center">
-        <Typography.Text type="secondary">主智能体 · 全部对话共享</Typography.Text>
+        <Typography.Text type="secondary">主智能体 · 按适用条件复用</Typography.Text>
         <Typography.Text type="secondary">{hasActiveFilters ? '匹配 ' : '共 '}{total} 条记忆</Typography.Text>
       </Flex>
       <Table<MemoryRecordView>
@@ -808,7 +808,7 @@ export function MemoryManagementTab(): ReactElement {
           <Flex align="flex-start" gap={6}>
             <InfoCircleOutlined style={{ color: token.colorInfoText, marginTop: 3 }} />
             <Typography.Text type="secondary" style={{ fontSize: 12, lineHeight: 1.6 }}>
-              记忆ID由系统批量预分配，同批新建记忆之间无法互相关联；需要互相关联时请分两次提交：先录入被关联方，再用返回的记忆ID建立关联。
+              只能关联已保存的记忆。同批录入需要相互关联时，请分两次提交。
             </Typography.Text>
           </Flex>
           <Form<MemoryRecordFormValues>
@@ -897,7 +897,7 @@ export function MemoryManagementTab(): ReactElement {
                           style={{ marginBottom: 8 }}
                         >
                           <Input
-                            placeholder="写明该记忆适用的场景"
+                            placeholder="写明适用场景和环境，未注明环境时默认本机"
                             showCount
                             maxLength={APPLICABLE_SCENES_MAX_LENGTH}
                           />

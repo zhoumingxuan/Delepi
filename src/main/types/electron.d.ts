@@ -95,8 +95,16 @@ export interface ElectronAPI {
       sinceSeq?: number;
     }) => Promise<import('@shared/types/executor-record').ExecutorTaskRecordQueryResult>;
   };
+  ssh: {
+    list: (target: import('@shared/project-ssh').ProjectSsh, relative: string) =>
+      Promise<import('@shared/project-ssh').RemoteListing>;
+    readText: (target: import('@shared/project-ssh').ProjectSsh, relative: string) =>
+      Promise<import('@shared/project-ssh').RemoteReadResult>;
+    saveText: (target: import('@shared/project-ssh').ProjectSsh, relative: string, draft: import('@shared/project-ssh').RemoteDraft) =>
+      Promise<import('@shared/project-ssh').RemoteSaveResult>;
+    check: (target: import('@shared/project-ssh').ProjectSsh) => Promise<import('@shared/project-ssh').SshStatus>;
+  };
   python: {
-    checkProjectSsh: (target: import('@shared/project-ssh').SshTarget) => Promise<import('@shared/project-ssh').SshStatus>;
     /** 下载/安装 Python */
     download: () => Promise<void>;
     /** 选择自定义 Python 解释器路径 */

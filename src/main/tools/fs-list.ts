@@ -1,8 +1,6 @@
-import { readdir, stat } from 'node:fs/promises';
-import path from 'node:path';
+import { fileTool } from './file-system';
 
-import { type ToolRuntimeContext } from './runtime-context';
-import { buildToolResult, truncateFsResultJson, type ToolResult } from './result';
+import { buildToolResult, truncateFsResultJson } from './result';
 import { ensureErrorMessage } from '../utils/index';
 import {
   ERR_ABORTED,
@@ -22,7 +20,7 @@ type FsListEntry = {
   name: string;
   type: 'file' | 'dir';
   size_bytes: number | null;
-  mtime: string;
+  mtime: string | null;
 };
 
 /** 解析 depth：未传/null/空串 → undefined（默认 0）；0-3 整数 → 该值；其余 → null（非法） */
@@ -58,12 +56,9 @@ function compareByCodePoint(a: string, b: string): number {
  * - entries 每项固定 5 字段：path/name/type/size_bytes/mtime，按 path 的 codePoint 升序排序；
  * - 无法访问的条目记入 skipped_paths（relativePath: 错误信息）并跳过，不中断整体列举；
  * - 结果 JSON 序列化后超过 MAX_OUTPUT_LENGTH(16384) 字符时，仅保留前 16384 字符并标注截断。
- * 纯 Node fs 只读；仅支持本地文件系统。
  */
-export async function fsList(
-  input: unknown,
-  context: ToolRuntimeContext,
-): Promise<ToolResult> {
+export const fsList = fileTool(async (input, context, fs) => {
+  const { path, stat, readdir } = fs;
   const resolvedInput =
     input && typeof input === 'object' ? (input as FsListInput) : {};
 
@@ -86,7 +81,7 @@ export async function fsList(
     });
   }
 
-  const directory = path.resolve(directoryRaw);
+  const directory = fs.resolve(directoryRaw);
 
   try {
     const dirStat = await stat(directory);
@@ -136,7 +131,7 @@ export async function fsList(
       throw new Error(ERR_ABORTED);
     }
 
-    const dirents = await readdir(dir, { withFileTypes: true });
+    const dirents = await readdir(dir);
 
     for (const entry of dirents) {
       if (context.signal?.aborted) {
@@ -147,14 +142,14 @@ export async function fsList(
       const isDirectory = entry.isDirectory();
 
       try {
-        const entryStat = await stat(full);
+        const entryStat = entry.stats ?? await stat(full);
 
         entries.push({
           path: full,
           name: entry.name,
           type: isDirectory ? 'dir' : 'file',
           size_bytes: isDirectory ? null : entryStat.size,
-          mtime: entryStat.mtime.toISOString(),
+          mtime: entryStat.mtime?.toISOString() ?? null,
         });
       } catch (error) {
         skippedPaths.push(`${toRelative(full)}: ${ensureErrorMessage(error)}`);
@@ -218,4 +213,4 @@ export async function fsList(
       },
     }),
   );
-}
+});

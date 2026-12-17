@@ -96,8 +96,6 @@ export const IPC_CONV = {
   UPDATED: 'conv:updated',
   /** 重命名对话（渲染→主，invoke）：先安全关闭在途标题生成，再写入自定义标题（不动 updated_at/is_running） */
   RENAME: 'conv:rename',
-  /** 移除对话标签（渲染→主，invoke） */
-  TAG_REMOVE: 'conv:tag-remove',
 
   /** 批量清理（清理对话）：条件预览统计（渲染→主，invoke；纯只读不删数据） */
   CLEANUP_PREVIEW: 'conv:cleanup-preview',
@@ -196,13 +194,16 @@ export const IPC_FILE = {
 } as const;
 
 
+export const IPC_SSH = {
+  CHECK: 'ssh:check', LIST: 'ssh:list', READ_TEXT: 'ssh:read-text', SAVE_TEXT: 'ssh:save-text',
+} as const;
+
 // --- Python 内置环境 IPC 通道 ---
 export const IPC_PYTHON = {
   /** 下载/安装 Python（渲染→主，invoke） */
   DOWNLOAD: 'python:download',
   /** 选择自定义 Python 解释器路径（渲染→主，invoke） */
   SELECT_CUSTOM: 'python:select-custom',
-  CHECK_PROJECT_SSH: 'python:check-project-ssh',
 } as const;
 
 

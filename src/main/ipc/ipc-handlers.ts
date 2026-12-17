@@ -12,7 +12,7 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { mkdirSync, appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { IPC_CHAT, IPC_CONFIG, IPC_CONV, IPC_EXECUTOR, IPC_FILE, IPC_PYTHON, IPC_DIALOG, IPC_SKILLS, IPC_TEAM, IPC_MEMORY, IPC_LOG, IPC_WATCH, IPC_UPDATE } from '@shared/ipc-channels';
+import { IPC_CHAT, IPC_CONFIG, IPC_CONV, IPC_EXECUTOR, IPC_FILE, IPC_SSH, IPC_PYTHON, IPC_DIALOG, IPC_SKILLS, IPC_TEAM, IPC_MEMORY, IPC_LOG, IPC_WATCH, IPC_UPDATE } from '@shared/ipc-channels';
 import { GET_LAST_ACTIVE_CONVERSATION } from '@shared/last-active-conversation';
 import type {
   ChatSendFileInput,
@@ -89,7 +89,10 @@ import {
   type NewConversationCreatePrecheck,
 } from '../modules/config/conversation-model-profile';
 import { pythonManager, type SystemPythonInfo } from '../modules/python';
-import { checkProjectSsh } from '../modules/python/project-ssh';
+import { snapshotTarget } from '../../shared/project-ssh';
+import { checkProjectSsh } from '../modules/ssh/client';
+import { listProjectDirectory } from '../modules/ssh/directory';
+import { readProjectText, saveProjectText } from '../modules/ssh/remote-text';
 
 import {
   getWatchStatus,
@@ -111,8 +114,6 @@ import {
   listConversations,
   listRendererMessages,
   listSettings,
-  listTags,
-  removeTag,
   renameConversationTitle,
   saveSetting,
   setConversationRunning,
@@ -421,6 +422,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
    */
   ipcMain.handle(IPC_CHAT.SEND, async (_event, params: ChatSendParams): Promise<ChatSendResult> => {
     const conversationId = params.conversationId;
+    const executionTarget = snapshotTarget(params.executionTarget);
 
     // 并发控制：
     //   如果会话正在运行中，拒绝新的 send 请求（返回 CONVERSATION_RUNNING 错误）
@@ -473,6 +475,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
 
       // 启动主智能体
       const result = await runMainAgent({
+        executionTarget,
         conversationId,
         userMessage: params.message,
         modelConfig: {
@@ -1787,8 +1790,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   // 对话管理处理器
   // ================================================================
 
-// listConversations 已聚合 conversation_tags（既有五字段不动，叠加 tags 字段）
-  ipcMain.handle(IPC_CONV.LIST, async (): Promise<Array<ConversationListItem & { tags: string[] }>> => {
+  ipcMain.handle(IPC_CONV.LIST, async (): Promise<ConversationListItem[]> => {
     return listConversations();
   });
 
@@ -1848,12 +1850,10 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   );
 
   // ================================================================
-  // 对话重命名 + 标签（自定义标题安全关闭 / conversation_tags）
+  // 对话重命名
   // ================================================================
 
   type ConvRenameParams = { id: string; title: string };
-  type ConvTagParams = { id: string; tag: string };
-  type ConvWithTags = ConversationListItem & { tags: string[] };
 
   /**
    * conv:rename — 自定义标题写入（安全关闭在途标题生成三保险的第一环）
@@ -1861,7 +1861,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
    * ② renameConversationTitle：写库（不更新 updated_at、不改 is_running —— 规划 A3-5）
    * ③ emitConversationUpdated + chat:title(source=manual)：前端无条件更新并建立 manual 标志
    */
-  ipcMain.handle(IPC_CONV.RENAME, async (_event, params: ConvRenameParams): Promise<ConvWithTags | null> => {
+  ipcMain.handle(IPC_CONV.RENAME, async (_event, params: ConvRenameParams): Promise<ConversationListItem | null> => {
     if (!params?.id || typeof params.title !== 'string') {
       throw new Error('重命名参数无效');
     }
@@ -1880,7 +1880,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     if (!conversation) {
       return null;
     }
-    const payload: ConvWithTags = { ...conversation, tags: listTags(params.id) };
+    const payload = conversation;
     emitConversationUpdated(mainWindow, payload);
     const titlePayload = {
       conversationId: params.id,
@@ -1888,22 +1888,6 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
       source: 'manual' as const,
     };
     eventBus.emit(MAIN_AGENT_TITLE_EVENT, titlePayload);
-    return payload;
-  });
-
-  /** conv:tag-remove — 移除标签 */
-  ipcMain.handle(IPC_CONV.TAG_REMOVE, async (_event, params: ConvTagParams): Promise<ConvWithTags | null> => {
-    const tag = (params?.tag ?? '').trim();
-    if (!params?.id || !tag) {
-      throw new Error('标签参数无效');
-    }
-    removeTag(params.id, tag);
-    const conversation = getConversationById(params.id);
-    if (!conversation) {
-      return null;
-    }
-    const payload: ConvWithTags = { ...conversation, tags: listTags(params.id) };
-    emitConversationUpdated(mainWindow, payload);
     return payload;
   });
 
@@ -2304,12 +2288,27 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   );
 
   // ================================================================
-  // Python 环境处理器
+  // SSH 连接测试与 Python 环境处理器
   // ================================================================
 
-  ipcMain.handle(IPC_PYTHON.CHECK_PROJECT_SSH, (event, target: unknown) => {
+  ipcMain.handle(IPC_SSH.CHECK, (event, target: unknown) => {
     if (event.senderFrame !== mainWindow.webContents.mainFrame) return 'failed';
-    return checkProjectSsh(pythonManager.getPythonExePath(), target);
+    return checkProjectSsh(target);
+  });
+
+  ipcMain.handle(IPC_SSH.LIST, (event, target: unknown, relative: unknown) => {
+    if (event.senderFrame !== mainWindow.webContents.mainFrame) return { error: '无法访问远端目录' };
+    return listProjectDirectory(target, relative);
+  });
+
+  ipcMain.handle(IPC_SSH.READ_TEXT, (event, target: unknown, relative: unknown) => {
+    if (event.senderFrame !== mainWindow.webContents.mainFrame) return { error: '无法打开文件' };
+    return readProjectText(target, relative);
+  });
+
+  ipcMain.handle(IPC_SSH.SAVE_TEXT, (event, target: unknown, relative: unknown, draft: unknown) => {
+    if (event.senderFrame !== mainWindow.webContents.mainFrame) return { error: '无法保存文件' };
+    return saveProjectText(target, relative, draft);
   });
 
   ipcMain.handle(IPC_PYTHON.SELECT_CUSTOM, async (): Promise<SystemPythonInfo> => {

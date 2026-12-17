@@ -4,10 +4,11 @@ import type {
   ClipboardEvent as ReactClipboardEvent,
 } from 'react';
 import { memo, useState, useCallback, useEffect, useImperativeHandle, useRef } from 'react';
-import { Button, Input, Modal, Upload, type UploadProps } from 'antd';
+import { Button, Dropdown, Input, Modal, Upload, type UploadProps } from 'antd';
 import { PaperClipOutlined, CloseOutlined, FileOutlined, ArrowUpOutlined, FolderOpenOutlined,
-  CodeOutlined, CoffeeOutlined, FileWordOutlined } from '@ant-design/icons';
-import { sshReference, type ProjectSsh } from '@shared/project-ssh';
+  DownOutlined, CodeOutlined, CoffeeOutlined, FileWordOutlined } from '@ant-design/icons';
+import { localTarget, targetKey, targetLabel } from '@shared/project-ssh';
+import type { useExecutionTarget } from '../hooks/useExecutionTarget';
 import { fileKind } from '../lib/workspace-files';
 import { useFileViewer } from './FileViewer';
 import { LocalPathInput } from './LocalPathInput';
@@ -45,7 +46,9 @@ interface SenderBoxProps {
   welcome: boolean;
   conversationId: string | null;
   projectPath: string;
-  projectSsh?: ProjectSsh;
+  directoryOpen: boolean;
+  onToggleDirectory: () => void;
+  execution: ReturnType<typeof useExecutionTarget>;
   showCancel?: boolean | undefined;
   /** ：提交被拦截时的反馈回调（组件内 300ms 节流，避免高频提示） */
   onBlocked?: ((reason: 'locked' | 'empty') => void) | undefined;
@@ -79,7 +82,7 @@ export const SenderBox = memo(function SenderBox({
   onChange,
   onSend,
   onCancel,
-  ref, welcome, conversationId, projectPath, projectSsh,
+  ref, welcome, conversationId, projectPath, execution, directoryOpen, onToggleDirectory,
   showCancel = false,
   onBlocked,
   canSend = false,
@@ -210,12 +213,15 @@ export const SenderBox = memo(function SenderBox({
     requestAnimationFrame(() => textRef.current?.focus({ cursor: 'end' }));
   };
   useImperativeHandle(ref, () => ({ append: insert }));
-  const sshText = projectSsh && sshReference(projectSsh);
+  const { target, remote, stale, select } = execution;
+  const remoteLabel = remote && targetLabel(targetKey(remote));
+  const ssh = target?.kind === 'ssh' ? target.ssh : undefined;
+  const runningTarget = showCancel && execution.saved ? targetLabel(execution.saved) : undefined;
   const suggestions = suggestedDrafts(pendingFiles.map(f => f.file.name));
   const saving = pendingFiles.some(f => f.uploadStatus === 'saving');
   const sendable = canSend && (!!value.trim() || pendingFiles.some(f => f.uploadStatus === 'ready'));
   const hint = showCancel ? '停止当前对话的执行' : saving ? '正在保存附件' :
-    sendable ? '发送 (Enter)' : '输入内容或添加可用附件后发送';
+    !target ? '请选择执行环境' : sendable ? '发送 (Enter)' : '输入内容或添加可用附件后发送';
 
   return (
     <div className={welcome ? 'start-workspace' : 'reply-workspace'}>
@@ -251,15 +257,27 @@ export const SenderBox = memo(function SenderBox({
           <div className="compose-bar">
             <Upload {...uploadProps} disabled={showCancel}>
               <Button type="text" aria-label="添加文件" icon={<PaperClipOutlined />} disabled={showCancel}
-                title={showCancel ? '执行结束后可添加附件' : '添加文件，也可拖放或粘贴'}>添加文件</Button>
+                title={showCancel ? '执行结束后可添加附件' : target?.kind === 'ssh' ? '附件保存在本机，不自动上传到远端' : '添加文件，也可拖放或粘贴'}>添加文件</Button>
             </Upload>
-            <Button type="text" aria-label="插入路径" icon={<FolderOpenOutlined />} onClick={() => setPath(projectPath)}>插入路径</Button>
-            {sshText && !value.includes(sshText) &&
-              <Button className="insert-project" type="text" title={sshText}
-                onClick={() => insert(sshText)}>引用 SSH</Button>}
-            {!sshText && projectPath && !value.split('\n').includes(projectPath) &&
-              <Button className="insert-project" type="text" title={'插入 ' + projectPath}
-                onClick={() => insert(projectPath)}>引用项目目录</Button>}
+            <Button type="text" aria-label="插入路径" icon={<FolderOpenOutlined />} onClick={() => setPath(projectPath)}>{ssh ? '本机路径' : '插入路径'}</Button>
+            {(remote || stale) && <Dropdown disabled={showCancel} trigger={['click']} menu={{
+              selectable: true, selectedKeys: target ? [target.kind] : [],
+              items: [{ key: 'local', label: '本机' }, ...(remote ? [{ key: 'ssh',
+                label: <span className="ssh-menu-label">{remoteLabel}</span> }] : [])],
+              onClick: ({ key }) => { if (!showCancel && key === 'local') select(localTarget);
+                else if (!showCancel && key === 'ssh' && remote) select(remote);
+                requestAnimationFrame(() => textRef.current?.focus());
+              },
+            }}>
+              <Button type="text" className="execution-target" aria-label="执行环境" disabled={showCancel}
+                title={runningTarget ?? (stale ? '原目标已更改，请重新选择' : ssh ? remoteLabel : target ? '本机' : '选择执行环境')}>
+                <span>{runningTarget ?? (ssh ? `SSH · ${ssh.username}@${ssh.host}` : target ? '本机' : stale ? '重选环境' : '选择环境')}</span><DownOutlined />
+              </Button>
+            </Dropdown>}
+            {ssh ? <Button type="text" aria-pressed={directoryOpen} onClick={onToggleDirectory}>远端目录</Button>
+              : target && projectPath && !value.split('\n').includes(projectPath) &&
+                <Button className="insert-project" type="text" title={`插入本机目录 ${projectPath}`}
+                  onClick={() => insert(projectPath)}>引用项目目录</Button>}
             <span className="compose-tip">{saving ? '正在保存附件' : 'Shift + Enter 换行'}</span>
             <Button className="send-action" shape="circle" type="primary" danger={showCancel}
               aria-label={showCancel ? '停止当前对话' : '发送'} title={hint}

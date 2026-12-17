@@ -56,16 +56,6 @@ CREATE TABLE IF NOT EXISTS context_compressions (
 -- 4. 设置表（键值对存储用户可配配置项）
 -- ============================================================================
 -- ============================================================================
--- 5. 对话标签表（方向3：对话列表自定义标签，独立新表零迁移）
--- ============================================================================
-CREATE TABLE IF NOT EXISTS conversation_tags (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    conversation_id TEXT NOT NULL,
-    tag TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-    UNIQUE (conversation_id, tag)
-);
-
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value_json TEXT NOT NULL CHECK (json_valid(value_json)),
@@ -138,7 +128,6 @@ CREATE INDEX IF NOT EXISTS idx_conversations_updated_at ON conversations(updated
 CREATE INDEX IF NOT EXISTS idx_messages_conversation_seq ON messages(conversation_id, seq);
 CREATE INDEX IF NOT EXISTS idx_context_compressions_conversation_max_seq ON context_compressions(conversation_id, max_message_seq DESC);
 CREATE INDEX IF NOT EXISTS idx_context_compressions_conversation_status ON context_compressions(conversation_id, status);
-CREATE INDEX IF NOT EXISTS idx_conversation_tags_conversation ON conversation_tags(conversation_id);
 CREATE INDEX IF NOT EXISTS idx_memories_active ON memories(COALESCE(last_queried_at, created_at) DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_memories_created_at ON memories(created_at);
 CREATE INDEX IF NOT EXISTS idx_memory_relations_related ON memory_relations(related_memory_id);

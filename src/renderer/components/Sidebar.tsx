@@ -1,5 +1,5 @@
 import { memo, useMemo, useState } from 'react';
-import { App, Button, Dropdown, Input, Modal, Tag, Select } from 'antd';
+import { App, Button, Dropdown, Input, Modal, Select } from 'antd';
 import {
   FolderOutlined, FolderAddOutlined, ClearOutlined, DatabaseOutlined, DeleteOutlined, EditOutlined, HddOutlined,
   MessageOutlined, MoreOutlined, PlusOutlined, SearchOutlined, SettingOutlined, TeamOutlined,
@@ -21,7 +21,6 @@ interface SidebarProps {
   onSwitchConversation: (id: string) => void;
   onRemoveConversation: (id: string) => void;
   onRename: (id: string, title: string) => Promise<boolean>;
-  onRemoveTag: (id: string, tag: string) => Promise<boolean>;
   onCleanupClick: () => void;
   onSearch: () => void;
   onSettings: (tab: SettingsTab) => void;
@@ -41,7 +40,7 @@ function groupIndex(date: Date, today: number) {
 
 export const Sidebar = memo(function Sidebar({
   conversations, activeConversationId, onNewChat, onSwitchConversation, onRemoveConversation,
-  onRename, onRemoveTag, onCleanupClick, onSearch, onSettings, workspace,
+  onRename, onCleanupClick, onSearch, onSettings, workspace,
 }: SidebarProps) {
   const { modal, message } = App.useApp();
   const [renameId, setRenameId] = useState('');
@@ -151,12 +150,6 @@ export const Sidebar = memo(function Sidebar({
                   }}>
                     <Button type="text" size="small" className="row-menu" aria-label={name + '的更多操作'} icon={<MoreOutlined />} />
                   </Dropdown>
-                  {!!item.tags?.length && <div className="conversation-tags">
-                    {item.tags.map(tag => <Tag key={tag} closable onClose={event => {
-                      event.preventDefault();
-                      void onRemoveTag(item.id, tag).then(ok => { if (!ok) message.error('未能移除标签'); });
-                    }}>{tag}</Tag>)}
-                  </div>}
                 </div>
               );
             })}

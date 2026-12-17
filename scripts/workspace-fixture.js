@@ -1,10 +1,11 @@
 (() => {
 const date = (i=0) => new Date(Date.now()-i*86400000).toISOString()
-const list = ['排查 Linux 构建报错','项目周报格式调整','检查数据导入逻辑','项目周报格式调整','比较两版合同差异','梳理项目目录','汇总本月销售数据'].map((title,i)=>({id:'c'+i,title,createdAt:date(i),updatedAt:date(i),isRunning:i===2,tags:i===1?['办公']:undefined}))
+const list = ['排查 Linux 构建报错','项目周报格式调整','检查数据导入逻辑','项目周报格式调整','比较两版合同差异','梳理项目目录','汇总本月销售数据'].map((title,i)=>({id:'c'+i,title,createdAt:date(i),updatedAt:date(i),isRunning:i===2}))
 list.push({id:'old',title:'旧版会话',createdAt:'',isRunning:false})
 const now = date()
 const records = {}
-const listeners = {}
+const handlers = {}
+const listeners = new Proxy({}, {get:(_,key)=>data=>handlers[key]?.forEach(fn=>fn(data))})
 window.streamUpdate=()=>{
   listeners['chat:assistant-started']({conversationId:'c6',message:msg('last','assistant','正在汇总')})
   for (let i=0;i<30;i++) listeners['chat:chunk']({conversationId:'c6',delta:'进度'+i+' '})
@@ -42,8 +43,13 @@ window.testSignal=(id,status='running',name='模块'+id)=>{
   window.signal({conversationId:'c2',delegateCallId:id,latestSeq:r.latestSeq,status:r.status})
 }
 window.electronAPI={
+ ssh:{check: async target=>{
+   events.push({ssh: structuredClone(target)})
+   if(window.pauseSsh) return new Promise(resolve=>{window.finishSsh=resolve})
+   return window.sshResult || 'connected'
+ }},
  dialog:{showOpenDialog:async ({properties})=>({canceled:false,filePaths:[properties.includes('openDirectory')?'/home/test/project':'/home/test/demo.md']})},
- on:(key,fn)=>{listeners[key]=fn;return ()=>{}},
+ on:(key,fn)=>{const subs=handlers[key]??=new Set();subs.add(fn);return ()=>subs.delete(fn)},
  conversations:{
   getRestoreConversationId:async()=>null,list:async()=>structuredClone(list), createPrecheck:async()=>({needsProfileSelection:false,profiles}),
   create:async()=>{const item={id:'z'+(++created),title:'新对话',createdAt:now};list.unshift(item);return item},
@@ -67,10 +73,11 @@ window.electronAPI={
  executor:{onRecordSignal:fn=>{window.signal=fn;return ()=>{}},getTaskRecord:async p=>records[p.delegateCallId],
    sendTaskMessage:async p=>{events.push({note:p});return {accepted:true}},stopTask:async p=>{events.push({stop:p});return {stopped:true}}},
  file:{open:async target=>{events.push({open:target});if(target.endsWith('second.docx'))throw Error('missing')},
-   read:async p=>{const b=window.blobs[p.storageKey.slice(4)];return {data:Uint8Array.from(atob(b),x=>x.charCodeAt(0)).buffer,contentType:p.storageKey.endsWith('.webm')?'video/webm':'application/octet-stream'}},
+   read:async p=>{const b=window.blobs[p.storageKey.split('/').pop()];return {data:Uint8Array.from(atob(b),x=>x.charCodeAt(0)).buffer,contentType:p.storageKey.endsWith('.webm')?'video/webm':'application/octet-stream'}},
    upload:async f=>({file:{...f,id:'u1',storageKey:'folder/'+f.name}}),delete:async()=>{}},
  chat:{send:async p=>events.push({send:p}),abort:async id=>events.push({abort:id})}
 }
+window.finishRun=conversationId=>listeners['chat:done']({conversationId})
 window.testData=data
 
 window.electronAPI.memory={

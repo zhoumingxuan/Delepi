@@ -1,15 +1,9 @@
-import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { fileTool, type ToolFileSystem } from './file-system';
 import { createInterface } from 'node:readline';
 import { Transform, type Readable } from 'node:stream';
-import path from 'node:path';
 
 import {
-  type ToolRuntimeContext,
-} from './runtime-context';
-import {
   buildToolResult,
-  type ToolResult,
 } from './result';
 import {
   ensureErrorMessage,
@@ -70,6 +64,7 @@ function toPositiveInteger(value: unknown): number | null {
  *   首行组回即超限不输出任何内容，由主入口直接报错。
  */
 async function readLinesRange(
+  fs: ToolFileSystem,
   filePath: string,
   startLine: number,
   endLine: number | null,
@@ -177,9 +172,12 @@ async function readLinesRange(
         },
       });
 
-      stream = createReadStream(filePath).pipe(converter);
+      const source = fs.createReadStream(filePath);
+      source.on('error', error => converter.destroy(error));
+      converter.on('close', () => source.destroy());
+      stream = source.pipe(converter);
     } else {
-      stream = createReadStream(filePath, {
+      stream = fs.createReadStream(filePath, {
         encoding: encoding === 'utf-8' ? 'utf-8' : 'utf16le',
       });
     }
@@ -187,6 +185,7 @@ async function readLinesRange(
     rl = createInterface({ input: stream });
 
     rl.on('line', (line: string) => {
+      if (settled) return;
       currentLine += 1;
 
       if (currentLine < startLine) {
@@ -252,6 +251,7 @@ async function readLinesRange(
  * utf-16le/utf-16be 必须解码统计（utf-16le 中「上」字符首字节即 0x0A，按字节数会误计行数）。
  */
 async function countFileLines(
+  fs: ToolFileSystem,
   filePath: string,
   encoding: TextEncoding,
   signal?: AbortSignal,
@@ -261,7 +261,7 @@ async function countFileLines(
   let sawChar = false;
   let lastWasNewline = false;
 
-  const stream = createReadStream(filePath, { highWaterMark: CHUNK });
+  const stream = fs.createReadStream(filePath, { highWaterMark: CHUNK });
 
   const abortHandler = () => {
     stream.destroy(new Error('ABORTED'));
@@ -328,12 +328,9 @@ async function countFileLines(
 /**
  * read_file 主入口：
  * 校验（path 必填 + 存在 + isFile）→ start_line/end_line 校验 → encoding（默认 utf-8，不限定枚举）→ 流式读取（已完整读取行组回 content 累计字符超 MAX_OUTPUT_LENGTH 触发截断，触发行不输出；首行组回即超限直接报错）→ 按需统计总行数 → 结果组装。
- * 纯 Node fs 只读，无进程 spawn、无网络、无写操作。
  */
-export async function readFileTool(
-  input: unknown,
-  context: ToolRuntimeContext,
-): Promise<ToolResult> {
+export const readFileTool = fileTool(async (input, context, fs) => {
+  const { path, stat } = fs;
   const resolvedInput =
     input && typeof input === 'object' ? (input as ReadFileInput) : {};
   const filePath = normalizeFilePath(resolvedInput.path);
@@ -347,7 +344,7 @@ export async function readFileTool(
     });
   }
 
-  const resolvedFilePath = path.resolve(filePath);
+  const resolvedFilePath = fs.resolve(filePath);
 
   // 校验：path 不存在 / 不是文件（4.2 校验表②③，对齐 inspect-media.ts L185-201）
   let fileStat;
@@ -431,6 +428,7 @@ export async function readFileTool(
 
   try {
     range = await readLinesRange(
+      fs,
       resolvedFilePath,
       startLine,
       endLine,
@@ -469,7 +467,7 @@ export async function readFileTool(
 
   if (includeTotalLines) {
     try {
-      totalLines = await countFileLines(resolvedFilePath, encoding, context.signal);
+      totalLines = await countFileLines(fs, resolvedFilePath, encoding, context.signal);
     } catch (error) {
       const message = ensureErrorMessage(error);
 
@@ -523,4 +521,4 @@ export async function readFileTool(
     message,
     data,
   });
-}
+});

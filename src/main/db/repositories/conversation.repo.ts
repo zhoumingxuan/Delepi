@@ -8,12 +8,6 @@ import { getDb } from '../sqlite-adapter';
 import { nowIso } from '../helpers';
 import type { ConversationRecord } from '../types';
 
-/**
- * 会话记录 + 聚合标签
- * 向后兼容：既有五字段不动，仅在 listConversations 返回结构上叠加 tags
- */
-export type ConversationWithTags = ConversationRecord & { tags: string[] };
-
 function mapConversationRow(row: {
   id: string;
   title: string;
@@ -30,7 +24,7 @@ function mapConversationRow(row: {
   };
 }
 
-export function listConversations(): ConversationWithTags[] {
+export function listConversations(): ConversationRecord[] {
   const db = getDb();
   const rows = db.prepare(`
     SELECT id, title, is_running, created_at, updated_at
@@ -44,25 +38,7 @@ export function listConversations(): ConversationWithTags[] {
     updated_at: string;
   }>;
 
-// 一次性聚合全部会话标签（conversation_tags 独立新表，内存按会话分组，
-  // 避免逐会话 N+1 查询；既有五字段经 mapConversationRow 保持不动，仅叠加 tags）
-  const tagRows = db.prepare(`
-    SELECT conversation_id, tag FROM conversation_tags ORDER BY id
-  `).all() as Array<{ conversation_id: string; tag: string }>;
-  const tagsByConversation = new Map<string, string[]>();
-  for (const row of tagRows) {
-    const existing = tagsByConversation.get(row.conversation_id);
-    if (existing) {
-      existing.push(row.tag);
-    } else {
-      tagsByConversation.set(row.conversation_id, [row.tag]);
-    }
-  }
-
-  return rows.map((row) => ({
-    ...mapConversationRow(row),
-    tags: tagsByConversation.get(row.id) ?? [],
-  }));
+  return rows.map(mapConversationRow);
 }
 
 export function createConversation(
@@ -170,7 +146,6 @@ export function deleteConversation(conversationId: string): void {
   const db = getDb();
   db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(conversationId);
   db.prepare('DELETE FROM context_compressions WHERE conversation_id = ?').run(conversationId);
-  db.prepare('DELETE FROM conversation_tags WHERE conversation_id = ?').run(conversationId);
   db.prepare('DELETE FROM conversations WHERE id = ?').run(conversationId);
 }
 
@@ -208,28 +183,6 @@ export function updateConversationTitle(conversationId: string, title: string): 
 }
 
 // ============================================================
-// conversation_tags 标签仓储 + 自定义重命名
-// （独立新表，UNIQUE(conversation_id, tag) 约束去重；
-//   标签与重命名均不触碰 updated_at / is_running —— 规划 A3-5）
-// ============================================================
-
-/** 列出会话的全部标签（按写入顺序） */
-export function listTags(conversationId: string): string[] {
-  const db = getDb();
-  const rows = db.prepare(`
-    SELECT tag FROM conversation_tags WHERE conversation_id = ? ORDER BY id
-  `).all(conversationId) as Array<{ tag: string }>;
-  return rows.map((row) => row.tag);
-}
-
-/** 删除标签 */
-export function removeTag(conversationId: string, tag: string): void {
-  const db = getDb();
-  db.prepare(`
-    DELETE FROM conversation_tags WHERE conversation_id = ? AND tag = ?
-  `).run(conversationId, tag);
-}
-
 /**
  * 自定义重命名（conv:rename 专用）
  * 仅更新 title：不更新 updated_at（避免对话被顶到列表顶部）、不改 is_running
@@ -282,7 +235,7 @@ export type GuardedDeleteOutcome = 'deleted' | 'running' | 'missing';
 /**
  * 批量清理专用：会话粒度事务删除
  * - 事务内复查 is_running：覆盖"预览→执行"窗口竞态（执行窗口内开始运行的会话一律跳过）
- * - 子表（messages/context_compressions/conversation_tags）→ 父表（conversations）删除顺序，
+ * - 子表（messages/context_compressions）→ 父表（conversations）删除顺序，
  *   不依赖外键 ON DELETE CASCADE（存量库连接未执行 PRAGMA foreign_keys）
  * - 事务范式对齐 runtime-state.repo.ts resetInterruptedRuntimeState
  * - 不替代既有 deleteConversation（单删链路保持原样）
@@ -304,7 +257,6 @@ export function deleteConversationGuarded(conversationId: string): GuardedDelete
     }
     db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(conversationId);
     db.prepare('DELETE FROM context_compressions WHERE conversation_id = ?').run(conversationId);
-    db.prepare('DELETE FROM conversation_tags WHERE conversation_id = ?').run(conversationId);
     db.prepare('DELETE FROM conversations WHERE id = ?').run(conversationId);
     outcome = 'deleted';
   })();

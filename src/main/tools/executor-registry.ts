@@ -6,6 +6,7 @@ import {
   type ToolRuntimeContext,
 } from './runtime-context';
 import { ensureErrorMessage } from '../utils/index';
+import type { ExecutionTarget } from '../../shared/project-ssh';
 import { EXECUTOR_TOOLS } from '../modules/executor-agent/prompt';
 import { configManager } from '../modules/config/config-manager';
 
@@ -15,7 +16,7 @@ export type ExecutorToolRegistryItem = {
   config: {
     name: string;
     displayName?: string;
-    buildDescription: string;
+    buildDescription: (remote: boolean) => string;
   };
   parameters: ToolSchema;
   execute: (
@@ -29,9 +30,10 @@ export type ExecutorToolRegistryItem = {
  * 声明（getExecutorOpenAITools）、可用名单（getDefaultEnabledExecutorToolNames）、
  * 执行查找（executeToolCall）统一从本视图派生；纯派生无副作用，每次调用重建。
  */
-export function getExecutorToolRegistry(): Record<string, ExecutorToolRegistryItem> {
+export function getExecutorToolRegistry(target?: ExecutionTarget): Record<string, ExecutorToolRegistryItem> {
   const registry: Record<string, ExecutorToolRegistryItem> = {};
   for (const [name, tool] of Object.entries(EXECUTOR_TOOLS)) {
+    if (target?.kind === 'ssh' && name === 'run_shell') continue;
     registry[name] = {
       config: {
         name: tool.config.name,
@@ -67,24 +69,7 @@ export function getDefaultEnabledExecutorToolNames(): string[] {
   return Object.values(getExecutorToolRegistry()).map((item) => item.config.name);
 }
 
-export function resolveExecutorToolNames(requestedNames?: string[]): string[] {
-  if (!requestedNames?.length) {
-    return getDefaultEnabledExecutorToolNames();
-  }
-
-  const registry = getExecutorToolRegistry();
-  const requestedExecutorTools = requestedNames.filter(
-    (name) => Boolean(registry[name]),
-  );
-
-  if (requestedExecutorTools.length) {
-    return requestedExecutorTools;
-  }
-
-  return [];
-}
-
-export function getExecutorOpenAITools(requestedNames?: string[]): Array<{
+export function getExecutorOpenAITools(requestedNames?: string[], target?: ExecutionTarget): Array<{
   type: 'function';
   function: {
     name: string;
@@ -92,29 +77,20 @@ export function getExecutorOpenAITools(requestedNames?: string[]): Array<{
     parameters: ToolSchema;
   };
 }> {
-  const registry = getExecutorToolRegistry();
-  return resolveExecutorToolNames(requestedNames).flatMap((toolName) => {
+  const registry = getExecutorToolRegistry(target);
+  return (requestedNames?.length ? requestedNames : Object.keys(registry)).flatMap((toolName) => {
     const tool = registry[toolName];
 
-    if (!tool) {
-      return [];
-    }
-
+    if (!tool) return [];
     return [{
       type: 'function' as const,
       function: {
         name: tool.config.name,
-        description: tool.config.buildDescription,
+        description: tool.config.buildDescription(target?.kind === 'ssh'),
         parameters: tool.parameters,
       },
     }];
   });
-}
-
-function getAvailableExecutorToolNamesText(): string {
-  return Object.values(getExecutorToolRegistry())
-    .map((item) => item.config.name)
-    .join(', ');
 }
 
 export async function executeToolCall(
@@ -124,7 +100,8 @@ export async function executeToolCall(
   context?: Partial<ToolRuntimeContext>,
 ): Promise<{ id: string; result: ToolResult }> {
   const normalizedToolName = toolName.trim();
-  const availableToolNames = getAvailableExecutorToolNamesText();
+  const registry = getExecutorToolRegistry(context?.executionTarget);
+  const availableToolNames = Object.keys(registry).join(', ');
 
   if (!normalizedToolName) {
     return buildSimpleToolResult({
@@ -134,7 +111,7 @@ export async function executeToolCall(
     }, toolCallId);
   }
 
-  const tool = getExecutorToolRegistry()[normalizedToolName];
+  const tool = registry[normalizedToolName];
 
   if (!tool) {
     return buildSimpleToolResult({

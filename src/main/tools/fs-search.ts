@@ -1,10 +1,7 @@
-import { createReadStream } from 'node:fs';
-import { open, readdir, stat } from 'node:fs/promises';
+import { fileTool, type ToolFileSystem } from './file-system';
 import { createInterface } from 'node:readline';
-import path from 'node:path';
 
-import { type ToolRuntimeContext } from './runtime-context';
-import { buildToolResult, truncateFsResultJson, type ToolResult } from './result';
+import { buildToolResult, truncateFsResultJson } from './result';
 import { normalizeString, ensureErrorMessage } from '../utils/index';
 import {
   ERR_ABORTED,
@@ -149,23 +146,12 @@ function collectLineMatches(
 }
 
 /** 二进制探测：读取文件头 BINARY_PROBE_BYTES 字节，出现 NUL(0x00) 判定为二进制 */
-async function probeBinaryFile(filePath: string): Promise<boolean> {
-  const handle = await open(filePath, 'r');
-
-  try {
-    const probe = Buffer.alloc(BINARY_PROBE_BYTES);
-    const { bytesRead } = await handle.read(probe, 0, BINARY_PROBE_BYTES, 0);
-
-    for (let index = 0; index < bytesRead; index += 1) {
-      if (probe[index] === 0) {
-        return true;
-      }
-    }
-
-    return false;
-  } finally {
-    await handle.close();
+async function probeBinaryFile(fs: ToolFileSystem, filePath: string): Promise<boolean> {
+  const stream = fs.createReadStream(filePath, { end: BINARY_PROBE_BYTES - 1 });
+  for await (const chunk of stream) {
+    if ((chunk as Buffer).includes(0)) return true;
   }
+  return false;
 }
 
 /**
@@ -175,12 +161,13 @@ async function probeBinaryFile(filePath: string): Promise<boolean> {
  *   并以 line_truncated / line_original_length 标记；索引始终基于完整原始行。
  */
 async function collectContentFileMatches(
+  fs: ToolFileSystem,
   filePath: string,
   regexp: RegExp,
   signal?: AbortSignal,
 ): Promise<ContentLineMatch[]> {
   const lineMatches: ContentLineMatch[] = [];
-  const stream = createReadStream(filePath, { encoding: 'utf8' });
+  const stream = fs.createReadStream(filePath, { encoding: 'utf8' });
   const reader = createInterface({ input: stream, crlfDelay: Infinity });
   let lineIndex = 1;
 
@@ -229,12 +216,9 @@ async function collectContentFileMatches(
  * - 单行超过 8192 字符仅输出前 8192 字符摘要，索引仍基于完整行；
  * - 二进制或不可读文件记入 skipped_content_files；不可访问路径记入 skipped_paths；
  * - 结果 JSON 序列化后超过 MAX_OUTPUT_LENGTH(16384) 字符时，仅保留前 16384 字符并标注截断。
- * 纯 Node fs 只读；仅支持本地文件系统。
  */
-export async function fsSearch(
-  input: unknown,
-  context: ToolRuntimeContext,
-): Promise<ToolResult> {
+export const fsSearch = fileTool(async (input, context, fs) => {
+  const { path, stat, readdir } = fs;
   const resolvedInput =
     input && typeof input === 'object' ? (input as FsSearchInput) : {};
 
@@ -273,8 +257,8 @@ export async function fsSearch(
     });
   }
 
-  const directory = directoryRaw ? path.resolve(directoryRaw) : null;
-  const targetFilePath = filePathRaw ? path.resolve(filePathRaw) : null;
+  const directory = directoryRaw ? fs.resolve(directoryRaw) : null;
+  const targetFilePath = filePathRaw ? fs.resolve(filePathRaw) : null;
 
   if (targetFilePath) {
     try {
@@ -380,14 +364,14 @@ export async function fsSearch(
       throw new Error(ERR_ABORTED);
     }
 
-    const entries = await readdir(dir, { withFileTypes: true });
+    const entries = await readdir(dir);
 
     for (const entry of entries) {
       const full = path.join(dir, entry.name);
       const isDirectory = entry.isDirectory();
 
       try {
-        await stat(full);
+        if (!entry.stats) await stat(full);
       } catch (error) {
         skipped.push(`${toDisplayPath(full)}: ${ensureErrorMessage(error)}`);
         continue;
@@ -457,7 +441,7 @@ export async function fsSearch(
     }
 
     try {
-      if (await probeBinaryFile(file.path)) {
+      if (await probeBinaryFile(fs, file.path)) {
         skippedContentFiles.push({
           file_path: file.path,
           reason: 'binary',
@@ -466,6 +450,7 @@ export async function fsSearch(
       }
 
       const lineMatches = await collectContentFileMatches(
+        fs,
         file.path,
         regexp,
         context.signal,
@@ -520,4 +505,4 @@ export async function fsSearch(
       },
     }),
   );
-}
+});

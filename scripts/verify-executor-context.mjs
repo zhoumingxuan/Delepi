@@ -12,8 +12,10 @@ const { outputFiles } = await build({
   stdin: {
     resolveDir: fileURLToPath(new URL('../src/main/modules/executor-agent/', import.meta.url)),
     contents: `
-      export { runDelegatedTask, writeTaskLog } from './executor-agent';
-      export { buildMainSystemPrompt } from '../main-agent/prompt';
+      export { runDelegatedTask, writeTaskLog, authoritativeBriefRead, authoritativeBriefWrite } from './executor-agent';
+      export { getExecutorOpenAITools, executeToolCall } from '../../tools/executor-registry';
+      export { deliverBriefDiff } from './brief-diff';
+      export { buildMainSystemPrompt, MAIN_TOOLS } from '../main-agent/prompt';
       export * from './executor-context-compression';
       export * from './executor-task-log';
       export { fixture } from 'fixture';
@@ -25,14 +27,16 @@ const { outputFiles } = await build({
     setup(builder) {
       builder.onResolve({ filter: /^(fixture|electron|@\/main\/tools\/.*|.*\/(db|openai-client|adapter-factory|role-skills|config-manager|main-agent-message-content))$/ },
         () => ({ path: 'fixture', namespace: 'stub' }));
-      builder.onResolve({ filter: /\/(memory-tools|watch-runtime-flag|skill-query)$/ },
+      builder.onResolve({ filter: /\/(watch-runtime-flag|skill-query|storage-paths)$/ },
         () => ({ path: 'fixture', namespace: 'stub' }));
       builder.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: `
         export const fixture = {};
-        export const listActiveMemories = () => [], listEnabledTeamMembers = () => [];
+        export const resolveMonthlyOutputDir = () => fixture.dir, resolveConversationDir = () => fixture.dir;
+        export const listActiveMemories = () => fixture.memories || [], listEnabledTeamMembers = () => [];
         export const isWatchRuntimeRunning = () => !!fixture.watch;
-        export const buildMainMemoryRecordTool = () => ({}), buildMainMemoryQueryTool = () => ({});
-        export const ACTIVE_MEMORY_LIMIT = 10, skillQuery = () => {}, toMemoryDisplayItem = item => item;
+        export const MEMORY_ERR={}, ACTIVE_MEMORY_LIMIT = 10, skillQuery = () => {};
+        export { unused as deleteMemories, unused as describeMemoryValueType, unused as queryMemoriesByIds,
+          unused as queryMemoriesByTimeRange, unused as recordMemories };
         export const app = { getPath: () => process.cwd() };
         export const configManager = { getSettings: () => ({visionEnabled:false}) };
         export const resolveMemberSkillsDir = () => fixture.dir;
@@ -42,15 +46,19 @@ const { outputFiles } = await build({
         export const warnCodingPlanMismatch = () => {};
         export const getTeamMemberByNickname = () => null;
         export function unused() { throw new Error('unexpected dependency'); }
-        export { unused as runWithPython, unused as runShell, unused as readFileTool, unused as InspectMedia,
-          unused as fsSearch, unused as fsList, unused as fsStat, unused as fsAppendText,
+        function localTool(input,context) {
+          return {success:true,code:'OK',message:'ok',data:{input,runDir:context.runDir}};
+        }
+        export { localTool as runWithPython, unused as runShell, localTool as readFileTool, unused as InspectMedia,
+          unused as fsSearch, localTool as fsList, unused as fsStat, unused as fsAppendText,
           unused as executorSkillQuery, unused as buildMainAgentTextContent };
       ` }));
     },
   }],
 });
 const {
-  fixture, buildMainSystemPrompt, runDelegatedTask, writeTaskLog, readTaskLogBlock, TASK_LOG_FILENAME,
+  getExecutorOpenAITools, executeToolCall, deliverBriefDiff, authoritativeBriefRead, authoritativeBriefWrite,
+  fixture, buildMainSystemPrompt, MAIN_TOOLS, runDelegatedTask, writeTaskLog, readTaskLogBlock, TASK_LOG_FILENAME,
   decideExecutorContextCompression: decide, createExecutorContextCompressionRunner: createRunner,
 } = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
 
@@ -154,7 +162,8 @@ test('连续失败无悬挂通知，恢复后不因历史再次压缩', async ()
   assert.equal(messages.length, 3);
 });
 
-test('执行器连续两次压缩，保留原任务、刷新日志、仅替换旧背景', async t => {
+const ssh = {kind:'ssh',projectId:'task',ssh:{username:'dev',host:'build.example',port:2222,directory:'/work/repo'}};
+for (const mode of ['local', 'ssh']) test(mode + ' 执行器连续两次压缩，保留原任务、环境、日志和简报规则', async t => {
   const dir = await setup(t);
   const turns = [];
   const summaries = [];
@@ -187,8 +196,9 @@ test('执行器连续两次压缩，保留原任务、刷新日志、仅替换�
   const result = await runDelegatedTask({
     conversationId: 'test', assistantConfig: { executorModel: model }, finalOutputDir: dir,
     outputDir: path.join(dir, '交付 目录'),
+    currentUploadedFiles: [{name:'需求.md',absolutePath:path.join(dir,'需求.md')}],
     runtimeSettingsSnapshot: { executorContextCompressionThreshold: '64K', visionEnabled: false },
-    toolContext: { runDir: dir, visionEnabled: false },
+    toolContext: { runDir: dir, visionEnabled: false, executionTarget: mode === 'ssh' ? ssh : undefined },
     rawArguments: JSON.stringify({ task_name:'验证', task_target:'核对进度', task_boundary:['仅测试'],
       delivery_type:'权威简报', delivery_spec:'结论', context:'原始任务' }),
   });
@@ -203,8 +213,33 @@ test('执行器连续两次压缩，保留原任务、刷新日志、仅替换�
   const final = turns.at(-1);
   assert.equal(final.length, 2);
   assert.equal(final[0], turns[0][0]);
-  assert.ok(final[0].content.includes(path.join(dir, '交付 目录')));
-  assert.match(final[0].content, /Unified Diff[\s\S]*\[查看变更\]\(file:\/\/\/[^)]*\.patch\)/);
+  if (mode === 'ssh') {
+    for (const turn of turns) {
+      assert.match(turn[0].content, /差异以 diff 代码块写入【权威简报】/);
+      assert.equal(turn[0].content.split('# 目标环境').length,2);
+      const block = turn[0].content.split('# 目标环境')[1].split('\n# ')[0];
+      for (const field of ['SSH','build.example','2222','dev','/work/repo']) assert.ok(block.includes(field));
+      assert.match(turn[0].content, /\/work\/repo/);
+      assert.match(turn[0].content, /dev/);
+      assert.match(turn[0].content, /2222/);
+      const localHeadings = (content, names) => {
+        for (const name of names) {
+          const line = content.split('\n').find(row => row.trimStart().startsWith('# '+name));
+          assert.match(line ?? '', /【本机环境】.*非【目标环境】/, name);
+        }
+      };
+      localHeadings(turn[0].content,['当前会话目录','扩展技能构建规范','扩展技能维护规则','人员扩展技能库使用说明']);
+      localHeadings(turn[1].content,['当前会话目录','当前用户上传的文件清单']);
+      assert.ok(turn[1].content.includes(path.join(dir,'需求.md')));
+      assert.ok(turn[1].content.includes(dir));
+      assert.doesNotMatch(turn[1].content, /交付 目录/);
+    }
+    assert.doesNotMatch(final[0].content, /补丁存至/);
+  } else {
+    assert.doesNotMatch(final[0].content + final[1].content, /build\.example|# 目标环境|【本机环境】/);
+    assert.ok(final[0].content.includes(path.join(dir, '交付 目录')));
+    assert.match(final[0].content, /Unified Diff[\s\S]*\[查看变更\]\(file:\/\/\/[^)]*\.patch\)/);
+  }
   assert.doesNotMatch(final[1].content, /Unified Diff/);
   assert.ok(final[1].content.startsWith(turns[0][1].content));
   assert.match(final[1].content, /摘要2[\s\S]*初次检查完成[\s\S]*更正检查结果/);
@@ -212,6 +247,94 @@ test('执行器连续两次压缩，保留原任务、刷新日志、仅替换�
   assert.equal(final[1].content.match(/^# 当前任务日志/gm).length, 1);
 });
 
+
+test('SSH 委派沿用会话选择，保留文件工具和 Python，移除 run_shell',async ()=>{
+  const delegate = MAIN_TOOLS.find(t=>t.function.name==='delegate_executor').function.parameters;
+  assert.deepEqual(Object.keys(delegate.properties).sort(), ['context','delivery_spec','delivery_type','member_nickname','task_boundary','task_name','task_target']);
+  const tools = getExecutorOpenAITools(undefined,ssh).map(t=>t.function);
+  const local = getExecutorOpenAITools().map(t=>t.function);
+  assert.deepEqual(tools.map(t=>[t.name,t.parameters]), local.filter(t=>t.name!=='run_shell').map(t=>[t.name,t.parameters]));
+  const note='已支持对【目标环境】直接操作';
+  const files=['fs_list','fs_stat','fs_search','read_file','fs_append_text'];
+  for (const {name,description} of tools) {
+    const original=local.find(t=>t.name===name).description;
+    assert.ok(!original.includes(note));
+    assert.equal(description,files.includes(name) ? original.trimEnd()+'\n'+note : original);
+    if (files.includes(name)) assert.doesNotMatch(description,/不适配远程|仅限于.*本地/);
+  }
+  const shell=local.find(t=>t.name==='run_shell');
+  assert.deepEqual(getExecutorOpenAITools(['run_shell'],ssh),[]);
+  assert.deepEqual(Object.keys(shell.parameters.properties).sort(),['command','run_dir','suspend','timeout']);
+  const context = {executionTarget:ssh,runDir:'local-dir',visionEnabled:false};
+  const disabled=await executeToolCall('run_shell','{}','shell',context);
+  assert.equal(disabled.result.code,'TOOL_NOT_FOUND');
+  assert.doesNotMatch(disabled.result.message, /可用工具：.*run_shell/);
+  for (const name of ['read_file','fs_list','run_with_python']) {
+    const {result} = await executeToolCall(name,'{"context":{"runDir":"other"}}','1',context);
+    assert.ok(result.success);
+    assert.equal(result.data.runDir,'local-dir');
+  }
+  const { result } = await executeToolCall('inspect_media','{}','2',context);
+  assert.equal(result.code,'TOOL_DISABLED_VISION_OFF');
+  assert.match(buildMainSystemPrompt(ssh),/build.example/);
+});
+
+test('记忆继续按适用条件复用，新旧记录与当前环境同时可见',()=>{
+  const record = MAIN_TOOLS.find(tool=>tool.function.name==='record_memories');
+  const fields = record.function.parameters.properties.memories.items.properties;
+  assert.match(fields.applicable_scenes.description,/写明适用环境，未注明默认为本机/);
+  assert.equal(fields.environment,undefined);
+  fixture.memories = ['旧记忆条件','仅远端开发环境'].map(applicable_scenes=>({applicable_scenes,related_memories:[]}));
+  try {
+    for(const target of [undefined,ssh]){
+      const system = buildMainSystemPrompt(target);
+      assert.doesNotMatch(system,/写明适用环境/);
+      assert.match(system,/旧记忆条件/);
+      assert.match(system,/仅远端开发环境/);
+      if (target) assert.match(system, /# 目标环境[\s\S]*build\.example/);
+      else assert.doesNotMatch(system, /# 目标环境|【执行环境】本机/);
+    }
+  } finally { delete fixture.memories; }
+});
+
+const diffBlock = file=>'~~~diff\n--- a/'+file+'\n+++ b/'+file+'\n@@ -1 +1 @@\n-旧值\n+新值\n~~~';
+test('SSH 差异由简报合并并在本机交付，重复核验仍返回原链接',async t=>{
+  const dir=await setup(t);
+  const context={finalOutputDir:dir,executionTarget:ssh};
+  const chapter_content='核对完成\n'+diffBlock('测试 文件.ts')+'\n'+diffBlock('second.py');
+  assert.ok((await authoritativeBriefWrite({chapter_title:'交付',chapter_content},context)).success);
+  const first=await authoritativeBriefRead({},context);
+  assert.ok(first.success,first.message);
+  const md=first.data.markdown_content;
+  const link=md.match(/\[查看变更\]\((file:[^)]+)\)/);
+  assert.ok(link);
+  assert.equal(md.match(/查看变更/g).length,1);
+  assert.match(md,/核对完成/);
+  assert.doesNotMatch(md,/旧值/);
+  const dest=fileURLToPath(link[1]);
+  assert.equal(path.dirname(dest),dir);
+  const patch=await readFile(dest,'utf8');
+  assert.match(patch,/^-旧值$/m);
+  assert.match(patch,/^\+新值$/m);
+  assert.match(patch,/测试 文件\.ts/);
+  assert.match(patch,/second\.py/);
+  assert.equal((await authoritativeBriefRead({},context)).data.markdown_content,md);
+});
+
+test('无差异、坏块或无法写入时保留原文，本机简报不变',async t=>{
+  const dir=await setup(t);
+  for(const text of ['缺少原文','~~~diff\n非补丁\n~~~',diffBlock('x').replace('@@ -1','@@ -1,9')]){
+    assert.equal(await deliverBriefDiff(text,dir),text);
+  }
+  const block=diffBlock('t');
+  const occupied=path.join(dir,'occupied');
+  await writeFile(occupied,'existing');
+  assert.equal(await deliverBriefDiff(block,occupied),block);
+  const local={finalOutputDir:dir};
+  await authoritativeBriefWrite({chapter_title:'交付',chapter_content:block},local);
+  const result=await authoritativeBriefRead({},local);
+  assert.ok(result.data.markdown_content.includes(block));
+});
 
 test('主智能体在专业和值守模式均从简报保留补丁链接', () => {
   try {

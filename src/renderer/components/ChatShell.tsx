@@ -26,11 +26,14 @@ import { ChatArea } from './ChatArea';
 import { ChatHeader, QuickOpen, type Panel } from './ChatHeader';
 import { FileViewer } from './FileViewer';
 import { WorkspaceInspector } from './WorkspaceInspector';
+import { RemoteDirectoryPanel } from './RemoteDirectoryPanel';
 import { useProjects } from '../hooks/useProjects';
 import '../styles/workspace.css';
 import { ConfigDrawer } from './ConfigDrawer';
 import { Sidebar } from './Sidebar';
 import { SenderBox, type DraftActions } from './SenderBox';
+import { useExecutionTarget } from '../hooks/useExecutionTarget';
+import { targetKey, type ExecutionTarget } from '@shared/project-ssh';
 import { useChat } from '../hooks/useChat';
 import {
   useExecutorTaskRecords,
@@ -84,6 +87,8 @@ type NewConversationProfileChoice =
   | { kind: 'default' }
   | { kind: 'profile'; profileId: string };
 
+type QueuedSend = { text: string; executionTarget: ExecutionTarget; conversationId: string };
+
 export function ChatShell() {
   const workspace = useProjects();
   const { assign, filter, forget } = workspace;
@@ -99,7 +104,6 @@ export function ChatShell() {
     abortChat,
     createConversation: createChat,
     renameConversation,
-    removeConversationTag,
     prepareNewConversation,
     deleteConversation,
     cleanupConversations,
@@ -120,14 +124,18 @@ export function ChatShell() {
     onCancelPendingSettleReissue,
   } = useChat({ messageApi: { error: (content: string) => messageApi.error(content) } });
 
-  // 当前会话错误统一走顶部 message：error 写入即提示一次并清空，
-  // 与 chat:error 事件通道（useChat 已抑制其 setError）不会重复双弹
+  const project = conversationId ? workspace.projects.find(p => p.ids.includes(conversationId))
+    : workspace.projects.find(p => p.id === workspace.filter);
+  const execution = useExecutionTarget(conversationId, project);
+  const { target, remote, select } = execution;
   const createConversation = useCallback(async (profileId?: string) => {
     const result = await createChat(profileId);
     if (result && filter && filter !== 'none') assign(result.id, filter);
+    if (result && !conversationId && remote && target) select(target, result.id);
     return result;
-  }, [createChat, assign, filter]);
+  }, [createChat, assign, filter, conversationId, remote, target, select]);
 
+  // 当前会话错误统一提示一次。
   const shownErrorRef = useRef<string | null>(null);
   useEffect(() => {
     if (!error || !conversationId) {
@@ -191,10 +199,10 @@ export function ChatShell() {
   //   chat:send promise settle）后自动以原内容重走完整 handleSend 流程（仍过全部现有
   //   发送守卫）。附件不入暂存：重发时按 pendingFiles 现状走既有上传/附件流程，与正常
   //   发送同源。取走即删保证至多重发一次。
-  const queuedResendTextsRef = useRef<Map<string, string>>(new Map());
+  const queuedResendsRef = useRef<Map<string, QueuedSend>>(new Map());
   // ：handleSend 最新引用（排队重发经此调用，规避 useCallback 自引用依赖；
   //   渲染期同步赋值，模式对齐 messageApiRef/conversationsRef）
-  const handleSendRef = useRef<((senderTextOrQueued?: string | { text: string; conversationId: string | null }) => Promise<void>) | null>(null);
+  const handleSendRef = useRef<((senderTextOrQueued?: string | QueuedSend) => Promise<void>) | null>(null);
 
   const [inputValue, setInputValue] = useState('');
   const draftActions = useRef<DraftActions>(null);
@@ -439,7 +447,7 @@ const { check } = useConfigReadiness({ config });
 
   // 模型配置就绪不参与按钮禁用判定：发送前置守卫在 handleSend 内以「会话绑定方案」权威判定，
   // 未就绪时弹窗显式失败（不按全局运行时键置灰，避免会话绑定方案非全局激活时误判为不可发送）。
-  const canSend =
+  const canSend = !!target &&
     !showCancel &&
     !uploading &&
     (inputValue.trim().length > 0 ||
@@ -455,7 +463,7 @@ const { check } = useConfigReadiness({ config });
   // - 落盘窗口内的文件（saving）由场景c 拦截发送；error 项不随消息发送（场景d 提示）
   // - sendMessage 第二参数为 SendAttachment[]（来自 file:upload 已落盘元数据，粘贴时已产生）
   // ============================================================
-  const handleSend = useCallback(async (senderTextOrQueued?: string | { text: string; conversationId: string | null }) => {
+  const handleSend = useCallback(async (senderTextOrQueued?: string | QueuedSend) => {
     // ：queued 非空=取消窗口内排队重发（text/conversationId 均为暂存时的原快照）；
     //   SenderBox 常规调用只传 string（该实参本就不参与发送内容组装），沿用 inputValue，
     //   全部行为不变
@@ -485,7 +493,8 @@ const { check } = useConfigReadiness({ config });
     //   输入框计算，与重发目标（暂存快照）无关；其内容非空性由暂存前提保证（暂存仅发生
     //   在 canSend=true 的发送尝试上），showCancel/上传中已在上方对 queued 逐项生效，
     //   方案决策与就绪守卫在下方（与正常发送同一顺序）逐项生效，重发仍通过全部现有发送守卫
-    if (!queued && !canSend) return;
+    const executionTarget = queued ? queued.executionTarget : target;
+    if (!executionTarget || (!queued && !canSend)) return;
     // 防重入（按会话隔离，双击/回车连击）：同会话在途则拦截；无会话 id（null→创建会话流程）在途时保持原全局拦截语义
     // ：flightKey 直接复用进入时捕获的 targetConversationId（与守卫/发送同源，杜绝二次读取状态漂移）
     const flightConversationId = targetConversationId; // 捕获进入 handleSend 时的会话 id：finally 释放必须用此捕获值，防会话切换后误删他话
@@ -500,7 +509,7 @@ const { check } = useConfigReadiness({ config });
         flightConversationId !== null &&
         isConversationCancelPendingSettle(flightConversationId)
       ) {
-        queuedResendTextsRef.current.set(flightConversationId, sendText);
+        queuedResendsRef.current.set(flightConversationId, { text: sendText, executionTarget, conversationId: flightConversationId });
       }
       return;
     }
@@ -560,7 +569,7 @@ const { check } = useConfigReadiness({ config });
 // 第三参显式传入已解析的目标会话 ID（已有会话=进入时捕获值；无会话直发=本次方案决策新建的会话 id）——
       //   sendMessage 内部五重守卫与 IPC 投递均按该 ID 判定/路由，不再依赖 await 后的 conversationIdRef.current
 // 发送文本统一取 sendText（queued 重发=原文本快照，正常= inputValue 不变）
-      const sent = await sendMessage(sendText, attachments, resolvedConversationId);
+      const sent = await sendMessage(sendText, attachments, resolvedConversationId, executionTarget);
       if (!sent && !queued) {
 // 受理失败（守卫拦截 / 创建在途去重 / 投递失败）：恢复草稿，杜绝文本静默丢失
         //   （替代原 creatingConversation 在途拦截对输入文本的隐式保护副作用）
@@ -574,15 +583,16 @@ const { check } = useConfigReadiness({ config });
       //   内容，取走即删并自动以原内容重走完整 handleSend 流程（重发仍须通过全部现有
       //   发送守卫；取走即删保证至多重发一次）
       if (flightConversationId !== null) {
-        const queuedResendText = queuedResendTextsRef.current.get(flightConversationId);
+        const queuedResendText = queuedResendsRef.current.get(flightConversationId);
         if (queuedResendText !== undefined) {
-          queuedResendTextsRef.current.delete(flightConversationId);
-          void handleSendRef.current?.({ text: queuedResendText, conversationId: flightConversationId });
+          queuedResendsRef.current.delete(flightConversationId);
+          void handleSendRef.current?.(queuedResendText);
         }
       }
     }
   }, [
     showCancel,
+    target,
     canSend,
     abortChat,
     sendMessage,
@@ -615,10 +625,10 @@ const { check } = useConfigReadiness({ config });
   useEffect(() => {
     return onCancelPendingSettleReissue((reissueConversationId: string) => {
       if (sendInFlightConversationIdsRef.current.has(reissueConversationId)) return;
-      const queuedText = queuedResendTextsRef.current.get(reissueConversationId);
+      const queuedText = queuedResendsRef.current.get(reissueConversationId);
       if (queuedText === undefined) return;
-      queuedResendTextsRef.current.delete(reissueConversationId);
-      void handleSendRef.current?.({ text: queuedText, conversationId: reissueConversationId });
+      queuedResendsRef.current.delete(reissueConversationId);
+      void handleSendRef.current?.(queuedText);
     });
   }, [onCancelPendingSettleReissue]);
 
@@ -729,7 +739,13 @@ const { check } = useConfigReadiness({ config });
     [cleanupConversations, messageApi, forget],
   );
 
-  const [panel, setPanel] = useState<Panel | null>(null);
+  const [panel, setPanel] = useState<Panel | 'remote' | null>(null);
+  const ssh = target?.kind === 'ssh' ? target.ssh : undefined;
+  useLayoutEffect(() => {
+    if (!ssh) setPanel(current => current === 'remote' ? null : current);
+  }, [ssh]);
+  const insertPath = useCallback((path: string) => draftActions.current?.append(path), []);
+  const dismissPanel = useCallback(() => setPanel(null), []);
   const [quick, setQuick] = useState(false);
   const [narrow, setNarrow] = useState(() => window.innerWidth < 1180);
   useEffect(() => {
@@ -748,7 +764,7 @@ const { check } = useConfigReadiness({ config });
     }
     setSidebarOpen(collapsed);
   }, [collapsed, narrow, closePanel]);
-  const togglePanel = (next: Panel) => {
+  const togglePanel = (next: Panel | 'remote') => {
     closePanel();
     setPanel(prev => prev === next ? null : next);
   };
@@ -758,8 +774,6 @@ const { check } = useConfigReadiness({ config });
   }), [activeDelegateCallId, openTask]);
   const openSearch = useCallback(() => setQuick(true), []);
   const openCleanup = useCallback(() => setCleanupOpen(true), []);
-  const project = conversationId ? workspace.projects.find(p => p.ids.includes(conversationId))
-    : workspace.projects.find(p => p.id === workspace.filter);
   const welcome = !messageLoading && !messages.length && !showCancel &&
     !(EXECUTOR_RECORD_PANEL_ENABLED && executorRecords.executorTaskMessages.length);
 
@@ -802,11 +816,11 @@ const { check } = useConfigReadiness({ config });
         <Sidebar conversations={conversations} workspace={workspace} activeConversationId={conversationId}
           onNewChat={handleNewChat} onSearch={openSearch} onSettings={handleGoToConfig}
           onSwitchConversation={handleSwitchConversation} onRemoveConversation={handleRemoveConversation}
-          onRename={renameConversation} onRemoveTag={removeConversationTag} onCleanupClick={openCleanup} />
+          onRename={renameConversation} onCleanupClick={openCleanup} />
       </div>
       <main className="workspace-main">
         <ChatHeader title={activeConversation?.title || '新对话'} project={project?.name ?? ''}
-          isRunning={showCancel} collapsed={collapsed} panel={recordOpen ? 'tasks' : panel}
+          isRunning={showCancel} collapsed={collapsed} panel={recordOpen ? 'tasks' : panel === 'remote' ? null : panel}
           model={conversationReadiness?.profileName || (conversationModelReady && configConfigured ? '模型方案' : '配置模型')}
           onMenuClick={toggleSidebar} onPanel={togglePanel} onSearch={openSearch} onNewChat={handleNewChat}
           onSettingsClick={() => handleGoToConfig('model')} />
@@ -816,14 +830,21 @@ const { check } = useConfigReadiness({ config });
           stickToBottomRef={stickToBottomRef} scrollSettleTick={scrollSettleTick}
           showScrollToBottom={showScrollToBottom} onShowScrollToBottomChange={setShowScrollToBottom}
           isStreaming={isStreaming} messageLoading={messageLoading} />}
-        <SenderBox ref={draftActions} welcome={welcome} projectPath={project?.path ?? ''} projectSsh={project?.ssh} conversationId={conversationId}
+        <SenderBox ref={draftActions} welcome={welcome} projectPath={project?.path ?? ''} execution={{ ...execution, select: next => {
+            if (sendInFlightConversationIdsRef.current.has(conversationId ?? NO_CONVERSATION_FLIGHT_KEY)) return;
+            select(next);
+            if (next.kind === 'ssh' && !recordOpen) setPanel(current => current ?? 'remote');
+          } }} conversationId={conversationId}
+          directoryOpen={panel === 'remote'} onToggleDirectory={() => togglePanel('remote')}
           value={inputValue} onChange={setInputValue} onSend={handleSend} onCancel={handleAbort}
           showCancel={showCancel} onBlocked={handleSendBlocked} canSend={canSend}
           pendingFiles={pendingFiles} onAddFiles={addPendingFiles} onRemoveFile={removePendingFile} />
       </main>
-      {panel && !recordOpen && <WorkspaceInspector key={panel} panel={panel}
+      {panel === 'remote' && ssh && !recordOpen && <RemoteDirectoryPanel key={targetKey(target)}
+        target={ssh} onInsert={insertPath} onClose={dismissPanel} />}
+      {panel && panel !== 'remote' && !recordOpen && <WorkspaceInspector key={panel} panel={panel}
         conversationId={conversationId} messages={messages} taskViews={executorRecords.taskViews}
-        onOpen={executorPanel.onOpenPanel} onClose={() => setPanel(null)} />}
+        onOpen={executorPanel.onOpenPanel} onClose={dismissPanel} />}
       {quick && <QuickOpen conversations={conversations} projects={workspace.projects}
         onSelect={id => { workspace.setFilter(''); handleSwitchConversation(id); }} onClose={() => setQuick(false)}
         commands={[

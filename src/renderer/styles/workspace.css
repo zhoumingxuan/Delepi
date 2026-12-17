@@ -63,8 +63,6 @@
 .inspector-file small { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .conversation-row .row-menu { opacity: 0; }
 .conversation-row:is(:hover,:focus-within,[data-active=true]) .row-menu, .conversation-row .ant-dropdown-open { opacity: 1; }
-.conversation-tags { grid-column: 1/-1; display: flex; flex-wrap: wrap; padding: 0 6px 6px 34px; gap: 3px; }
-.conversation-tags .ant-tag { font-size: 11px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .sidebar-footer { border-top: 1px solid var(--line); padding: 10px 16px; }
 .local-note { display: flex; gap: 8px; align-items: center; color: #6c7a90; padding: 10px 12px 4px; font-size: 12px; }
 .workspace-header, .workspace-inspector header { flex: none; height: 58px; display: flex; align-items: center; gap: 6px; padding: 0 18px; border-bottom: 1px solid var(--line); }
@@ -269,6 +267,10 @@
 /* 文件核对与引用 */
 .workspace .pending-preview { display: block; max-width: 100%; text-overflow: ellipsis; overflow: hidden; color: #285fbd; }
 .workspace .pending-preview:hover { text-decoration: underline; }
+.compose-bar { flex-wrap: wrap; }
+.compose-bar .execution-target { min-width: 0; max-width: min(210px, 42%); color: #275fbc; }
+.execution-target span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.ssh-menu-label { display: block; max-width: min(370px, 70vw); white-space: normal; overflow-wrap: anywhere; }
 .compose-bar .insert-project { color: #275fbc; }
 .viewer-title > span:first-child { margin-right: auto; }
 .viewer-title .ant-btn { flex: none; }

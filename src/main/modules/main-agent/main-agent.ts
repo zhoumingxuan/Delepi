@@ -31,6 +31,7 @@ import {
 } from './main-agent-message-content';
 import { contentPartsToText } from '../../utils/chat-content';
 import { formatCurrentDateTime } from '../../utils/helper';
+import type { ExecutionTarget } from '../../../shared/project-ssh';
 import { buildMainSystemPrompt, MAIN_TOOLS, MAIN_SEND_EMAIL_TOOL_NAME } from './prompt';
 import {
   executeMemoryTool,
@@ -124,6 +125,7 @@ export function abortTitleGeneration(conversationId: string): boolean {
 // ============================================================
 
 export interface MainAgentOptions {
+  executionTarget?: ExecutionTarget;
   /** 对话 ID */
   conversationId: string;
   /** 用户消息内容 */
@@ -534,7 +536,7 @@ export async function runMainAgent(
   const conversationId = options.conversationId;
 
   // 1. 构建 system prompt
-  const systemPrompt = buildMainSystemPrompt();
+  const systemPrompt = buildMainSystemPrompt(options.executionTarget);
 
   // 2. 准备当前用户消息内容
   const currentSeq = getNextMessageSeq(conversationId);
@@ -1319,6 +1321,7 @@ export async function runMainAgent(
             })),
             toolContext: {
               conversationId,
+              executionTarget: options.executionTarget,
               runDir: conversationDir,
               // 视觉配置 run 快照随工具上下文贯通（executeToolCall 签名通道）：
               // inspect_media 工具体与 executor-registry 执行层拦截读快照；

@@ -1,8 +1,5 @@
-import type { Stats } from 'node:fs';
-import { lstat, readdir, readlink, realpath, stat } from 'node:fs/promises';
-import path from 'node:path';
+import { fileTool, type FileStats } from './file-system';
 
-import { type ToolRuntimeContext } from './runtime-context';
 import { buildToolResult, type ToolResult } from './result';
 import { ensureErrorMessage } from '../utils/index';
 import {
@@ -59,7 +56,7 @@ function buildFsStatErrorResult(error: unknown): ToolResult {
 }
 
 /** 判定路径自身的类型（lstat 口径：不跟随符号链接，符号链接优先于文件/目录判定） */
-function resolvePathType(stats: Stats): FsStatPathType {
+function resolvePathType(stats: FileStats): FsStatPathType {
   if (stats.isSymbolicLink()) {
     return 'symlink';
   }
@@ -76,7 +73,7 @@ function resolvePathType(stats: Stats): FsStatPathType {
 }
 
 /** 判定符号链接指向对象的类型（跟随符号链接口径） */
-function resolveTargetType(stats: Stats): Exclude<FsStatTargetType, null> {
+function resolveTargetType(stats: FileStats): Exclude<FsStatTargetType, null> {
   if (stats.isFile()) {
     return 'file';
   }
@@ -103,12 +100,9 @@ function resolveTargetType(stats: Stats): Exclude<FsStatTargetType, null> {
  * - uid / gid 不参与类型裁剪（四种类型都保留），仅在 POSIX 平台有效，Windows 平台恒为 null；
  * - created_time 在文件系统不提供创建时间（birthtimeMs <= 0）时为 null；
  * - real_path 四种类型都尝试解析，失败为 null。
- * 纯 Node 标准模块只读实现；仅支持本地文件系统，支持 context.signal 取消。
  */
-export async function fsStat(
-  input: unknown,
-  context: ToolRuntimeContext,
-): Promise<ToolResult> {
+export const fsStat = fileTool(async (input, context, fs) => {
+  const { stat, lstat, realpath, readlink, readdir } = fs;
   const resolvedInput =
     input && typeof input === 'object' ? (input as FsStatInput) : {};
 
@@ -131,7 +125,7 @@ export async function fsStat(
     });
   }
 
-  if (!path.isAbsolute(pathRaw)) {
+  if (!fs.isAbsolute(pathRaw)) {
     return buildToolResult({
       success: false,
       code: ERR_INVALID_ARGUMENT,
@@ -140,7 +134,7 @@ export async function fsStat(
     });
   }
 
-  const targetPath = path.resolve(pathRaw);
+  const targetPath = fs.resolve(pathRaw);
 
   try {
     const stats = await lstat(targetPath);
@@ -189,7 +183,7 @@ export async function fsStat(
 
     // 字段随 type 裁剪：不适用于该类型的键直接不出现（不是出现后置为 null）
     const data: Record<string, unknown> = {
-      platform: process.platform,
+      platform: fs.platform,
       type,
       ...(hasSizeBytes ? { size_bytes: stats.size } : {}),
       ...(type === 'dir' ? { child_count: childCount } : {}),
@@ -198,13 +192,13 @@ export async function fsStat(
       ...(isSymlink ? { target_type: targetType } : {}),
       mode: (stats.mode & 0o777).toString(8).padStart(3, '0'),
       readonly: (stats.mode & 0o200) === 0,
-      uid: process.platform === 'win32' ? null : stats.uid,
-      gid: process.platform === 'win32' ? null : stats.gid,
+      uid: fs.platform === 'win32' ? null : stats.uid,
+      gid: fs.platform === 'win32' ? null : stats.gid,
       created_time:
-        stats.birthtimeMs > 0 ? stats.birthtime.toISOString() : null,
-      modified_time: stats.mtime.toISOString(),
-      accessed_time: stats.atime.toISOString(),
-      changed_time: stats.ctime.toISOString(),
+        stats.birthtime && stats.birthtime.getTime() > 0 ? stats.birthtime.toISOString() : null,
+      modified_time: stats.mtime?.toISOString() ?? null,
+      accessed_time: stats.atime?.toISOString() ?? null,
+      changed_time: stats.ctime?.toISOString() ?? null,
     };
 
     return buildToolResult({
@@ -216,4 +210,4 @@ export async function fsStat(
   } catch (error) {
     return buildFsStatErrorResult(error);
   }
-}
+});

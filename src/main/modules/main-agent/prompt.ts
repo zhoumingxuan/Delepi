@@ -1,3 +1,4 @@
+import { buildTargetEnvironmentBlock, localTarget, type ExecutionTarget } from '../../../shared/project-ssh';
 import { formatCurrentDateTime } from '@main/utils/helper';
 import {
   EXECUTOR_DELIVERY_TYPE,
@@ -42,7 +43,7 @@ function buildLivePrompt(): string {
 `;
 }
 
-function buildSystemPromptBody(): string {
+function buildSystemPromptBody(target: ExecutionTarget): string {
   return `
 # 基本信息
 \`\`\`
@@ -52,6 +53,7 @@ function buildSystemPromptBody(): string {
 ${isWatchRuntimeRunning()?'- 当前模式：【值守模式】':'- 当前模式：【专业模式】'}
 \`\`\`
 
+${buildTargetEnvironmentBlock(target)}
 ${buildLivePrompt()}
 
 # 角色定义
@@ -287,7 +289,7 @@ export function refreshMainTools(): void {
 /**
  * 主智能体系统提示工厂：SYSTEM_PROMPT 主体 + 活跃的记忆章节。
  */
-export function buildMainSystemPrompt(): string {
+export function buildMainSystemPrompt(target: ExecutionTarget = localTarget): string {
   const activeMemories = listActiveMemories().map(toMemoryDisplayItem);
   const activeMemorySection = activeMemories.length
     ? `
@@ -297,6 +299,5 @@ ${JSON.stringify(activeMemories)}
 \`\`\`
 `
     : '';
-  const systemPromptBody = buildSystemPromptBody();
-  return `${systemPromptBody}${activeMemorySection}`;
+  return `${buildSystemPromptBody(target)}${activeMemorySection}`;
 }

@@ -7,6 +7,7 @@ import type { ChatAttachment } from '@shared/types/chat';
 
 /** 聊天发送参数 */
 export interface ChatSendParams {
+  executionTarget?: import('@shared/project-ssh').ExecutionTarget;
   conversationId: string;
   message: string;
   assistantMessageId?: string;

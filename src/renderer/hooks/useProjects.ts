@@ -12,6 +12,7 @@ function readProjects(): Project[] | null {
     if (!Array.isArray(value) || !value.every(p => p && typeof p.id === 'string' &&
       typeof p.name === 'string' && typeof p.path === 'string' &&
       Array.isArray(p.ids) && p.ids.every((id: unknown) => typeof id === 'string'))) return null;
+    if (value.some(p => p.ssh != null && (!projectSsh(p.ssh) || !/^[\w-]{1,128}$/.test(p.id)))) return null;
     return value.map(p => ({ ...p, ssh: projectSsh(p.ssh) }));
   } catch {
     return null;
@@ -51,6 +52,9 @@ export function useProjects() {
   }, [save]);
   const forget = useCallback((ids: string[]) => {
     const removed = new Set(ids);
+    for (const id of removed) {
+      try { localStorage.removeItem('delepi.execution.v1.' + id); } catch { /* 存储不可用 */ }
+    }
     const items = current.current;
     if (items?.some(p => p.ids.some(id => removed.has(id)))) {
       save(items.map(p => ({ ...p, ids: p.ids.filter(id => !removed.has(id)) })));

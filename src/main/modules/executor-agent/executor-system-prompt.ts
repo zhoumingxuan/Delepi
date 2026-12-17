@@ -1,4 +1,5 @@
 import { mkdir } from 'node:fs/promises';
+import { buildTargetEnvironmentBlock, type ExecutionTarget } from '../../../shared/project-ssh';
 
 function formatCurrentDateTime(): string {
   const now = new Date();
@@ -26,10 +27,15 @@ export async function ensureExecutorSystemPromptDirectories(directories: {
   ]);
 }
 
+export function localPathNote(target?: ExecutionTarget): string {
+  return target?.kind === 'ssh' ? '（** 内容中的路径属【本机环境】，非【目标环境】**）' : '';
+}
+
 export function buildExecutorSystemPrompt(options: {
   /** 当前会话目录文本（无条件注入「# 当前会话目录」章节） */
   sessionDirectoryText: string;
   patchOutputDir?: string;
+  executionTarget?: ExecutionTarget;
   /** 当前执行人员专属技能库绝对路径（扩展技能构建/维护规则章节无条件注入） */
   memberSkillsDirText: string;
   /** 技能清单章节文本（同一字符串内含「基础技能清单」与「人员扩展技能清单」两块；插槽无条件保留） */
@@ -40,6 +46,7 @@ export function buildExecutorSystemPrompt(options: {
   /** 可优先使用的技能章节文本（落在「# 角色定义」章节之后；插槽无条件保留） */
   memberSkillSectionText: string;
 }): string {
+  const pathNote = localPathNote(options.executionTarget);
   const sessionDirectoryText = (options.sessionDirectoryText ?? '').trim();
   const memberSkillsDir = (options.memberSkillsDirText ?? '').trim();
   const memberProfileText = (options.memberProfileText ?? '').trim();
@@ -100,8 +107,8 @@ ${memberRoleSkillsSectionText}
 - 当前【执行主进程】是：（PID: ${options.currentPid ?? '未知'}）。
 - 无论任何情况，都严格禁止关闭、终止、杀掉当前【执行主进程】
 \`\`\`
-
-# 当前会话目录
+${buildTargetEnvironmentBlock(options.executionTarget)}
+# 当前会话目录${pathNote}
 \`\`\`
 ${sessionDirectoryText}
 \`\`\`
@@ -172,7 +179,7 @@ flowchart TD
 - 4.完成前3步之后，读取【当前可用基础技能列表】【Top-1】的【基础技能】具体内容。
 \`\`\`
 
-# 扩展技能构建规范（** 内部规则，必须严格遵守 **）
+# 扩展技能构建规范${pathNote}（** 内部规则，必须严格遵守 **）
 \`\`\`
 - 每个扩展技能拥有最合适的【技能标签】（4~8字中文）。
 - 若存在类似的扩展技能，则选择扩展技能【维护】而不是扩展技能【构建】，每个扩展技能必须尽可能保持【低耦合甚至完全不耦合】。
@@ -186,7 +193,7 @@ flowchart TD
 \`\`\`
 
 
-# 扩展技能维护规则（** 内部规则，必须严格遵守 **）
+# 扩展技能维护规则${pathNote}（** 内部规则，必须严格遵守 **）
 \`\`\`
 - 若任务执行完成（无论成功还是失败)，形成有价值的【可沉淀经验】时，可自主决策是否触发【扩展技能维护】；若无有价值的【可沉淀经验】则无需进行【扩展技能维护】。
 - 不同人员各种拥有专属的扩展技能。
@@ -205,7 +212,7 @@ flowchart TD
 \`\`\`
 
 
-# 人员扩展技能库使用说明（** 内部规则，必须严格遵守 **）
+# 人员扩展技能库使用说明${pathNote}（** 内部规则，必须严格遵守 **）
 \`\`\`
 - 人员专属技能库主目录：\`${memberSkillsDir}\`。
 \`\`\`
@@ -315,7 +322,7 @@ O --> END[结束]
 # 文本变更
 \`\`\`
 - 修改已有纯文本文件需核对差异时，以【本次修改前的原文】为准，仅将【当前任务】的改动合为一份 Unified Diff 补丁。用户明确不要、无改动、原文不明或涉及敏感内容时不生成。
-- 补丁存至【${options.patchOutputDir?.trim() || '当前会话目录'}】，禁止覆盖已有文件。核验后，【权威简报】中必须以 Markdown 链接 [查看变更](file:///实际绝对路径.patch) 交付。
+- ${options.executionTarget?.kind === 'ssh' ? '远端修改核验后，将差异以 diff 代码块写入【权威简报】。补丁由本机生成，禁止在远端落盘。' : `补丁存至【${options.patchOutputDir?.trim() || '当前会话目录'}】，禁止覆盖已有文件。核验后，【权威简报】中必须以 Markdown 链接 [查看变更](file:///实际绝对路径.patch) 交付。`}
 \`\`\`
 
 # 最终输出

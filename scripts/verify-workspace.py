@@ -25,10 +25,68 @@ def case(name):
     return register
 
 
+def workbook():
+    from openpyxl import Workbook
+    wb = Workbook()
+    sheet = wb.active
+    sheet.title = '本月明细'
+    sheet.append(['凭证号','业务类型','上月金额','本月金额','变动额'])
+    for idx in range(1, 57):
+        sheet.append([str(idx).zfill(6), ['办公用品','设备维护','差旅交通'][idx % 3], 1200 + idx, 1350.25 + idx, 150.25])
+        for cell in sheet[idx+1][2:]:
+            cell.number_format = '#,##0.00'
+    sheet['E2'] = '=D2-C2'
+    sheet['E3'] = '=D3-C3'
+    sheet.row_dimensions[8].hidden = True
+    summary = wb.create_sheet('摘要')
+    summary['AA7'] = '跨列编号'
+    wb.create_sheet('隐藏草稿').sheet_state = 'hidden'
+    source, result = io.BytesIO(), io.BytesIO()
+    wb.save(source)
+    with zipfile.ZipFile(source) as src, zipfile.ZipFile(result, 'w') as dest:
+        for name in src.namelist():
+            data = src.read(name)
+            if name == 'xl/worksheets/sheet1.xml':
+                data = data.replace(b'<f>D2-C2</f><v></v>', b'<f>D2-C2</f><v>150.25</v>')
+            dest.writestr(name, data)
+    return result.getvalue()
+
+
+def select_excerpt(node, last=False):
+    expect(node).to_be_visible()
+    node.scroll_into_view_if_needed()
+    box = node.evaluate("""(n,last)=>{
+      const range = document.createRange()
+      range.selectNodeContents(last ? n.lastChild : n)
+      const {left,right,top,height} = range.getBoundingClientRect()
+      return [left+1,right-1,top+height/2]
+    }""",last)
+    p.mouse.move(box[0],box[2])
+    p.mouse.down()
+    p.mouse.move(box[1],box[2],steps=8)
+    p.mouse.up()
+    expect(button('引用选段')).to_be_enabled()
+
+
 def docx():
     out = io.BytesIO()
+    paras = [
+        '项目协作协议（示例合同）',
+        '第一条　项目范围',
+        '双方按照经确认的工作计划开展项目。交付范围以当期清单为准，清单应列明各项材料的名称、版本、负责人和计划完成时间。项目范围发生变化时，双方项目负责人共同核对变更项，保留修改前的清单及对应记录。',
+        '第二条　资料交接',
+        '双方应在交接清单中注明材料版本及签收日期。交接资料包括工作成果、使用说明、验收记录以及本期变更清单。补充交付的材料应注明所对应的阶段，以便核对。',
+        '第三条　付款与验收',
+        '甲方应于收到验收单后十个工作日内完成付款。',
+    ]
+    rows = [['阶段','交付材料','金额','核对依据'], ['第一阶段','方案及进度计划','12,000.00','双方确认的工作计划'],
+            ['第二阶段','成果文件与验收记录','28,000.00','交付清单及验收单']]
+    def para(t):
+        return '<w:p><w:r><w:t>' + t + '</w:t></w:r></w:p>'
+    table = ''.join('<w:tr>' + ''.join('<w:tc>' + para(c) + '</w:tc>' for c in row) + '</w:tr>' for row in rows)
     with zipfile.ZipFile(out, 'w') as z:
-        z.writestr('word/document.xml', '<w:document xmlns:w="urn:test"><w:body><w:p><w:r><w:t>示例合同</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>金额</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>')
+        z.writestr('word/document.xml', '<w:document xmlns:w="urn:test"><w:body>' +
+                   ''.join(map(para, paras)) + '<w:tbl>' + table + '</w:tbl></w:body></w:document>')
     return out.getvalue()
 
 
@@ -125,7 +183,8 @@ def shortcut():
     p.keyboard.press('Control+b')
     expect(l('.workspace-sidebar')).to_be_hidden()
     p.keyboard.press('Control+k')
-    p.get_by_placeholder('搜索对话、项目、标签或操作').fill('办公')
+    expect(l('.conversation-tags')).to_have_count(0)
+    p.get_by_placeholder('搜索对话、项目或操作').fill('周报格式')
     p.keyboard.press('Enter')
     p.wait_for_timeout(240)
     assert calls('load')[-1] == 'c1'
@@ -136,14 +195,121 @@ def shortcut():
 @case('W04')
 def project():
     button('新建项目').click()
-    p.get_by_placeholder('例如，季度报告').fill('财务资料')
-    p.get_by_placeholder('粘贴本机文件夹路径').fill('/home/财务资料')
+    p.get_by_placeholder('例如，季度报告').fill('报表开发')
+    p.get_by_placeholder('粘贴本机文件夹路径').fill('/home/dev/reports')
     l('.ant-modal-footer .ant-btn-primary').click()
     button('新建对话').click()
-    expect(l('.workspace-title')).to_contain_text('财务资料')
+    expect(l('.workspace-title')).to_contain_text('报表开发')
     assert not draft().input_value()
+    button('引用项目目录').click()
+    expect(draft()).to_have_value('/home/dev/reports')
+    expect(l('.insert-project')).to_have_count(0)
     assert not calls('send')
     assert p.evaluate("JSON.parse(localStorage.getItem('delepi.workspace.projects.v1'))[0].ids[0]") == 'z1'
+    draft().fill('')
+    button('项目管理').click()
+    text('编辑项目').click()
+    expect(p.get_by_placeholder('粘贴本机文件夹路径')).to_have_value('/home/dev/reports')
+    p.get_by_placeholder('例如，季度报告').fill('报表开发 · Linux')
+    ssh = p.get_by_role('switch',name='SSH 连接')
+    expect(ssh).not_to_be_checked()
+    ssh.click()
+    expect(button('测试连接')).to_be_disabled()
+    expect(l('.ant-modal-footer .ant-btn-primary')).to_be_disabled()
+    host = p.get_by_placeholder('主机名或 IP 地址')
+    host.fill('user@build.example')
+    p.get_by_placeholder('远程用户名').fill('dev')
+    expect(button('测试连接')).to_be_disabled()
+    host.fill('build.example')
+    remote_dir = p.get_by_placeholder('/home/dev/project')
+    remote_dir.fill('C:/local')
+    expect(button('测试连接')).to_be_disabled()
+    expect(l('.ant-modal-footer .ant-btn-primary')).to_be_disabled()
+    remote_dir.fill('/srv/work tree')
+    assert not calls('ssh')
+    p.evaluate("window.pauseSsh=true")
+    button('测试连接').click()
+    p.wait_for_function("!!window.finishSsh")
+    host.fill('linux.example')
+    p.evaluate("window.pauseSsh=false; window.finishSsh('connected')")
+    expect(l('.project-ssh-test')).not_to_contain_text('验证通过')
+    p.evaluate("window.sshResult='unknown'")
+    button('测试连接').click()
+    expect(l('.project-ssh-test')).to_contain_text('known_hosts')
+    p.evaluate("window.sshResult='directory'")
+    button('测试连接').click()
+    expect(l('.project-ssh-test')).to_contain_text('检查远端目录')
+    remote_dir.fill('/srv/other')
+    expect(l('.project-ssh-test')).not_to_contain_text('检查远端目录')
+    remote_dir.fill('/srv/work tree')
+    p.evaluate("window.sshResult='connected'")
+    button('测试连接').click()
+    expect(l('.project-ssh-test')).to_contain_text('登录验证通过')
+    p.set_viewport_size({'width':1024,'height':720})
+    expect(l('.ant-modal-footer .ant-btn-primary')).to_be_in_viewport(ratio=1)
+    p.set_viewport_size({'width':1366,'height':820})
+    assert calls('ssh')[-1] == {'host':'linux.example','port':22,'username':'dev','directory':'/srv/work tree'}
+    shot('project-ssh')
+    l('.ant-modal-footer .ant-btn-primary').click()
+    expect(draft()).to_have_value('')
+    draft().fill('检查工作目录')
+    expect(button('执行环境')).to_contain_text('选择环境')
+    expect(button('发送')).to_be_disabled()
+    draft().press('Enter')
+    assert not calls('send')
+    button('执行环境').click()
+    text('SSH · dev@linux.example:22 /srv/work tree').click()
+    expect(draft()).to_have_value('检查工作目录')
+    expect(button('插入路径')).to_be_enabled()
+    expect(button('引用项目目录')).to_be_enabled()
+    expect(button('添加文件')).to_have_attribute('title','附件保存在本机，不自动上传到远端')
+    expect(button('发送')).to_be_enabled()
+    expect(button('执行环境')).to_contain_text('dev@linux.example')
+    expect(button('执行环境')).to_have_attribute('title','SSH · dev@linux.example:22 /srv/work tree')
+    expect(button('引用项目目录')).to_have_attribute('title','插入远端目录 /srv/work tree')
+    expect(button('引用项目目录')).to_have_text('引用远端目录')
+    expect(draft()).to_be_focused()
+    for width in (900, 1366):
+        p.set_viewport_size({'width':width,'height':820})
+        expect(button('执行环境')).to_be_in_viewport(ratio=1)
+        expect(button('发送')).to_be_in_viewport(ratio=1)
+        assert l('.compose-bar').evaluate("el=>el.scrollWidth<=el.clientWidth")
+    button('插入路径').click()
+    expect(p.get_by_placeholder('文件或文件夹的完整路径')).to_have_value('/home/dev/reports')
+    l('.ant-modal-footer .ant-btn-default').click()
+    expect(draft()).to_have_value('检查工作目录')
+    button('引用项目目录').click()
+    expect(draft()).to_have_value('检查工作目录\n/srv/work tree')
+    expect(button('引用项目目录')).to_have_count(0)
+    draft().fill('检查工作目录')
+    assert not calls('send') and len(calls('ssh')) == 4
+    p.mouse.move(5,5)
+    shot('project-target')
+    draft().press('Enter')
+    p.wait_for_function("window.calls.some(c=>c.send)")
+    sent=calls('send')[-1]
+    assert sent['message']=='检查工作目录'
+    assert sent['executionTarget'] == {'kind':'ssh','projectId':p.evaluate("JSON.parse(localStorage.getItem('delepi.workspace.projects.v1'))[0].id"),
+       'ssh':{'host':'linux.example','username':'dev','port':22,'directory':'/srv/work tree'}}
+    button('项目管理').click()
+    text('编辑项目').click()
+    expect(host).to_have_value('linux.example')
+    ssh.click()
+    l('.ant-modal-footer .ant-btn-primary').click()
+    expect(button('执行环境')).to_be_disabled()
+    expect(button('执行环境')).to_contain_text('linux.example')
+    p.evaluate("window.finishRun('z1')")
+    expect(button('执行环境')).to_contain_text('重选环境')
+    draft().fill('切回本机')
+    expect(button('发送')).to_be_disabled()
+    button('执行环境').click()
+    text('本机').click()
+    expect(button('引用项目目录')).to_be_visible()
+    button('发送').click()
+    p.wait_for_function("window.calls.filter(c=>c.send).length===2")
+    assert calls('send')[-1]['executionTarget']=={'kind':'local'}
+    p.evaluate("window.finishRun('z1')")
+    assert not p.evaluate("JSON.parse(localStorage.getItem('delepi.workspace.projects.v1'))[0].ssh")
     button('项目管理').click()
     text('删除项目').click()
     l('.ant-modal-confirm .ant-btn-dangerous').click()
@@ -286,15 +452,17 @@ def memory():
     modal.locator('input[placeholder*="记忆类型"]').fill('审计复核')
     modal.locator('input[placeholder*="标题"]').fill('业务规则')
     modal.locator('textarea').nth(0).fill('核对金额')
-    modal.get_by_placeholder('写明该记忆适用的场景').fill('月度结账')
+    modal.get_by_placeholder('写明适用场景和环境，未注明环境时默认本机').fill('本机月度结账')
     text('提交记录').click()
     p.wait_for_timeout(450)
+    assert 'environment' not in calls('memoryRecord')[-1]
     assert calls('memoryRecord')[-1]['memories'][0]['type']=='审计复核'
     l('.ant-modal-confirm .ant-btn-primary').first.click()
     p.wait_for_timeout(350)
     p.get_by_placeholder('记忆类型（精确匹配）').fill('审计复核')
     p.get_by_placeholder('记忆类型（精确匹配）').press('Enter')
     expect(l('.memory-summary').first).to_contain_text('审计复核')
+    expect(l('.memory-summary').first).to_contain_text('本机月度结账')
     shot('memory')
 
 
@@ -394,12 +562,53 @@ def new_profile():
 
 @case('W18')
 def word():
+    p.evaluate("""()=>{const f=structuredClone(testData.c3[0].attachments[0]);
+        f.id='other-doc';f.storageKey='archive/原稿.docx';testData.c3[0].attachments.push(f)}""")
     select_chat(3)
+    draft().fill('请复核这段文字')
     text('原稿.docx').click()
     expect(l('.file-preview article')).to_contain_text('示例合同')
-    expect(l('.file-preview td')).to_have_text('金额')
+    expect(l('.file-preview td').nth(2)).to_have_text('金额')
+    expect(l('.file-preview td').nth(10)).to_have_text('28,000.00')
+    widths = []
+    for w,h in [(900,600),(1920,1080),(1366,820)]:
+        p.set_viewport_size(dict(width=w,height=h))
+        expect(l('.file-preview article p').first).to_be_visible()
+        l('.file-preview article').scroll_into_view_if_needed()
+        width = round(l('.file-preview article p').first.bounding_box()['width'])
+        assert width >= min(1100,w-170), (w,width)
+        assert abs(l('.file-preview article table').bounding_box()['width'] - width)<2
+        assert l('.file-preview').evaluate('n=>n.scrollWidth<=n.clientWidth')
+        widths.append((w,width))
+    expect(button('引用选段')).to_be_disabled()
+    p.keyboard.press('Control+f')
+    search = p.get_by_placeholder('查找原文')
+    expect(search).to_be_focused()
+    search.fill('不存在的词')
+    expect(l('.word-find')).to_contain_text('未找到')
+    search.fill('付款')
+    expect(l('.word-find')).to_contain_text('1 / 2')
+    search.press('Enter')
+    expect(l('.word-find')).to_contain_text('2 / 2')
+    select_excerpt(l('.file-preview article p').last)
+    shot('word-source')
+    button('引用选段').click()
+    expect(draft()).to_be_focused()
+    assert draft().input_value() == '请复核这段文字\n「原稿.docx · old/原稿.docx」\n> 甲方应于收到验收单后十个工作日内完成付款。\n'
+    assert not calls('send')
+    expect(l('.file-preview')).to_have_count(0)
+    select_chat(5)
+    with p.expect_file_chooser() as fc:
+        text('添加文件').click()
+    fc.value.set_files({'name':'原稿.docx','mimeType':'application/octet-stream','buffer':blobs['原稿.docx']})
+    text('起草文书').click()
+    assert '起草文书' in draft().input_value() and not calls('send')
+    l('.pending-preview').click()
+    expect(l('.file-preview article')).to_contain_text('项目协作协议')
     p.keyboard.press('Escape')
     expect(l('.file-preview')).to_have_count(0)
+    expect(l('.pending-preview')).to_have_count(1)
+    return '文书引用及草稿通过，窗口 / 正文宽度（像素）' + str(widths)
 
 
 @case('W19')
@@ -410,6 +619,9 @@ def pdf_page():
     expect(l('.file-preview')).to_contain_text('2 / 2')
     expect(button('下一页')).to_be_disabled()
     expect(l('.file-preview canvas')).to_have_attribute('width','360')
+    text('引用此页').click()
+    expect(draft()).to_have_value('「预览.pdf」 第 2 页\n')
+    assert not calls('send')
 
 
 @case('W20')
@@ -433,8 +645,12 @@ def code():
         expect(l('.file-preview .diff-remove')).to_have_count(2)
         expect(l('.file-preview .diff-add').first.locator('span').last).to_have_text('12')
         expect(l('.file-preview .diff-remove').last.locator('span').first).to_have_text('5')
+        expect(l('.file-preview').get_by_text('复制原文', exact=True)).to_have_count(0)
+        expect(l('.file-preview').get_by_text('复制补丁', exact=True)).to_have_count(1)
+        select_excerpt(l('.file-preview .diff-add').last, last=True)
         shot('patch')
-        p.keyboard.press('Escape')
+        button('引用选段').click()
+        expect(draft()).to_have_value('「工作区 变更.patch」\n> +after\n')
         expect(l('.file-preview')).to_have_count(0)
         panel('文件')
         expect(l('.inspector-file').filter(has_text=patch.name)).to_have_count(1)
@@ -534,6 +750,48 @@ def upload():
     select_chat(5)
     with p.expect_file_chooser() as fc:
         text('添加文件').click()
+    fc.value.set_files({'name':'月报.xlsx','mimeType':'application/octet-stream','buffer':blobs['月报.xlsx']})
+    expect(text('生成报表')).to_be_visible()
+    shot('sheet-start')
+    text('生成报表').click()
+    assert '报表' in draft().input_value() and not calls('send')
+    l('.pending-preview').click()
+    expect(l('.sheet-scroll [data-address=A2]')).to_have_text('000001')
+    expect(l('.sheet-scroll [data-address=D2]')).to_have_text('1,351.25')
+    expect(l('.sheet-scroll [data-address=A8]')).to_have_count(0)
+    expect(l('.sheet-scroll [data-address=E3]')).to_have_text('无缓存值')
+    l('.sheet-scroll [data-address=E2]').click()
+    expect(l('.cell-bar code')).to_have_text('=D2-C2')
+    expect(l('.cell-value')).to_have_text('150.25')
+    shot('sheet')
+    p.set_viewport_size(dict(width=900,height=600))
+    assert l('.file-preview').evaluate('n=>n.scrollWidth<=n.clientWidth')
+    l('.sheet-bar .ant-pagination-next button').click()
+    expect(button('引用单元格')).to_have_count(0)
+    expect(l('.sheet-scroll [data-address=A57]')).to_have_text('000056')
+    search = p.get_by_placeholder('查找内容或单元格')
+    search.fill('000056')
+    expect(l('.sheet-scroll tbody tr')).to_have_count(1)
+    l('.sheet-title .ant-select').click()
+    expect(text('隐藏草稿')).to_have_count(0)
+    text('摘要').click()
+    expect(search).to_have_value('')
+    search.fill('aa7')
+    expect(l('[data-address=AA7]')).to_have_attribute('aria-pressed','true')
+    expect(l('[data-address=AA7]')).to_be_in_viewport()
+    assert l('.sheet-scroll').evaluate('node=>node.scrollLeft>0')
+    expect(l('.cell-bar strong')).to_have_text('AA7')
+    text('引用单元格').click()
+    assert '「月报.xlsx」 摘要!AA7  跨列编号' in draft().input_value()
+    l('.pending-preview').click()
+    l('[data-address=E2]').click()
+    text('引用单元格').click()
+    assert '本月明细!E2  150.25（=D2-C2，文件缓存值）' in draft().input_value()
+    assert not calls('send')
+    button('移除 月报.xlsx').click()
+    draft().fill('')
+    with p.expect_file_chooser() as fc:
+        text('添加文件').click()
     fc.value.set_files({'name':'a.txt','mimeType':'text/plain','buffer':b'hello'})
     expect(button('发送')).to_be_enabled()
     expect(l('.pending-files')).to_contain_text('a.txt')
@@ -543,7 +801,7 @@ def upload():
 
 
 if __name__ == '__main__':
-    blobs = {'原稿.docx':docx(), '预览.pdf':pdf(), 'test.py':b'print("before")\n'}
+    blobs = {'月报.xlsx':workbook(), '原稿.docx':docx(), '预览.pdf':pdf(), 'test.py':b'print("before")\n'}
     setup = (base / 'workspace-fixture.js').read_text(encoding='utf-8') + '\nwindow.blobs=' + json.dumps({
         k:base64.b64encode(v).decode() for k,v in blobs.items()
     })

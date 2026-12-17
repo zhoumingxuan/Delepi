@@ -104,7 +104,7 @@ function buildMainMemoryRecordToolParameters(): ToolSchema {
               type: 'string',
               minLength: 1,
               maxLength: 500,
-              description: '适用场景，目的是写明该记忆在哪些【场景】或者哪些【条件】下可被【复用】',
+              description: '适用条件和场景，至少写明适用环境，未注明默认为本机，至少写明哪些场景下该记忆【不可用】；至少写明哪些场景下该记忆【明确可用】',
             },
             related_ids: {
               type: 'array',

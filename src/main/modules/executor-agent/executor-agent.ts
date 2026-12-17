@@ -4,7 +4,7 @@
  *
  * 适配改动：
  * 1. import 路径从 @/lib/* 改为相对路径
- * 3. 工具执行模式固定为 local
+ * 3. 工具执行环境沿用本次发送时的选择
  * 4. 最终输出协议保留
  * 5. 无 auth/user/login/server 代码
  */
@@ -28,7 +28,7 @@ import { initAdapterWithFallback, warnCodingPlanMismatch } from '../llm/adapters
 import type { ProtocolAdapter, AdapterInitConfig } from '../llm/adapters/protocol-adapter';
 import { isModelApiAbortError } from '../llm/model-retry';
 import { buildRuntimeAssistantMessage } from './runtime-assistant-message';
-import { buildExecutorSystemPrompt, buildExecutorSystemVerificationMessage, ensureExecutorSystemPromptDirectories } from './executor-system-prompt';
+import { buildExecutorSystemPrompt, buildExecutorSystemVerificationMessage, ensureExecutorSystemPromptDirectories, localPathNote } from './executor-system-prompt';
 import { createExecutorContextCompressionRunner } from './executor-context-compression';
 import { TASK_LOG_FILENAME, TASK_LOG_TYPE_VALUES } from './executor-task-log';
 import {
@@ -73,7 +73,8 @@ import {
   ERR_ABORTED,
   type ExecutorDeliveryType
 } from '../../constants';
-import { resolveConversationDir } from '../../utils/storage-paths';
+import { resolveConversationDir, resolveMonthlyOutputDir } from '../../utils/storage-paths';
+import { deliverBriefDiff } from './brief-diff';
 import {
   appendExecutionLogToolCall,
   attachExecutionLogPathToResult,
@@ -332,7 +333,7 @@ function buildTaskBoundaryText(boundaries: string[]): string {
     .join('\n');
 }
 
-function buildCurrentUploadedFilesText(files?: DelegatedUploadedFile[]): string {
+function buildCurrentUploadedFilesText(files: DelegatedUploadedFile[] | undefined, pathNote: string): string {
   if (!files?.length) {
     return '';
   }
@@ -355,22 +356,25 @@ function buildCurrentUploadedFilesText(files?: DelegatedUploadedFile[]): string 
   });
 
   return `
-# 当前用户上传的文件清单（不含历史上传）
+# 当前用户上传的文件清单（不含历史上传）${pathNote}
 \`\`\`
 ${fileTexts.join('\n')}
 \`\`\`
 `.trim();
 }
 
-function buildExecutorTaskIntro(
-  input: ParsedDelegateExecutorInput,
-  currentUploadedFiles?: DelegatedUploadedFile[],
-  runDir?: string,
-): string {
-  const currentUploadedFilesSection = buildCurrentUploadedFilesText(currentUploadedFiles);
+function buildExecutorPlainTextPrompt(options: {
+  taskInput: ParsedDelegateExecutorInput;
+  currentUploadedFiles?: DelegatedUploadedFile[];
+  runDir?: string;
+  executionTarget?: ToolRuntimeContext['executionTarget'];
+}): string {
+  const { taskInput: input, currentUploadedFiles, runDir, executionTarget } = options;
+  const pathNote = localPathNote(executionTarget);
+  const currentUploadedFilesSection = buildCurrentUploadedFilesText(currentUploadedFiles, pathNote);
   const runDirSection = runDir
     ? `
-    # 当前会话目录
+    # 当前会话目录${pathNote}
       - \`${runDir}\`
     `
     : '';
@@ -394,22 +398,6 @@ ${runDirSection ? `\n${runDirSection}` : ''}
 \`\`\`
 ${currentUploadedFilesSection ? `\n\n${currentUploadedFilesSection}` : ''}
   `.trim();
-}
-
-function buildExecutorPlainTextPrompt(options: {
-  taskInput: ParsedDelegateExecutorInput;
-  currentUploadedFiles?: DelegatedUploadedFile[];
-  runDir?: string;
-}): string {
-  const sections = [
-    buildExecutorTaskIntro(
-      options.taskInput,
-      options.currentUploadedFiles,
-      options.runDir,
-    ),
-  ];
-
-  return sections.join('\n\n');
 }
 
 async function removeTemporaryPaths(temporaryPaths: string[]): Promise<void> {
@@ -944,10 +932,12 @@ export async function runDelegatedTask(
   // 视觉识别总开关关闭时从全集排除视觉类工具 inspect_media（声明层过滤；执行层拦截见
   // executor-registry.executeToolCall）。
   // visionEnabled 改读本次 run 快照（原直读 configManager 全局，运行中他处切方案会实时改变工具集）
+  const { executionTarget } = toolContext;
   const delegatedExecutorTools = getExecutorOpenAITools(
     options.runtimeSettingsSnapshot.visionEnabled
       ? undefined
       : getDefaultEnabledExecutorToolNames().filter((name) => name !== 'inspect_media'),
+    executionTarget,
   );
 
 // 构建消息
@@ -955,6 +945,7 @@ export async function runDelegatedTask(
     taskInput: parsedInput,
     currentUploadedFiles: options.currentUploadedFiles,
     runDir: toolContext.runDir,
+    executionTarget,
   });
   // 目录即建：构建系统提示词前确保会话目录 / 人员专属技能库真实存在，
   // 两处路径均为确定值并随后无条件注入提示词（不再以缺省或空白跳过）。
@@ -970,6 +961,7 @@ export async function runDelegatedTask(
       role: 'system',
       content: buildExecutorSystemPrompt({
         sessionDirectoryText: `当前对话目录：${sessionDirectory}`,
+        executionTarget,
         patchOutputDir: options.outputDir,
         // 人员专属技能库绝对路径 + 清单章节注入（扩展技能构建/维护规则章节与清单章节消费点）
         memberSkillsDirText: memberSkillsDir,
@@ -1666,7 +1658,9 @@ export async function authoritativeBriefRead(
     }
     chapterBlocks.push(buildAuthoritativeBriefChapterMarkdown(chapter));
   }
-  const markdownContent = chapterBlocks.length > 0 ? `${chapterBlocks.join('\n\n')}\n` : '';
+  const brief = chapterBlocks.length > 0 ? `${chapterBlocks.join('\n\n')}\n` : '';
+  const markdownContent = context.executionTarget?.kind === 'ssh'
+    ? await deliverBriefDiff(brief, resolveMonthlyOutputDir()) : brief;
 
   await appendFile(reportMdPath, markdownContent, 'utf8');
 

@@ -1,9 +1,5 @@
-import type { Stats } from 'node:fs';
-import { createReadStream } from 'node:fs';
-import { appendFile, realpath, stat } from 'node:fs/promises';
-import path from 'node:path';
+import { fileTool, type FileStats, type ToolFileSystem } from './file-system';
 
-import { type ToolRuntimeContext } from './runtime-context';
 import { buildToolResult, type ToolResult } from './result';
 import { ensureErrorMessage, normalizeString } from '../utils/index';
 import {
@@ -114,10 +110,11 @@ function locateUtf8ErrorOffset(chunk: Buffer, chunkStartOffset: number): number 
  * 同时统计 0x0A 总数、其中前一字节为 0x0D 的数量（CRLF 数量）与孤立 0x0D 数量（其后一字节不是 0x0A；分块末字节的 0x0D 延后到下一分块首字节判定），供换行风格探测使用。
  */
 async function scanTextFile(
+  fs: ToolFileSystem,
   filePath: string,
   signal?: AbortSignal,
 ): Promise<ScanOutcome> {
-  const stream = createReadStream(filePath, { highWaterMark: SCAN_CHUNK_BYTES });
+  const stream = fs.createReadStream(filePath, { highWaterMark: SCAN_CHUNK_BYTES });
   const decoder = new TextDecoder('utf-8', { fatal: true });
   let size = 0;
   let newlineCount = 0;
@@ -266,9 +263,9 @@ async function scanTextFile(
  * 换行风格探测（三态多数决）：CRLF / 裸 LF / 孤立 CR 三者中严格多数者胜出，任一平票一律回退 LF；
  * 文件不含任何换行符（含 0 字节空文件）时按运行平台兜底（win32 → CRLF，其它 → LF），不写死单一换行符。
  */
-function resolveTargetNewline(stats: FileTextStats): string {
+function resolveTargetNewline(stats: FileTextStats, platform: NodeJS.Platform): string {
   if (stats.newlineCount === 0 && stats.crOnlyCount === 0) {
-    return process.platform === 'win32' ? '\r\n' : '\n';
+    return platform === 'win32' ? '\r\n' : '\n';
   }
 
   const bareLfCount = stats.newlineCount - stats.crlfCount;
@@ -367,12 +364,9 @@ function buildFileAccessErrorResult(error: unknown): ToolResult {
  * - 编码仅支持 UTF-8（BOM 原样保留）；UTF-16 BOM → UNSUPPORTED_ENCODING；NUL 或严格解码失败 → NOT_TEXT_FILE；
  * - 返回恰好四个字段：lines_before / lines_added / lines_after / file_path，且 lines_after 为写后重新完整扫描实测；
  *   若实测不满足 lines_before + lines_added = lines_after，返回 APPEND_VERIFY_FAILED 而不是破坏恒等式的数据。
- * 纯 Node fs 实现；仅支持本地文件系统，支持 context.signal 取消。
  */
-export async function fsAppendText(
-  input: unknown,
-  context: ToolRuntimeContext,
-): Promise<ToolResult> {
+export const fsAppendText = fileTool(async (input, context, fs) => {
+  const { stat, realpath, appendFile } = fs;
   const resolvedInput =
     input && typeof input === 'object' ? (input as FsAppendTextInput) : {};
 
@@ -394,12 +388,12 @@ export async function fsAppendText(
     });
   }
 
-  if (!path.isAbsolute(pathRaw)) {
+  if (!fs.isAbsolute(pathRaw)) {
     return buildToolResult({
       success: false,
       code: ERR_INVALID_ARGUMENT,
       message:
-        'path 必须为绝对路径：请提供当前运行平台可识别的绝对路径（Windows 形如 E:\\dir\\file.txt，POSIX 形如 /dir/file.txt）',
+        'path 必须为绝对路径：请提供当前运行平台可识别的绝对路径',
     });
   }
 
@@ -429,8 +423,8 @@ export async function fsAppendText(
   }
 
   const ensureLeadingNewline = parsedEnsureLeadingNewline ?? true;
-  const targetPath = path.resolve(pathRaw);
-  let fileStat: Stats;
+  const targetPath = fs.resolve(pathRaw);
+  let fileStat: FileStats;
 
   try {
     fileStat = await stat(targetPath);
@@ -458,7 +452,7 @@ export async function fsAppendText(
     });
   }
 
-  const beforeScan = await scanTextFile(realPath, context.signal);
+  const beforeScan = await scanTextFile(fs, realPath, context.signal);
 
   if (!beforeScan.ok) {
     return buildToolResult({
@@ -469,7 +463,7 @@ export async function fsAppendText(
   }
 
   const before = beforeScan.stats;
-  const targetNewline = resolveTargetNewline(before);
+  const targetNewline = resolveTargetNewline(before, fs.platform);
   // 末尾为 0x0A 或孤立 0x0D 都视为「末尾已是换行」，避免补出 "\r\r\n" 之类的空行
   const fileEndsWithNewline = before.lastByte === 0x0a || before.lastByte === 0x0d;
   const needsLeadingNewline =
@@ -512,7 +506,7 @@ export async function fsAppendText(
   }
 
   try {
-    await appendFile(realPath, appendBuffer);
+    await appendFile(realPath, appendBuffer, before.size);
   } catch (error) {
     return buildToolResult({
       success: false,
@@ -521,7 +515,7 @@ export async function fsAppendText(
     });
   }
 
-  const afterScan = await scanTextFile(realPath, context.signal);
+  const afterScan = await scanTextFile(fs, realPath, context.signal);
 
   if (!afterScan.ok) {
     return buildToolResult({
@@ -555,4 +549,4 @@ export async function fsAppendText(
       file_path: realPath,
     },
   });
-}
+});

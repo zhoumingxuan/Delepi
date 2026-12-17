@@ -49,11 +49,11 @@ function buildRunWithPythonDescription(): string {
     `;
 }
 
-function buildReadFileDescription(): string {
+function buildReadFileDescription(remote: boolean): string {
     return `
     - 【高优先级】
     - 读取【非结构化的文本文件】的工具，按行读取文件，会返回每一行行号，行号从 1 开始；同时支持分段读取和全部读取。
-    - **此工具仅限于搜索本地文件读取，不适配远程文件读取**
+    - **${remote ? '此工具已支持对【目标环境】直接操作' : '此工具仅限于搜索本地文件读取，不适配远程文件读取'}**
     - **代码文件,MarkDown文件不算结构化文件，仅算有一定格式的文件**。
     - 结构化的文本文件（例如:json文件，jsonl文件等），优先通过run_with_python 读取。
     - 分段读取end_line必填；全部读取则不需要填end_line。
@@ -63,11 +63,11 @@ function buildReadFileDescription(): string {
     `;
 }
 
-function buildFsSearchDescription(): string {
+function buildFsSearchDescription(remote: boolean): string {
     return `
     - 【高优先级】
-    - 本地文件系统搜索工具，按内容查找文本出现在哪一行，可按正则匹配内容。
-    - **此工具仅限于搜索本地文件系统，不适配远程文件系统**
+    - 文件系统搜索工具，按内容查找文本出现在哪一行，可按正则匹配内容。
+    - **${remote ? '此工具已支持对【目标环境】直接操作' : '此工具仅限于搜索本地文件系统，不适配远程文件系统'}**
     - 需要模式匹配（例如 TODO|FIXME、日志格式、多个关键字任一）时开启正则，匹配文本按 JavaScript 正则语法书写。
     - 每条命中都会给出：命中文件的绝对路径、命中所在行的文本、命中片段在该行内的起始字符位置与结束字符位置。
     - 行号和字符位置都从 1 开始数，行号就是文件里的第几行；结束字符位置指的是命中片段的最后一个字符在该行里的位置，首尾都算在命中范围内。
@@ -80,31 +80,32 @@ function buildFsSearchDescription(): string {
     `;
 }
 
-function buildFsListDescription(): string {
+function buildFsListDescription(remote: boolean): string {
     return `
     - 【高优先级】
-    - 本地文件系统目录列举工具：对【目标目录】做递归遍历，列举全部文件与目录条目（不做任何名称或内容过滤）。
-    - **此工具仅限于列举本地文件系统，不适配远程文件系统**
+    - 文件系统目录列举工具：对【目标目录】做递归遍历，列举全部文件与目录条目（不做任何名称或内容过滤）。
+    - **${remote ? '此工具已支持对【目标环境】直接操作' : '此工具仅限于列举本地文件系统，不适配远程文件系统'}**
     - 无法访问的条目记入 skipped_paths（格式为「相对路径: 错误信息」，路径分隔符统一为 /）并跳过，不中断整体列举。
     **必须注意**
     - a.entries 中的 path 为绝对路径，name 仅为条目名（不含父目录）；跨工具引用文件时**务必使用绝对路径**。
     `;
 }
 
-function buildFsStatDescription(): string {
+function buildFsStatDescription(remote: boolean): string {
     return `
     - 【高优先级】
-    - 本地文件系统路径信息工具：查询单个【文件或目录】路径自身及其指向对象的属性明细；路径不存在时给出明确的不存在判定。
-    - **此工具仅限于查询本地文件系统，不适配远程文件系统**
+    - 文件系统路径信息工具：查询单个【文件或目录】路径自身及其指向对象的属性明细；路径不存在时给出明确的不存在判定。
+    - **${remote ? '此工具已支持对【目标环境】直接操作' : '此工具仅限于查询本地文件系统，不适配远程文件系统'}**
     - size_bytes 为字节数（仅 file 与 symlink 有该字段）。
     `;
 }
 
-function buildFsAppendTextDescription(): string {
+function buildFsAppendTextDescription(remote: boolean): string {
     return `
     - 【高优先级】
-    - 本地文件系统工具：只把文本追加到单个【纯文本文件】的末尾。
-    - **仅适用于本地纯文本 UTF-8 文件：不适配远程文件系统；目标文件不是纯文本或不是 UTF-8（如 PDF、Word、Excel、图片等）时会被拒绝，不会自动转码，也不写入任何内容。**
+    - 文件系统工具：只把文本追加到单个【纯文本文件】的末尾。
+    - **${remote ? '此工具已支持对【目标环境】直接操作' : '此工具仅适用于本地纯文本文件，不适配远程文件系统'}**
+    - **仅适用于纯文本 UTF-8 文件；目标文件不是纯文本或不是 UTF-8（如 PDF、Word、Excel、图片等）时会被拒绝，不会自动转码，也不写入任何内容。**
     - 返回主要为四个字段：lines_before（追加前的行数）、lines_added（本次实际新增的行数）、lines_after（追加后的行数）、file_path（目标文件绝对路径）。
     **必须注意**
     - a.lines_added 为 0 表示新增内容并入了末尾已有的一行，不代表追加失败。
@@ -169,7 +170,7 @@ export const EXECUTOR_TOOLS = {
         config: {
             name: 'write_task_log',
             displayName: '写入任务日志',
-            buildDescription: buildWriteTaskLogDescription(),
+            buildDescription: buildWriteTaskLogDescription,
         },
         parameters: {
             type: 'object',
@@ -206,7 +207,7 @@ export const EXECUTOR_TOOLS = {
         config: {
             name: 'authoritative_brief_write',
             displayName: '权威简报写入',
-            buildDescription: buildAuthoritativeBriefWriteDescription(),
+            buildDescription: buildAuthoritativeBriefWriteDescription,
         },
         parameters: {
             type: 'object',
@@ -235,7 +236,7 @@ export const EXECUTOR_TOOLS = {
         config: {
             name: 'authoritative_brief_read',
             displayName: '权威简报读取',
-            buildDescription: buildAuthoritativeBriefReadDescription(),
+            buildDescription: buildAuthoritativeBriefReadDescription,
         },
         parameters: {
             type: 'object',
@@ -250,7 +251,7 @@ export const EXECUTOR_TOOLS = {
         config: {
             name: 'fs_search',
             displayName: '文件系统搜索',
-            buildDescription: buildFsSearchDescription(),
+            buildDescription: buildFsSearchDescription,
         },
         parameters: {
             type: 'object',
@@ -294,7 +295,7 @@ export const EXECUTOR_TOOLS = {
         config: {
             name: 'fs_list',
             displayName: '目录列表',
-            buildDescription: buildFsListDescription(),
+            buildDescription: buildFsListDescription,
         },
         parameters: {
             type: 'object',
@@ -320,7 +321,7 @@ export const EXECUTOR_TOOLS = {
         config: {
             name: 'fs_stat',
             displayName: '路径详情',
-            buildDescription: buildFsStatDescription(),
+            buildDescription: buildFsStatDescription,
         },
         parameters: {
             type: 'object',
@@ -339,7 +340,7 @@ export const EXECUTOR_TOOLS = {
         config: {
             name: 'read_file',
             displayName: '文件读取',
-            buildDescription: buildReadFileDescription(),
+            buildDescription: buildReadFileDescription,
         },
         parameters: {
             type: 'object',
@@ -347,7 +348,7 @@ export const EXECUTOR_TOOLS = {
                 path: {
                     type: 'string',
                     description:
-                        '必填。要读取的本地【非结构化的文本文件】路径，必须使用绝对路径。',
+                        '必填。要读取的【非结构化的文本文件】路径，必须使用绝对路径。',
                 },
                 start_line: {
                     type: 'integer',
@@ -379,7 +380,7 @@ export const EXECUTOR_TOOLS = {
         config: {
             name: 'fs_append_text',
             displayName: '文本追加',
-            buildDescription: buildFsAppendTextDescription(),
+            buildDescription: buildFsAppendTextDescription,
         },
         parameters: {
             type: 'object',
@@ -407,7 +408,7 @@ export const EXECUTOR_TOOLS = {
         config: {
             name: 'run_with_python',
             displayName: 'Python 脚本执行',
-            buildDescription: buildRunWithPythonDescription(),
+            buildDescription: buildRunWithPythonDescription,
         },
         parameters: {
             type: 'object',
@@ -448,7 +449,7 @@ export const EXECUTOR_TOOLS = {
         config: {
             name: 'inspect_media',
             displayName: '视觉识别',
-            buildDescription: buildInspectMediaDescription(),
+            buildDescription: buildInspectMediaDescription,
         },
         parameters: {
             type: 'object',
@@ -480,7 +481,7 @@ export const EXECUTOR_TOOLS = {
         config: {
             name: 'run_shell',
             displayName: '命令行执行',
-            buildDescription: buildRunShellDescription(),
+            buildDescription: buildRunShellDescription,
         },
         parameters: {
             type: 'object',
@@ -516,7 +517,7 @@ export const EXECUTOR_TOOLS = {
         config: {
             name: 'query_skill',
             displayName: '技能查询',
-            buildDescription: buildSkillQueryDescription(),
+            buildDescription: buildSkillQueryDescription,
         },
         parameters: {
             type: 'object',
