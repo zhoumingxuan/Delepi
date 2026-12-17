@@ -261,6 +261,7 @@ export function useFileUpload(options: UseFileUploadOptions): UseFileUploadRetur
   const addPendingFiles = useCallback(
     async (files: File[]) => {
       if (!files.length) return;
+      const originalConversation = conversationIdRef.current;
 
       // ── ① prepare：MIME 字节签名探测 + localKey 生成（全部在更新器外派生）──
       type PreparedFile = {
@@ -353,7 +354,11 @@ export function useFileUpload(options: UseFileUploadOptions): UseFileUploadRetur
       if (!acceptedCandidates.length) return;
 
       // ── ③ 会话就绪：无会话粘贴在粘贴时刻前置创建会话（不存在挂起等待）──
-      let convId = conversationIdRef.current;
+      if (originalConversation !== conversationIdRef.current) {
+        notify('warning', '会话已切换，附件未添加');
+        return;
+      }
+      let convId = originalConversation;
       if (!convId) {
         convId = await ensureConversation();
         if (!convId) return; // 创建失败由会话入口统一提示。

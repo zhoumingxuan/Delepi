@@ -34,7 +34,7 @@ import { ConfigDrawer } from './ConfigDrawer';
 import { Sidebar } from './Sidebar';
 import { SenderBox, type DraftActions } from './SenderBox';
 import { useExecutionTarget } from '../hooks/useExecutionTarget';
-import type { ExecutionTarget } from '@shared/project-ssh';
+import { isAbsoluteDirectory, type ExecutionTarget } from '@shared/project-ssh';
 import { useChat } from '../hooks/useChat';
 import {
   useExecutorTaskRecords,
@@ -91,12 +91,11 @@ type NewConversationProfileChoice =
 type QueuedSend = { text: string; executionTarget: ExecutionTarget; conversationId: string };
 
 export function ChatShell() {
-  const workspace = useProjects();
-  const { assign, filter, setFilter, forget } = workspace;
   const { message: messageApi } = AntApp.useApp();
 
   const {
     messages,
+    historyReady,
     messageLoading,
     conversationId,
     conversations,
@@ -125,20 +124,40 @@ export function ChatShell() {
     onCancelPendingSettleReissue,
   } = useChat({ messageApi: { error: (content: string) => messageApi.error(content) } });
 
-  const project = conversationId ? workspace.projects.find(p => p.ids.includes(conversationId))
-    : workspace.projects.find(p => p.id === workspace.filter);
-  const execution = useExecutionTarget(conversationId, project);
-  const { target, remote, select } = execution;
-  const [directory, setDirectory] = useState<'local' | 'ssh' | null>(null);
+  const workspace = useProjects(conversationId);
+  const { assign, filter, setFilter, forget, conversationFor } = workspace;
   const browsing = workspace.projects.find(p => p.id === filter);
+  const project = conversationId ? workspace.owner.get(conversationId) : browsing;
+  const execution = useExecutionTarget(conversationId, project);
+  const { target, remote, select, draftKey } = execution;
+  const [directoryMode, setDirectory] = useState<'auto' | 'local' | 'ssh' | null>(null);
+  const directory = directoryMode === 'auto'
+    ? (browsing?.ssh && (!isAbsoluteDirectory(browsing.path) || target?.kind === 'ssh') ? 'ssh' : 'local')
+    : directoryMode;
   const access = useProjectRoot(directory === 'ssh' ? browsing?.ssh : directory === 'local' ? browsing?.path : undefined);
   const viewingTarget = project && project.id === filter && directory === target?.kind;
+  const draftsRef = useRef(new Map<string, string>());
+  const carryDraftTo = useRef<string | null>(null);
+  const currentDraft = useRef(draftKey);
+  currentDraft.current = draftKey;
   const createConversation = useCallback(async (profileId?: string) => {
+    if (currentDraft.current !== draftKey) return null;
     const result = await createChat(profileId);
-    if (result && filter && filter !== 'none') assign(result.id, filter);
-    if (result && !conversationId && remote && target) select(target, result.id);
+    if (!result) return null;
+    if (filter && filter !== 'none') assign(result.id, filter);
+    if (!conversationId && remote && target) select(target, result.id);
+    if (currentDraft.current !== draftKey && currentDraft.current !== result.id) {
+      // 等待创建期间切到了另一个项目，草稿仍随刚创建的会话走。
+      const text = draftsRef.current.get(draftKey);
+      if (!conversationId && text) {
+        draftsRef.current.set(result.id, text);
+        draftsRef.current.delete(draftKey);
+      }
+      return null;
+    }
+    if (!conversationId) carryDraftTo.current = result.id;
     return result;
-  }, [createChat, assign, filter, conversationId, remote, target, select]);
+  }, [createChat, assign, filter, conversationId, remote, target, select, draftKey]);
 
   // 当前会话错误统一提示一次。
   const shownErrorRef = useRef<string | null>(null);
@@ -165,19 +184,11 @@ export function ChatShell() {
   // ============================================================
 // 无会话粘贴前置建会话 + 批次级用户反馈注入（粘贴即落盘）
   // ============================================================
-  // 无会话传截图 → 前置建会话激活的新会话 id（一次性标记，BUG2 修复）：
-  //   下方草稿换装 useLayoutEffect 据此识别「上传隐式建会话」的 null→新会话切换，
-  //   跳过换装、保留输入框文字
-  const uploadCarryoverConversationIdRef = useRef<string | null>(null);
-// 无会话粘贴 → 前置创建会话（复用 useChat.createConversation：在途去重/基准判定均沿用）
-  const ensureConversationForUpload = useCallback(async (): Promise<string | null> => {
+  const ensureConversationForUpload = useCallback(async () => {
     const conv = await createConversation();
-    if (conv?.id) {
-      // 标记本次前置建会话激活的新会话（草稿换装 useLayoutEffect 的 carryover 分支一次性消费）
-      uploadCarryoverConversationIdRef.current = conv.id;
-    }
+    if (!conv && currentDraft.current !== draftKey) messageApi.warning('会话已切换，附件未添加');
     return conv?.id ?? null;
-  }, [createConversation]);
+  }, [createConversation, draftKey, messageApi]);
   // 粘贴批次级用户反馈（预筛跳过 / 会话创建失败 / 批次聚合失败 toast，接 messageApi）
   const notifyUpload = useCallback(
     (level: 'warning' | 'error', text: string) => {
@@ -195,9 +206,6 @@ export function ChatShell() {
     setConversationId: setUploadConversationId,
   } = useFileUpload({ ensureConversation: ensureConversationForUpload, notify: notifyUpload });
 
-  // 无会话 id（conversationId === null）发送流程的哨兵键：null 在途期间发送流程会异步创建会话，
-  // 期间二次点击可能重复建会话/重复发送，故该键在途时保持与原全局锁一致的全局拦截语义
-  const NO_CONVERSATION_FLIGHT_KEY = '__no_conversation_in_flight__';
   const sendInFlightConversationIdsRef = useRef<Set<string>>(new Set()); // 防重入（按会话隔离）：记录在途发送的会话 id，拦截同会话重复触发
   // （取消后窗口内发送排队重发）：取消窗口内暂存的待发文本（按会话 ID 键控）。
   //   flightKey 命中且该会话存在"取消待收口"标记时暂存原文本；flightKey 释放（前序
@@ -211,10 +219,7 @@ export function ChatShell() {
 
   const [inputValue, setInputValue] = useState('');
   const draftActions = useRef<DraftActions>(null);
-// 草稿会话级隔离：按会话 ID 缓存未发送草稿（键 null = 无会话列表态）
-  const draftsRef = useRef<Map<string | null, string>>(new Map());
-  // 草稿保存/恢复的切换边界判定基准（上一会话 ID）
-  const prevDraftConversationIdRef = useRef<string | null>(conversationId);
+  const previousDraft = useRef({ draftKey, conversationId });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [configDrawerActiveTab, setConfigDrawerActiveTab] = useState<'model' | 'python' | 'other' | 'team' | 'memory'>('model');
@@ -281,39 +286,22 @@ const { check } = useConfigReadiness({ config });
     [conversations, conversationId],
   );
 
-  // ============================================================
-// 草稿会话级隔离：conversationId 变化 = 会话切换边界 ——
-  //   离开会话：保存当前输入草稿到 draftsRef[离开会话ID]（空草稿不落 Map）
-  //   进入会话：恢复 draftsRef[进入会话ID]（无草稿 → 空串）
-  //   useLayoutEffect（paint 前换装）：避免旧会话草稿闪现一帧
-  //   幂等：prevId === conversationId 直接返回（StrictMode 双执行 / 依赖重跑安全）
-  // ============================================================
+  // 空项目也有独立的输入位置。切换前保存草稿，首次创建时随新会话迁移。
   useLayoutEffect(() => {
-    const prevId = prevDraftConversationIdRef.current;
-    if (prevId === conversationId) return;
-    // 无会话传截图前置建会话（ensureConversationForUpload）触发的 null→新会话激活：
-    //   不是用户显式切会话，不做草稿换装——输入框文字原样保留（随新会话）；
-    //   无会话态草稿位同步清掉，防该文本之后被复活回输入框。该标记一次性消费：
-    //   任何会话切换边界都先作废，避免未激活/过期标记误命中后续切换
-    const uploadCarryoverId = uploadCarryoverConversationIdRef.current;
-    uploadCarryoverConversationIdRef.current = null;
-    if (prevId === null && uploadCarryoverId !== null && conversationId === uploadCarryoverId) {
-      draftsRef.current.delete(null);
-      prevDraftConversationIdRef.current = conversationId;
+    const previous = previousDraft.current;
+    if (previous.draftKey === draftKey) return;
+    previousDraft.current = { draftKey, conversationId };
+    const carryId = carryDraftTo.current;
+    carryDraftTo.current = null;
+    if (!previous.conversationId && carryId && conversationId === carryId) {
+      draftsRef.current.delete(previous.draftKey);
       return;
     }
-    // 会话已删除（含删除活跃会话触发的 →null 切换）不保存其草稿，防已删会话草稿残留
-    const prevStillExists = prevId === null || conversations.some((c) => c.id === prevId);
-    if (prevStillExists) {
-      if (inputValue.trim().length > 0) {
-        draftsRef.current.set(prevId, inputValue);
-      } else {
-        draftsRef.current.delete(prevId); // 空草稿不落 Map：Map 体量上界=有草稿的会话数
-      }
-    }
-    setInputValue(draftsRef.current.get(conversationId) ?? '');
-    prevDraftConversationIdRef.current = conversationId;
-  }, [conversationId, inputValue, conversations]);
+    const exists = !previous.conversationId || conversations.some(c => c.id === previous.conversationId);
+    if (exists && inputValue.trim()) draftsRef.current.set(previous.draftKey, inputValue);
+    else draftsRef.current.delete(previous.draftKey);
+    setInputValue(draftsRef.current.get(draftKey) ?? '');
+  }, [draftKey, conversationId, inputValue, conversations]);
 
   // ============================================================
 // useFileUpload 需要知道当前会话 ID 才能调用 file:upload
@@ -321,7 +309,7 @@ const { check } = useConfigReadiness({ config });
   // 切会话清理由 hook 内 setConversationId 规则承担（A→B/A→null 清空本地列表，
   // 磁盘文件保留；已随消息发送的文件不再拉回输入框）
   // ============================================================
-  useEffect(() => {
+  useLayoutEffect(() => {
     setUploadConversationId(conversationId);
   }, [conversationId, setUploadConversationId]);
 
@@ -343,6 +331,8 @@ const { check } = useConfigReadiness({ config });
       if (!payload?.conversationId) {
         return;
       }
+      setFilter('');
+      setDirectory(null);
       switchConversation(payload.conversationId);
       const title = payload.conversationTitle || '新对话';
       messageApi.success(
@@ -353,7 +343,7 @@ const { check } = useConfigReadiness({ config });
       );
     });
     return unsubscribe;
-  }, [messageApi, switchConversation]);
+  }, [messageApi, switchConversation, setFilter]);
 
   // ============================================================
 // 落盘窗口中的文件数取自 useFileUpload.savingCount
@@ -427,6 +417,7 @@ const { check } = useConfigReadiness({ config });
    */
   const resolveNewConversationProfileChoice = useCallback(async (): Promise<NewConversationProfileChoice | null> => {
     const precheck = await prepareNewConversation();
+    if (currentDraft.current !== draftKey) return null;
     if (!precheck) {
       // 前置检查取回失败（IPC 异常）：prepareNewConversation 内已提示，此处显式失败中止
       return null;
@@ -448,7 +439,7 @@ const { check } = useConfigReadiness({ config });
       return null;
     }
     return { kind: 'profile', profileId: selectedProfileId };
-  }, [messageApi, prepareNewConversation, requestProfileSelection]);
+  }, [messageApi, prepareNewConversation, requestProfileSelection, draftKey]);
 
   // 模型配置就绪不参与按钮禁用判定：发送前置守卫在 handleSend 内以「会话绑定方案」权威判定，
   // 未就绪时弹窗显式失败（不按全局运行时键置灰，避免会话绑定方案非全局激活时误判为不可发送）。
@@ -502,10 +493,9 @@ const { check } = useConfigReadiness({ config });
     //   方案决策与就绪守卫在下方（与正常发送同一顺序）逐项生效，重发仍通过全部现有发送守卫
     const executionTarget: ExecutionTarget | undefined = queued ? queued.executionTarget : target;
     if (!executionTarget || (!queued && !canSend)) return;
-    // 防重入（按会话隔离，双击/回车连击）：同会话在途则拦截；无会话 id（null→创建会话流程）在途时保持原全局拦截语义
-    // ：flightKey 直接复用进入时捕获的 targetConversationId（与守卫/发送同源，杜绝二次读取状态漂移）
-    const flightConversationId = targetConversationId; // 捕获进入 handleSend 时的会话 id：finally 释放必须用此捕获值，防会话切换后误删他话
-    const flightKey = flightConversationId ?? NO_CONVERSATION_FLIGHT_KEY;
+    // 创建前按草稿位置防重入，已有对话按发送时的会话 ID 隔离。
+    const flightConversationId = targetConversationId;
+    const flightKey = flightConversationId ?? draftKey;
     if (sendInFlightConversationIdsRef.current.has(flightKey)) {
       // ：命中防重入时按"取消待收口"标记区分——
       //   a) 标记存在（用户已取消、前序 chat:send promise 尚未 settle，flightKey 未释放
@@ -526,7 +516,7 @@ const { check } = useConfigReadiness({ config });
       if (root) {
         const problem = await access.check(root);
         const current = draftAtSend.current;
-        if (!queued && (current.conversationId !== targetConversationId || current.inputValue !== sendText ||
+        if (!queued && (currentDraft.current !== draftKey || current.conversationId !== targetConversationId || current.inputValue !== sendText ||
             current.pendingFiles !== pendingFiles || current.target !== executionTarget)) return;
         if (problem) {
           if (!viewingTarget || !access.visible()) messageApi.error(problem);
@@ -562,8 +552,9 @@ const { check } = useConfigReadiness({ config });
         setShowConfigCheckModal(true);
         return;
       }
-      const readyItems = pendingFiles.filter((i) => i.uploadStatus === 'ready' && i.uploadedFile);
-      const errorItems = pendingFiles.filter((i) => i.uploadStatus === 'error');
+      const files = targetConversationId === conversationId ? pendingFiles : [];
+      const readyItems = files.filter((i) => i.uploadStatus === 'ready' && i.uploadedFile);
+      const errorItems = files.filter((i) => i.uploadStatus === 'error');
 // ── 场景d：上传失败文件 → 明确提示，不随消息发送 ──
       if (errorItems.length > 0) {
         messageApi.warning(`${errorItems.length} 个文件上传失败，将不随消息发送`);
@@ -576,13 +567,15 @@ const { check } = useConfigReadiness({ config });
         storageKey: item.uploadedFile!.storageKey,
       }));
       // 发送即清空输入框附件（clearLocalOnly 仅清本地 state，不触发 file:delete，保留磁盘文件）
-      clearLocalOnly();
-      setInputValue('');
-      if (createdConversationForSend) {
-        // 本次发送已消费输入文本：清掉「无会话态」草稿快照（无会话直发创建会话时，会话切换边界会把
-        //   当时的输入文本记为该态草稿），避免之后删除该会话时已发送文本被恢复回输入框
-        draftsRef.current.delete(null);
+      const active = () => currentDraft.current === resolvedConversationId ||
+        (createdConversationForSend && currentDraft.current === draftKey);
+      if (active()) {
+        clearLocalOnly();
+        setInputValue('');
+      } else if (draftsRef.current.get(resolvedConversationId) === sendText) {
+        draftsRef.current.delete(resolvedConversationId);
       }
+      if (createdConversationForSend) draftsRef.current.delete(draftKey);
 // 第三参显式传入已解析的目标会话 ID（已有会话=进入时捕获值；无会话直发=本次方案决策新建的会话 id）——
       //   sendMessage 内部五重守卫与 IPC 投递均按该 ID 判定/路由，不再依赖 await 后的 conversationIdRef.current
 // 发送文本统一取 sendText（queued 重发=原文本快照，正常= inputValue 不变）
@@ -590,7 +583,8 @@ const { check } = useConfigReadiness({ config });
       if (!sent && !queued) {
 // 受理失败（守卫拦截 / 创建在途去重 / 投递失败）：恢复草稿，杜绝文本静默丢失
         //   （替代原 creatingConversation 在途拦截对输入文本的隐式保护副作用）
-        setInputValue(sendText);
+        if (active()) setInputValue(sendText);
+        else draftsRef.current.set(resolvedConversationId, sendText);
       }
     } finally {
       sendInFlightConversationIdsRef.current.delete(flightKey); // 释放进入时捕获的键：禁用 finally 时刻的 conversationId 状态变量（会话切换后已变值会误删他话）
@@ -612,6 +606,7 @@ const { check } = useConfigReadiness({ config });
     target,
     access,
     viewingTarget,
+    draftKey,
     canSend,
     abortChat,
     sendMessage,
@@ -715,11 +710,13 @@ const { check } = useConfigReadiness({ config });
   );
 
   const handleRemoveConversation = useCallback(
-    (id: string) => {
-      draftsRef.current.delete(id); // 删除会话同步清理其草稿（非活跃删除无切换边界，须显式清理）
-      void deleteConversation(id);
+    async (id: string) => {
+      if (await deleteConversation(id)) {
+        draftsRef.current.delete(id);
+        forget([id]);
+      }
     },
-    [deleteConversation],
+    [deleteConversation, forget],
   );
 
   // 清理对话（会话批量清理）：执行 + 四类反馈分支（success/warning/error/info）
@@ -778,8 +775,16 @@ const { check } = useConfigReadiness({ config });
     window.addEventListener('resize', resize);
     return () => window.removeEventListener('resize', resize);
   }, []);
-  useLayoutEffect(() => setPanel(null), [conversationId]);
+  useLayoutEffect(() => setPanel(null), [draftKey]);
   const { activeTaskView, openTask, closePanel, activeDelegateCallId } = executorRecords;
+  const selectProject = useCallback((id: string) => {
+    const next = conversationFor(id, conversations);
+    setFilter(id);
+    setDirectory(id && id !== 'none' ? 'auto' : null);
+    // 两个空项目的会话 ID 都是 null，仍需使旧页面的异步操作失效。
+    if (!next || next !== conversationId) switchConversation(next);
+    if (!next) requestAnimationFrame(() => draftActions.current?.focus());
+  }, [conversationFor, conversations, conversationId, setFilter, switchConversation]);
   const browseProject = useCallback((projectId: string, remote: boolean) => {
     setFilter(projectId);
     setDirectory(remote ? 'ssh' : 'local');
@@ -859,7 +864,8 @@ const { check } = useConfigReadiness({ config });
     }}>
     <div className="workspace" ref={stageRef}>
       <div hidden={collapsed} className="sidebar-slot">
-        <Sidebar onBrowse={browseProject} onHistory={showHistory} directory={directory} access={access}
+        <Sidebar onSelectProject={selectProject} historyReady={historyReady}
+          onBrowse={browseProject} onHistory={showHistory} directory={directory} access={access}
           onInsert={filter === project?.id && target?.kind === directory ? insertPath : undefined}
           activeMode={target?.kind} conversations={conversations} workspace={workspace} activeConversationId={conversationId}
           onNewChat={handleNewChat} onSearch={openSearch} onSettings={handleGoToConfig}
@@ -884,12 +890,12 @@ const { check } = useConfigReadiness({ config });
           showScrollToBottom={showScrollToBottom} onShowScrollToBottomChange={setShowScrollToBottom}
           isStreaming={isStreaming} messageLoading={messageLoading} />}
         <SenderBox ref={draftActions} welcome={welcome} projectPath={project?.path ?? ''} execution={{ ...execution, select: next => {
-            if (sendInFlightConversationIdsRef.current.has(conversationId ?? NO_CONVERSATION_FLIGHT_KEY)) return;
+            if (sendInFlightConversationIdsRef.current.has(draftKey)) return;
             select(next);
             if (project && (next.kind === 'ssh' || (directory && project.id === filter))) {
               browseProject(project.id, next.kind === 'ssh');
             }
-          } }} conversationId={conversationId}
+          } }}
           directoryOpen={directoryOpen} onToggleDirectory={() => directoryOpen ? showHistory() : project && browseProject(project.id, true)}
           value={inputValue} onChange={setInputValue} onSend={handleSend} onCancel={handleAbort}
           showCancel={showCancel} onBlocked={handleSendBlocked} canSend={canSend}

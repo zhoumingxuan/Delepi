@@ -1,5 +1,6 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { App } from 'antd';
+import type { ConversationListItem } from './useChat';
 
 import { projectSsh, type ProjectSsh } from '@shared/project-ssh';
 
@@ -20,11 +21,35 @@ function readProjects(): Project[] | null {
 }
 
 // 用会话 ID 记录项目归属，移动会话时保留原文件。
-export function useProjects() {
+export function useProjects(conversationId: string | null) {
   const { message } = App.useApp();
   const [projects, setProjects] = useState(readProjects);
   const current = useRef(projects);
   const [filter, setFilter] = useState('');
+  const owner = useMemo(() => new Map((projects ?? []).flatMap(p => p.ids.map(id => [id, p] as const))), [projects]);
+  const lastViewed = useRef(new Map<string, string>());
+  useLayoutEffect(() => {
+    if (conversationId) lastViewed.current.set(owner.get(conversationId)?.id ?? 'none', conversationId);
+  }, [owner, conversationId]);
+
+  // 归属可能含已删 ID，运行中的更新时间也可能先于列表重排。
+  const conversationFor = useCallback((scope: string, history: readonly ConversationListItem[]) => {
+    if (!scope) return conversationId;
+    const previous = lastViewed.current.get(scope);
+    let latest: string | null = null;
+    let latestTime = 0;
+    for (const { id, updatedAt, createdAt } of history) {
+      if ((owner.get(id)?.id ?? 'none') !== scope) continue;
+      if (id === previous) return id;
+      const time = Date.parse(updatedAt || createdAt) || 0;
+      if (!latest || time > latestTime) {
+        latest = id;
+        latestTime = time;
+      }
+    }
+    return latest;
+  }, [conversationId, owner]);
+
   const save = useCallback((items: Project[]) => {
     if (!current.current) {
       message.error('项目数据读取失败，已保留原数据');
@@ -45,7 +70,7 @@ export function useProjects() {
     const items = current.current;
     if (!items || (projectId && !items.some(p => p.id === projectId))) return;
     if (!projectId && !items.some(p => p.ids.includes(id))) return;
-    save(items.map(p => {
+    return save(items.map(p => {
       const ids = p.ids.filter(item => item !== id);
       return { ...p, ids: p.id === projectId ? [...ids, id] : ids };
     }));
@@ -71,7 +96,6 @@ export function useProjects() {
     const next = id ? items.map(p => p.id === id ? { ...p, name, path, ssh } : p)
       : [...items, { id: target, name, path, ssh, ids: [] }];
     if (!save(next)) return false;
-    setFilter(target);
     return target;
   }, [message, save]);
 
@@ -79,6 +103,6 @@ export function useProjects() {
     if (save((current.current ?? []).filter(p => p.id !== id))) setFilter('');
   }, [save]);
 
-  return useMemo(() => ({ projects: projects ?? [], filter, setFilter, assign, update, remove, forget, unavailable: projects === null }),
-    [projects, filter, assign, update, remove, forget]);
+  return useMemo(() => ({ projects: projects ?? [], owner, conversationFor, filter, setFilter, assign, update, remove, forget, unavailable: projects === null }),
+    [projects, owner, conversationFor, filter, assign, update, remove, forget]);
 }

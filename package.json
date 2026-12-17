@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "lint": "eslint src/ --ext .ts,.tsx",
     "typecheck": "tsc --noEmit",
-    "postinstall": "node scripts/postinstall.cjs && electron-builder install-app-deps",
+    "postinstall": "node scripts/postinstall.cjs && node scripts/electron-native.cjs",
     "pack": "node -e \"require('fs').rmSync('release',{recursive:true,force:true})\" && npm run build && electron-builder",
     "build:preset-python": "npx tsx scripts/build-preset-python.ts",
     "verify:preset-python": "npx tsx scripts/build-preset-python.ts --verify-only",
@@ -74,6 +74,7 @@
   },
   "devDependencies": {
     "@ant-design/x": "^2.0.0",
+    "@electron/rebuild": "4.2.0",
     "@types/better-sqlite3": "^7.6.13",
     "@types/echarts": "^4.9.22",
     "@types/js-yaml": "^4.0.9",

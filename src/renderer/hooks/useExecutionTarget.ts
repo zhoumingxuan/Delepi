@@ -31,5 +31,5 @@ export function useExecutionTarget(id: string | null, project?: Project) {
     }
     setChoice({ key: conversationId ?? key, value });
   }, [id, key, message]);
-  return { target, local, remote, select, stale: !!saved && !target, saved };
+  return { draftKey: key, target, local, remote, select, stale: !!saved && !target, saved };
 }

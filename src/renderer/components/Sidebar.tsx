@@ -23,6 +23,8 @@ interface SidebarProps {
   conversations: SidebarConversation[];
   activeConversationId: string | null;
   onBrowse: (projectId: string, remote: boolean) => void;
+  onSelectProject: (id: string) => void;
+  historyReady: boolean;
   onHistory: () => void;
   directory: 'local' | 'ssh' | null;
   activeMode?: 'local' | 'ssh';
@@ -50,20 +52,19 @@ function groupIndex(date: Date, today: number) {
 
 export const Sidebar = memo(function Sidebar({
   conversations, activeConversationId, onNewChat, onSwitchConversation, onRemoveConversation,
-  onRename, onCleanupClick, onSearch, onSettings, workspace, onBrowse, onHistory,
+  onRename, onCleanupClick, onSearch, onSettings, workspace, onBrowse, onHistory, onSelectProject, historyReady,
   directory, activeMode, onInsert, access,
 }: SidebarProps) {
   const { modal, message } = App.useApp();
   const [renameId, setRenameId] = useState('');
   const [title, setTitle] = useState('');
   const [runningOnly, setRunningOnly] = useState(false);
-  const { projects, filter, setFilter, update, assign, remove } = workspace;
+  const { projects, owner, filter, setFilter, update, assign, remove } = workspace;
   const project = projects.find(p => p.id === filter);
   const hasLocal = !!project && isAbsoluteDirectory(project.path);
   const folder = directory === 'ssh' ? project?.ssh : directory === 'local' && hasLocal ? project?.path : undefined;
   const [editor, setEditor] = useState<ProjectDetails | null>(null);
   const [limit, setLimit] = useState(50);
-  const owner = useMemo(() => new Map(projects.flatMap(p => p.ids.map(id => [id, p] as const))), [projects]);
   const filtered = useMemo(() => !filter ? conversations :
     conversations.filter(c => (owner.get(c.id)?.id ?? 'none') === filter), [conversations, owner, filter]);
   const running = filtered.filter(c => c.isRunning).length;
@@ -97,7 +98,7 @@ export const Sidebar = memo(function Sidebar({
       </div>
       <nav className="history-list" aria-label="历史对话">
         {!groups.some(g => g.length) && (
-          <div className="history-empty">{runningOnly ? '暂无执行中的对话' : '暂无历史对话'}</div>
+          <div className="history-empty">{runningOnly ? '暂无执行中的对话' : project ? '此项目暂无对话' : '暂无历史对话'}</div>
         )}
         {groups.map((items, index) => items.length > 0 && (
           <section key={groupNames[index]}>
@@ -127,7 +128,10 @@ export const Sidebar = memo(function Sidebar({
                         setTitle(name);
                         setRenameId(item.id);
                       } else if (key !== 'delete') {
-                        assign(item.id, key === 'none' ? '' : key);
+                        if (assign(item.id, key === 'none' ? '' : key) && filter && item.id === activeConversationId) {
+                          setFilter(key);
+                          setRunningOnly(false);
+                        }
                       } else {
                         modal.confirm({
                           title: '删除对话？', content: name, okText: '删除', cancelText: '取消',
@@ -158,18 +162,13 @@ export const Sidebar = memo(function Sidebar({
       </div>
       <div className="project-filter">
         <FolderOutlined />
-        <Select aria-label="筛选项目" value={filter} variant="borderless"
+        <Select aria-label="切换项目" value={filter} variant="borderless" disabled={!historyReady} loading={!historyReady}
           onChange={id => {
             const next = projects.find(p => p.id === id);
             setRunningOnly(false);
             setLimit(50);
-            if (next) {
-              onBrowse(next.id, !!next.ssh && (!isAbsoluteDirectory(next.path) || next.ids.includes(activeConversationId ?? '') && activeMode === 'ssh'));
-              if (!isAbsoluteDirectory(next.path) && !next.ssh) setEditor(next);
-            } else {
-              onHistory();
-              setFilter(id);
-            }
+            onSelectProject(id);
+            if (next && !isAbsoluteDirectory(next.path) && !next.ssh) setEditor(next);
           }}
           options={[{ value: '', label: '全部项目' }, { value: 'none', label: '未归类' },
             ...projects.map(p => ({ value: p.id, label: p.name }))]} />
@@ -213,7 +212,8 @@ export const Sidebar = memo(function Sidebar({
             )).then(results => {
               if (results.some(result => result && 'error' in result)) message.warning('项目已保存，版本库将在首次使用时重试');
             }).catch(() => message.warning('项目已保存，版本库将在首次使用时重试'));
-            onBrowse(id, !!value.ssh && (!value.path || (value.id === filter && directory === 'ssh')));
+            if (value.id) onBrowse(id, !!value.ssh && (!value.path || directory === 'ssh'));
+            else onSelectProject(id);
             setEditor(null);
             setRunningOnly(false);
           }

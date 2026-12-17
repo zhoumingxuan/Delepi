@@ -19,9 +19,8 @@
   Idempotency: running twice produces identical state with no side effects.
 
 .EXIT_CODES
-  0 = success / no action needed
+  0 = checks passed or repair succeeded
   1 = fatal error (download failure, etc.)
-  2 = auto-repaired but user attention recommended
 
 .NOTES
   PowerShell 5.1 (Windows PowerShell) compatible.
@@ -49,7 +48,6 @@ $ElectronPackageJson = Join-Path $ElectronDir 'package.json'
 $DistDir = Join-Path $ElectronDir 'dist'
 $PathTxt = Join-Path $ElectronDir 'path.txt'
 $DistVersion = Join-Path $DistDir 'version'
-$ExpectedElectronVersion = '42.8.0'
 $MirrorBase = 'https://registry.npmmirror.com/-/binary/electron'
 
 # --- Platform detection (PS 5.1 compatible) ---
@@ -202,7 +200,6 @@ if (-not (Test-Path -LiteralPath $DistDir)) {
 # --- Three-stage checks (idempotent) ---
 $needsRepair = $false
 $repaired = @()
-$skipReason = @()
 
 # Stage 1: dist\version
 $expectedVersionBytes = [System.Text.Encoding]::UTF8.GetBytes($ElectronVersion)
@@ -299,11 +296,9 @@ if (-not (Test-Path -LiteralPath $DistBinary)) {
 }
 
 # --- Final summary ---
-if (-not $needsRepair) {
-    Write-Host "[fix-electron-binary] All checks passed, no action needed"
-    exit 0
-} else {
+if ($needsRepair) {
     Write-Host "[fix-electron-binary] Repaired: $($repaired -join ', ')"
-    Write-Host "[fix-electron-binary] User attention recommended - re-verify if issue persists"
-    exit 2
+} else {
+    Write-Host "[fix-electron-binary] All checks passed, no action needed"
 }
+exit 0

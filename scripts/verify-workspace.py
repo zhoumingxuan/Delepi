@@ -174,7 +174,7 @@ def layout():
     assert rows.nth(3).evaluate('n=>n.scrollWidth<=n.clientWidth')
     assert rows.nth(3).locator('.conversation-project').evaluate('n=>n.scrollWidth>n.clientWidth')
     shot('conversation-projects')
-    p.get_by_role('combobox',name='筛选项目').click()
+    p.get_by_role('combobox',name='切换项目').click()
     l('.ant-select-item-option-content').filter(has_text='年度报表').click()
     p.get_by_role('tab',name='历史对话').click()
     expect(rows).to_have_count(2)
@@ -591,23 +591,25 @@ def project_binding():
         l('.conversation-row[data-active=true] .row-menu').click()
         text('归入项目').hover()
         l('.ant-dropdown-menu-item:visible').get_by_text(name,exact=True).click()
-    def send_to(target, label):
+    def send_to(target, label, chat='c0'):
         draft().fill(label)
         button('发送').click()
         p.wait_for_function('label=>calls.some(c=>c.send?.message===label)',arg=label)
         assert calls('send')[-1]['executionTarget']==target
-        p.evaluate("window.finishRun('c0')")
+        assert calls('send')[-1]['conversationId']==chat
+        p.evaluate("id=>window.finishRun(id)",chat)
     move_to('本月报表')
     send_to({'kind':'local','projectDirectory':'/work/reports'},'第一次归入')
     move_to('核对清单')
     send_to({'kind':'local','projectDirectory':'/work/list'},'转入另一个项目')
     move_to('移出项目')
     send_to({'kind':'local'},'移出')
-    p.get_by_role('combobox',name='筛选项目').click()
+    p.get_by_role('combobox',name='切换项目').click()
     l('.ant-select-item-option-content').filter(has_text='本月报表').click()
     expect(l('.remote-root')).to_contain_text('/work/reports')
     expect(l('.history-heading')).not_to_be_visible()
-    send_to({'kind':'local'},'仅筛选不归类')
+    expect(l('.workspace-title')).to_have_attribute('title','本月报表 / 项目周报格式调整')
+    send_to({'kind':'local','projectDirectory':'/work/reports'},'切换到本月报表','c1')
     shot('project-tree')
     p.get_by_role('tab',name='历史对话').click()
     expect(l('.conversation-open')).to_have_count(2)
@@ -615,7 +617,7 @@ def project_binding():
     expect(l('.conversation-open')).to_have_count(1)
     expect(l('.conversation-open')).to_contain_text('检查数据导入逻辑')
     shot('project-history')
-    return '会话归入、改归、移出、仅筛选、执行中筛选、会话文件入口移除'
+    return '会话归入、改归、移出、切换项目同步切换对话、执行中筛选、会话文件入口移除'
 
 
 @case('W07')
@@ -1827,6 +1829,264 @@ def update_loading():
     expect(progress).to_have_count(0)
     expect(l('.ant-modal-body')).to_contain_text('已下载')
     return '检查更新时图标转动，下载进度随模拟字节数从 25% 变到 80%，下载结束后进度条移除'
+
+def project_set(*projects):
+    p.evaluate("(items)=>localStorage.setItem('delepi.workspace.projects.v1',JSON.stringify(items))",projects)
+    p.reload()
+    expect(p.get_by_role('combobox',name='切换项目')).to_be_enabled()
+    p.evaluate("""()=>{
+        const c=electronAPI.conversations, create=c.create, upload=electronAPI.file.upload
+        c.create=async (...args)=>{const item=await create(...args);calls.push({created:item.id});return item}
+        electronAPI.file.upload=f=>{calls.push({uploaded:f.conversationId});return upload(f)}
+    }""")
+
+
+def choose_project(name):
+    l('.project-filter .ant-select').click()
+    l('.ant-select-item-option-content:visible').filter(has_text=re.compile('^'+re.escape(name)+'$')).first.click()
+
+
+def members(project):
+    return p.evaluate("id=>JSON.parse(localStorage.getItem('delepi.workspace.projects.v1')).find(p=>p.id===id).ids",project)
+
+
+def header(expected):
+    expect(l('.workspace-title')).to_have_attribute('title',expected)
+
+
+@case('W46')
+def first_send_then_project():
+    # 归属数组刻意倒序，c1 和 c3 同名，须验证实际正文和会话 ID。
+    project_set(dict(id='a',name='报表',path='/work/reports',ids=['c3','c1']),
+                dict(id='b',name='合同',path='/work/contracts',ids=['c4']))
+    draft().fill('先在首页发一条')
+    draft().press('Enter')
+    p.wait_for_function("calls.some(c=>c.send?.conversationId==='z1')")
+    p.evaluate("""()=>{
+        testData.z1=[{id:'first',role:'assistant',content:'首页答复'.repeat(200),createdAt:new Date().toISOString(),status:'success'}]
+        finishRun('z1')
+    }""")
+    expect(l('.timeline-scroll')).to_contain_text('首页答复')
+    draft().fill('首页的后续问题')
+    choose_project('报表')
+    header('报表 / 项目周报格式调整')
+    expect(l('.timeline-scroll')).to_contain_text('检查格式与标题层级')
+    expect(l('.timeline-scroll')).not_to_contain_text('首页答复')
+    assert calls('load')[-1]=='c1'
+    expect(draft()).to_have_value('')
+    p.get_by_role('tab',name='历史对话').click()
+    expect(l('.conversation-open').first).to_have_attribute('aria-current','page')
+    select_chat(1)
+    expect(l('.timeline-scroll')).to_contain_text('原稿.docx')
+    draft().fill('保留合同草稿')
+    choose_project('合同')
+    header('合同 / 比较两版合同差异')
+    choose_project('报表')
+    expect(draft()).to_have_value('保留合同草稿')
+    assert calls('load')[-1]=='c3'
+    choose_project('全部项目')
+    count=len(calls('load'))
+    choose_project('报表')
+    assert len(calls('load'))==count
+    p.get_by_role('tab',name='历史对话').click()
+    expect(l('.conversation-open').nth(1)).to_have_attribute('aria-current','page')
+    shot('nav-history')
+    choose_project('未归类')
+    header('新对话')
+    expect(draft()).to_have_value('首页的后续问题')
+    assert members('a')==['c3','c1'] and members('b')==['c4'] and calls('created')==['z1']
+    return '首页长回复切到最近更新，两个同名会话按 ID 恢复，当前会话匹配时无重复加载，原对话仍未归类'
+
+
+@case('W47')
+def no_conversations():
+    project_set(dict(id='a',name='年报',path='/work/year',ids=[]),
+                dict(id='b',name='投标材料',path='/work/bid',ids=['deleted']))
+    draft().fill('首页备忘')
+    for name,value in [('年报','本年度数据'),('投标材料','投标文件')]:
+        choose_project(name)
+        header(name+' / 新对话')
+        expect(l('.start-heading')).to_be_visible()
+        expect(draft()).to_have_value('')
+        expect(button('发送')).to_be_disabled()
+        if name=='年报':
+            for w,h in [(900,600),(1366,820),(1920,1080)]:
+                p.set_viewport_size(dict(width=w,height=h))
+                assert p.evaluate('document.documentElement.scrollWidth<=innerWidth')
+                expect(button('发送')).to_be_in_viewport()
+                expect(l('.project-link')).to_be_in_viewport()
+                if w!=1920: shot('nav-empty-'+str(w))
+            p.set_viewport_size(dict(width=1366,height=820))
+        p.get_by_role('tab',name='历史对话').click()
+        expect(l('.history-empty')).to_have_text('此项目暂无对话')
+        expect(l('.conversation-open')).to_have_count(0)
+        draft().fill(value)
+    choose_project('全部项目')
+    expect(draft()).to_have_value('首页备忘')
+    choose_project('投标材料')
+    expect(draft()).to_have_value('投标文件')
+    choose_project('年报')
+    expect(draft()).to_have_value('本年度数据')
+    assert not calls('load') and not calls('created')
+    button('发送').click()
+    p.wait_for_function("calls.some(c=>c.send)")
+    sent=calls('send')[-1]
+    assert (sent['conversationId'],sent['executionTarget'],sent['message'])==('z1',{'kind':'local','projectDirectory':'/work/year'},'本年度数据')
+    assert members('a')==['z1'] and calls('created')==['z1']
+    p.evaluate("finishRun('z1')")
+    choose_project('投标材料')
+    expect(draft()).to_have_value('投标文件')
+    transfer_files('paste',['说明.txt'])
+    expect(l('.file-chip')).to_contain_text('说明.txt')
+    expect(draft()).to_have_value('投标文件')
+    assert members('b')==['deleted','z2'] and calls('uploaded')==['z2']
+    choose_project('年报')
+    expect(l('.file-chip')).to_have_count(0)
+    expect(draft()).to_have_value('')
+    assert calls('created')==['z1','z2'] and not calls('abort')
+    return '无记录和只剩无效 ID 均显示项目输入页，三处草稿互相隔离，首次发送与粘贴各只创建一次；三个窗口尺寸可见'
+
+
+@case('W48')
+def late_messages():
+    project_set(dict(id='a',name='报表',path='/work/reports',ids=['c1']),
+                dict(id='b',name='空项目',path='/work/empty',ids=[]),
+                dict(id='c',name='协议',path='/work/law',ids=['c3']))
+    choose_project('协议')
+    expect(l('.timeline-scroll')).to_contain_text('原稿.docx')
+    defer_request('conversations.getMessages')
+    choose_project('报表')
+    expect(l('.timeline-scroll .ant-spin-dot-spin')).to_be_visible()
+    choose_project('空项目')
+    header('空项目 / 新对话')
+    expect(l('.start-heading')).to_be_visible()
+    draft().fill('不等报表')
+    choose_project('协议')
+    expect(l('.timeline-scroll')).to_contain_text('原稿.docx')
+    expect(l('.timeline-scroll .ant-spin-dot-spin')).to_have_count(0)
+    p.evaluate('releaseRequest()')
+    p.wait_for_function("calls.some(c=>c.load==='c1')")
+    expect(l('.timeline-scroll')).to_contain_text('原稿.docx')
+    expect(l('.timeline-scroll')).not_to_contain_text('检查格式与标题层级')
+    choose_project('空项目')
+    expect(draft()).to_have_value('不等报表')
+    assert not calls('created')
+    return '先延迟报表加载，再切空项目、已缓存项目，两处都不继承等待状态，旧响应不能覆盖正文'
+
+
+@case('W49')
+def remote_navigation():
+    ssh=dict(host='linux.example',port=22,username='dev',directory='/srv/report')
+    p.evaluate("localStorage.setItem('delepi.execution.v1.c1',JSON.stringify(['a','linux.example',22,'dev','/srv/report']))")
+    project_set(dict(id='a',name='双环境',path='/work/reports',ssh=ssh,ids=['c1']),
+                dict(id='b',name='远端新项目',path='',ssh=ssh,ids=[]))
+    choose_project('双环境')
+    header('双环境 / 项目周报格式调整')
+    expect(l('.remote-address')).to_have_text('dev@linux.example')
+    expect(button('执行环境')).to_contain_text('dev@linux.example')
+    draft().fill('核对远端文件')
+    button('发送').click()
+    p.wait_for_function("calls.some(c=>c.send)")
+    sent=calls('send')[-1]
+    assert sent['conversationId']=='c1' and sent['executionTarget']==dict(kind='ssh',projectId='a',ssh=ssh)
+    p.evaluate("setRunning('c1',true)")
+    expect(button('执行环境')).to_be_disabled()
+    choose_project('远端新项目')
+    header('远端新项目 / 新对话')
+    expect(l('.remote-address')).to_have_text('dev@linux.example')
+    draft().fill('检查空目录')
+    expect(button('执行环境')).to_contain_text('选择环境')
+    expect(button('发送')).to_be_disabled()
+    p.evaluate("streamThought('c1','报表后台执行','后台内容')")
+    expect(l('.start-heading')).to_be_visible()
+    expect(draft()).to_have_value('检查空目录')
+    button('执行环境').click()
+    text('远端模式 · dev@linux.example:22 /srv/report').click()
+    button('发送').click()
+    p.wait_for_function("calls.filter(c=>c.send).length===2")
+    sent=calls('send')[-1]
+    assert sent['conversationId']=='z1' and sent['executionTarget']==dict(kind='ssh',projectId='b',ssh=ssh)
+    assert members('b')==['z1'] and not calls('abort')
+    p.evaluate("finishRun('z1')")
+    choose_project('双环境')
+    expect(button('执行环境')).to_be_disabled()
+    expect(button('执行环境')).to_contain_text('dev@linux.example')
+    p.evaluate("()=>{setRunning('c1',false);finishRun('c1')}")
+    expect(button('执行环境')).to_be_enabled()
+    return '双环境恢复会话原 SSH，远端空项目先选环境，首发归属新项目，原任务在后台继续并能切回'
+
+
+@case('W50')
+def create_remove_and_move():
+    project_set(dict(id='a',name='年报',path='/work/year',ids=['c1']))
+    select_chat(0)
+    draft().fill('原会话')
+    button('新建项目').click()
+    p.get_by_placeholder('例如，季度报告').fill('合同')
+    p.get_by_placeholder('粘贴本机文件夹路径').fill('/work/law')
+    l('.ant-modal-footer .ant-btn-primary').click()
+    header('合同 / 新对话')
+    expect(draft()).to_have_value('')
+    assert not calls('created')
+    draft().fill('待拟合同')
+    button('新建对话').click()
+    expect(draft()).to_have_value('待拟合同')
+    p.get_by_role('tab',name='历史对话').click()
+    expect(l('.conversation-open')).to_have_count(1)
+    expect(l('.conversation-open')).to_have_attribute('aria-current','page')
+    l('.row-menu').click()
+    text('删除对话').click()
+    l('.ant-modal-confirm .ant-btn-primary').click()
+    expect(l('.history-empty')).to_have_text('此项目暂无对话')
+    expect(draft()).to_have_value('')
+    header('合同 / 新对话')
+    assert not p.evaluate("JSON.parse(localStorage.getItem('delepi.workspace.projects.v1')).find(p=>p.name==='合同').ids.length")
+    choose_project('年报')
+    p.get_by_role('tab',name='历史对话').click()
+    l('.row-menu').click()
+    text('归入项目').hover()
+    l('.ant-dropdown-menu-item:visible').get_by_text('移出项目',exact=True).click()
+    header('项目周报格式调整')
+    expect(l('.project-filter')).to_contain_text('未归类')
+    expect(l('.conversation-open[aria-current=page]')).to_contain_text('项目周报格式调整')
+    choose_project('年报')
+    header('年报 / 新对话')
+    expect(l('.start-heading')).to_be_visible()
+    assert not members('a') and calls('created')==['z1']
+    choose_project('全部项目')
+    l('.conversation-open').filter(has_text='排查 Linux 构建报错').click()
+    expect(draft()).to_have_value('原会话')
+    return '从已有对话新建项目、显式建对话、删除最后一条、移动活跃会话后切回空项目，原草稿仍可恢复'
+
+
+@case('W51')
+def slow_create():
+    project_set(dict(id='a',name='年报',path='/work/year',ids=[]),
+                dict(id='b',name='投标',path='/work/bid',ids=[]))
+    choose_project('年报')
+    defer_request('conversations.create')
+    p.evaluate("""()=>{
+        const api=electronAPI.conversations, create=api.create
+        api.create=(...args)=>{window.creating=true;return create(...args)}
+    }""")
+    draft().fill('年报附件')
+    transfer_files('drop',['说明.txt'])
+    p.wait_for_function('window.creating')
+    choose_project('投标')
+    draft().fill('投标草稿')
+    p.evaluate('releaseRequest()')
+    p.wait_for_function("calls.some(c=>c.created==='z1')")
+    header('投标 / 新对话')
+    expect(draft()).to_have_value('投标草稿')
+    assert members('a')==['z1'] and not members('b') and not calls('uploaded')
+    expect(l('.file-chip')).to_have_count(0)
+    choose_project('年报')
+    expect(l('.remote-root')).to_contain_text('/work/year')
+    p.get_by_role('tab',name='历史对话').click()
+    expect(l('.conversation-open')).to_have_attribute('aria-current','page')
+    expect(draft()).to_have_value('年报附件')
+    return '两空项目间切换，原附件的慢创建只归原项目，未抢占新项目或跨项目上传'
+
 
 if __name__ == '__main__':
     blobs = {'月报.xlsx':workbook(), '原稿.docx':docx(), '预览.pdf':pdf(), 'test.py':b'print("before")\n'}

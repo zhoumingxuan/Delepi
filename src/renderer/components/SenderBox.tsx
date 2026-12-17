@@ -34,6 +34,7 @@ export interface PendingFileUploadState {
 }
 
 export interface DraftActions {
+  focus: () => void;
   append: (text: string) => void;
 }
 
@@ -44,7 +45,6 @@ interface SenderBoxProps {
   onSend?: ((text: string) => void) | undefined;
   onCancel?: (() => void) | undefined;
   welcome: boolean;
-  conversationId: string | null;
   projectPath: string;
   directoryOpen: boolean;
   onToggleDirectory: () => void;
@@ -83,7 +83,7 @@ export const SenderBox = memo(function SenderBox({
   onChange,
   onSend,
   onCancel,
-  ref, welcome, conversationId, projectPath, execution, directoryOpen, onToggleDirectory,
+  ref, welcome, projectPath, execution, directoryOpen, onToggleDirectory,
   showCancel = false,
   onBlocked,
   canSend = false,
@@ -208,13 +208,16 @@ export const SenderBox = memo(function SenderBox({
   const textRef = useRef<React.ComponentRef<typeof Input.TextArea>>(null);
   const [path, setPath] = useState<string | null>(null);
   const [tab, setTab] = useState(0);
-  useEffect(() => { setPath(null); setDragActive(false); dragDepthRef.current = 0; }, [conversationId]);
+  useEffect(() => { setPath(null); setDragActive(false); dragDepthRef.current = 0; }, [execution.draftKey]);
   const insert = (text: string) => {
     onChange?.(value + (value && !value.endsWith('\n') ? '\n' : '') + text);
     setPath(null);
     requestAnimationFrame(() => textRef.current?.focus({ cursor: 'end' }));
   };
-  useImperativeHandle(ref, () => ({ append: insert }));
+  useImperativeHandle(ref, () => ({
+    append: insert,
+    focus: () => textRef.current?.focus({ cursor: 'end', preventScroll: true }),
+  }));
   const { target, local, remote, stale, select } = execution;
   const remoteLabel = remote && targetLabel(targetKey(remote));
   const ssh = target?.kind === 'ssh' ? target.ssh : undefined;

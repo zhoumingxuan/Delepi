@@ -182,6 +182,10 @@ npm ci
 npm run dev
 ```
 
+Windows x64 使用 Node.js 26 安装依赖时，`better-sqlite3` 会优先读取[仓库内的预编译文件](../vendor/better-sqlite3/)。Node.js 26 使用 ABI 147，Electron 42 使用 ABI 146。复制源码时请保留根目录的 `.prebuild-installrc` 和 `vendor/better-sqlite3/`。其他版本未匹配时仍会尝试下载，下载失败后才需要本机编译工具。
+
+更新 SQLite 依赖或运行时版本时，请根据[上游发布页](https://github.com/WiseLibs/better-sqlite3/releases/tag/v12.11.1)核实目标版本、平台和 ABI，并同步更新[校验清单](../vendor/better-sqlite3/SHA256SUMS)。
+
 预置 Python 的依赖清单位于 [requirements](../requirements/)。从源码启动时如未准备预置环境，可以在设置里选自定义解释器。
 
 ### 运行检查

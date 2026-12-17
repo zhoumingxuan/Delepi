@@ -455,6 +455,9 @@ export function useChat(options?: UseChatOptions) {
   const creatingConversationRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [conversations, setConversations] = useState<ConversationListItem[]>([]);
+  const [historyReady, setHistoryReady] = useState(false);
+  // 空项目之间切换时 conversationId 不变，仍须区分发起创建和恢复的页面。
+  const navigationRef = useRef(0);
   /**
    *  多会话隔离：单会话运行态（含流式中间态），挂在 useRef Map 中
    *   （不进 React 状态，避免整树重渲染）。所有会话的流式事件一律先写入该
@@ -476,7 +479,8 @@ export function useChat(options?: UseChatOptions) {
    * 消息加载过渡态：切换会话时显示 Spin，避免空白闪烁
    * 
    */
-  const [messageLoading, setMessageLoading] = useState(false);
+  const [loadingId, setLoadingId] = useState<string | null>(null);
+  const messageLoading = !!conversationId && loadingId === conversationId;
 
   const conversationIdRef = useRef<string | null>(null);
   const assistantMessageIdRef = useRef<string | null>(null);
@@ -512,16 +516,6 @@ export function useChat(options?: UseChatOptions) {
    * 避免快速切换对话时旧请求覆盖新会话消息
    */
   const conversationLoadSeqRef = useRef(0);
-
-  /**
-   * 非静默加载在途计数（防 messageLoading 悬挂）
-   * - 非静默 load 开始 +1 并置位 messageLoading=true；结束（含异常与 loadSeq 过期
-   *   提前 return 路径，finally 恒执行）时 -1，计数归 0 才关闭 loading。
-   * - 效果：任意会话非静默 loadConversationMessages 完成/异常后 messageLoading 必然复位
-   *   （无永久 true 悬挂）；silent 加载不计数、不置位、不复位（silent 语义不变）；
-   *   其他会话非静默加载在途时计数 >0，不会被无关 finally 提前熄灭。
-   */
-  const nonSilentLoadCountRef = useRef(0);
 
   /**
    * 200ms 节流定时器
@@ -747,6 +741,7 @@ const scheduleProjection = useCallback(() => {
     creatingConversationRef.current = true;
 // await 前同步捕获"发起创建时的基准位置"（发起那一刻的活跃会话身份）
     const baselineConversationId = conversationIdRef.current;
+    const navigation = navigationRef.current;
     try {
       if (window.electronAPI) {
         const createApi = window.electronAPI.conversations as ConversationsCreateExt;
@@ -768,7 +763,7 @@ const scheduleProjection = useCallback(() => {
 // 基准判定：仅当 await 期间用户未离开发起位置时，才切换活跃会话（携带全套视图态收口）；
           //   用户已切换（conversationIdRef.current !== baselineConversationId）→ 新会话只入库进列表，
           //   不抢界面、不清投影、不动错误条（当前所在会话的视图态由 switchConversation 全权负责）
-          if (conversationIdRef.current === baselineConversationId) {
+          if (navigation === navigationRef.current && conversationIdRef.current === baselineConversationId) {
             conversationIdRef.current = conv.id;
             stickToBottomRef.current = true;
             setConversationId(conv.id);
@@ -829,10 +824,13 @@ const scheduleProjection = useCallback(() => {
           setConversationId(null);
           setMessages([]);
         }
+        return true;
       }
     } catch (err) {
       console.error('[useChat] 删除对话失败:', err);
+      messageApiRef.current?.error('删除对话失败，请重试');
     }
+    return false;
   }, []);
 
   // 清理对话（会话批量清理）：IPC 执行 → 运行态条目清理 → 活跃会话重置 → 全量刷新
@@ -991,12 +989,7 @@ const scheduleProjection = useCallback(() => {
 // 串行化序号自增，响应回来时检查是否过期
       // 
       const loadSeq = ++conversationLoadSeqRef.current;
-      // 非静默加载时立即开启 messageLoading 过渡态
-      // 非静默加载计数 +1（与 finally 计数配对收敛；silent 加载不计数）
-      if (!options?.silent) {
-        nonSilentLoadCountRef.current += 1;
-        setMessageLoading(true);
-      }
+      if (!options?.silent) setLoadingId(id);
       try {
         if (window.electronAPI) {
 // 恢复单源：conv:get-messages 收敛 { messages }
@@ -1075,21 +1068,7 @@ const scheduleProjection = useCallback(() => {
       } catch (err) {
         console.error('[useChat] 加载对话消息失败:', err);
       } finally {
-        // finally 块确保 loading 状态必然关闭
-        // 以非静默加载在途计数收敛——本 load 结束（含异常与 loadSeq 过期
-        //   return 路径）时计数 -1，归 0 才关闭。不依赖
-        //   "conversationIdRef.current === id && !silent"（非静默加载在途切走会话时 ref
-        //   漂移致条件永不满足 → messageLoading 永久悬挂）；也不能无脑 !silent 关闭
-        //   （会提前熄灭并发中其他会话的非静默加载）。silent 加载不计数不关闭。
-        if (!options?.silent) {
-          nonSilentLoadCountRef.current = Math.max(
-            0,
-            nonSilentLoadCountRef.current - 1,
-          );
-          if (nonSilentLoadCountRef.current === 0) {
-            setMessageLoading(false);
-          }
-        }
+        if (loadSeq === conversationLoadSeqRef.current) setLoadingId(null);
       }
     },
     [setConversationSending, createRuntimeState],
@@ -1102,6 +1081,8 @@ const scheduleProjection = useCallback(() => {
   //   pending/sending 本就是 per-conversation Set，仅依赖终态事件的 per-conversation 清理。
   const switchConversation = useCallback(
     (id: string | null) => {
+      navigationRef.current++;
+      setLoadingId(null);
 // 切会话即取消 pending 节流投影（旧会话数据已在 store，切回即时水合）
       cancelPendingProjection();
       // 步骤 1：重置粘底滚动开关 + 隐藏"滚动到底部"按钮（视图瞬态，原语义保留）
@@ -2053,6 +2034,7 @@ const scheduleProjection = useCallback(() => {
     const init = async () => {
       // 1. 先加载对话列表（确保 switchConversation 时列表已就绪）
       await loadConversations();
+      setHistoryReady(true);
 
       // 2. 获取上次活跃对话ID
       if (window.electronAPI?.conversations?.getRestoreConversationId) {
@@ -2063,7 +2045,7 @@ const scheduleProjection = useCallback(() => {
             // 重新获取最新列表确认对话存在
             const latestList = await window.electronAPI.conversations.list();
             const conversationExists = latestList.some((c) => c.id === restoredId);
-            if (conversationExists) {
+            if (conversationExists && navigationRef.current === 0 && !conversationIdRef.current) {
               switchConversation(restoredId);
               return; // 恢复成功，跳过后续
             }
@@ -2197,6 +2179,7 @@ const scheduleProjection = useCallback(() => {
     messages,
     /** 消息加载过渡态，供 ChatArea 显示 Spin */
     messageLoading,
+    historyReady,
     conversationId,
     conversations,
 /** per-conversation：基于 conversationId 的派生 streaming 状态 */

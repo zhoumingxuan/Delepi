@@ -157,6 +157,11 @@ window.electronAPI.update={
 }
 window.emitUpdate=state=>listeners['update:state-changed'](state)
 window.emitChatError=(conversationId,error)=>listeners['chat:error']({conversationId,error})
+window.setRunning=(id,isRunning,updatedAt)=>{
+  const conversation=list.find(c=>c.id===id)
+  Object.assign(conversation,{isRunning},updatedAt?{updatedAt}:{})
+  listeners['conv:updated']({conversation:structuredClone(conversation)})
+}
 window.finishRun=conversationId=>listeners['chat:done']({conversationId})
 window.testData=data
 
