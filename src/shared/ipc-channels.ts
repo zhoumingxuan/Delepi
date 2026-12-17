@@ -195,7 +195,12 @@ export const IPC_FILE = {
 
 
 export const IPC_SSH = {
-  CHECK: 'ssh:check', LIST: 'ssh:list', READ_TEXT: 'ssh:read-text', SAVE_TEXT: 'ssh:save-text',
+  CHECK: 'ssh:check',
+} as const;
+
+export const IPC_PROJECT_FILES = {
+  LIST: 'project-files:list', READ: 'project-files:read', SAVE: 'project-files:save',
+  PREVIEW: 'project-files:preview', COPY: 'project-files:copy', SAVE_COPY: 'project-files:save-copy',
 } as const;
 
 // --- Python 内置环境 IPC 通道 ---

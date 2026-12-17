@@ -1,13 +1,8 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 import { promisify } from 'node:util';
 import type { SFTPWrapper } from 'ssh2';
-import { ProjectFileError } from './directory';
-
-export const textLimit = 1024 * 1024;
-export const officeLimit = 32 * textLimit;
-const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
-const conflict = '远端文件已更改，未覆盖。请先保留自己的修改，再重新打开。';
+import { digest, ProjectFileError, requireVersion, textLimit } from '../project-files/common';
 
 export async function readSnapshot(sftp: SFTPWrapper, path: string, limit: number) {
   const stat = await promisify(sftp.lstat.bind(sftp))(path);
@@ -19,11 +14,6 @@ export async function readSnapshot(sftp: SFTPWrapper, path: string, limit: numbe
   if (bytes.length !== stat.size) throw new ProjectFileError('读取时文件发生变化，请重新打开');
   const readOnly = (stat.mode & 0o7000) || !(stat.mode & 0o200) ? '只读文件' : undefined;
   return { bytes, version: digest(bytes), stat, readOnly };
-}
-
-export function requireVersion(snapshot: Awaited<ReturnType<typeof readSnapshot>>, version: string) {
-  if (snapshot.version !== version) throw new ProjectFileError(conflict);
-  if (snapshot.readOnly) throw new ProjectFileError(snapshot.readOnly);
 }
 
 // 只写独占创建的同目录临时文件。服务端不能直接替换时，不删除或截断原文件。
@@ -49,7 +39,7 @@ export async function replaceSnapshot(
     const current = await readSnapshot(sftp, path, limit);
     requireVersion(current, original.version);
     if (current.stat.mode !== mode || current.stat.uid !== uid || current.stat.gid !== gid) {
-      throw new ProjectFileError(conflict);
+      throw new ProjectFileError('文件属性已变化，未覆盖原件');
     }
     try {
       await promisify(sftp.ext_openssh_rename.bind(sftp))(tmp, path);

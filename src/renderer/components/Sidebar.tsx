@@ -17,6 +17,7 @@ interface SidebarProps {
   workspace: ReturnType<typeof useProjects>;
   conversations: SidebarConversation[];
   activeConversationId: string | null;
+  onBrowse: (projectId: string, remote: boolean) => void;
   onNewChat: () => void;
   onSwitchConversation: (id: string) => void;
   onRemoveConversation: (id: string) => void;
@@ -40,7 +41,7 @@ function groupIndex(date: Date, today: number) {
 
 export const Sidebar = memo(function Sidebar({
   conversations, activeConversationId, onNewChat, onSwitchConversation, onRemoveConversation,
-  onRename, onCleanupClick, onSearch, onSettings, workspace,
+  onRename, onCleanupClick, onSearch, onSettings, workspace, onBrowse,
 }: SidebarProps) {
   const { modal, message } = App.useApp();
   const [renameId, setRenameId] = useState('');
@@ -82,7 +83,14 @@ export const Sidebar = memo(function Sidebar({
         </button>
       </div>
       <div className="project-filter">
-        <FolderOutlined />
+        {project && (project.path || project.ssh) ? project.path && project.ssh
+          ? <Dropdown trigger={['click']} menu={{
+              items: [{ key: 'local', label: '本机目录' }, { key: 'ssh', label: '远端目录' }],
+              onClick: ({ key }) => onBrowse(project.id, key === 'ssh'),
+            }}><Button type="text" size="small" icon={<FolderOutlined />} aria-label="浏览项目文件" title="浏览项目文件" /></Dropdown>
+          : <Button type="text" size="small" icon={<FolderOutlined />} aria-label="浏览项目文件" title="浏览项目文件"
+              onClick={() => onBrowse(project.id, !!project.ssh)} />
+          : <FolderOutlined />}
         <Select aria-label="筛选项目" value={filter} variant="borderless"
           onChange={id => { setFilter(id); setRunningOnly(false); setLimit(50); }}
           options={[{ value: '', label: '全部项目' }, { value: 'none', label: '未归类' },

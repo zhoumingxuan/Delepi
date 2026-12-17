@@ -26,7 +26,8 @@ import { ChatArea } from './ChatArea';
 import { ChatHeader, QuickOpen, type Panel } from './ChatHeader';
 import { FileViewer } from './FileViewer';
 import { WorkspaceInspector } from './WorkspaceInspector';
-import { RemoteDirectoryPanel } from './RemoteDirectoryPanel';
+import { PaneDivider } from './PaneDivider';
+import { ProjectDirectoryPanel } from './ProjectDirectoryPanel';
 import { useProjects } from '../hooks/useProjects';
 import '../styles/workspace.css';
 import { ConfigDrawer } from './ConfigDrawer';
@@ -739,11 +740,18 @@ const { check } = useConfigReadiness({ config });
     [cleanupConversations, messageApi, forget],
   );
 
-  const [panel, setPanel] = useState<Panel | 'remote' | null>(null);
-  const ssh = target?.kind === 'ssh' ? target.ssh : undefined;
+  const [split, setSplit] = useState(false);
+  const [splitSidebar, setSplitSidebar] = useState(false);
+  const [panel, setPanel] = useState<Panel | 'remote' | { projectId: string; remote: boolean } | null>(null);
+  const browsing = typeof panel === 'object' ? panel : null;
+  const folderProject = browsing ? workspace.projects.find(p => p.id === browsing.projectId) : undefined;
+  const folder = browsing ? (browsing.remote ? folderProject?.ssh : folderProject?.path)
+    : panel === 'remote' && target?.kind === 'ssh' ? target.ssh : undefined;
+  const directoryOpen = !!folder && typeof folder !== 'string' && target?.kind === 'ssh' &&
+    (!browsing || targetKey(target) === targetKey({ kind: 'ssh', projectId: browsing.projectId, ssh: folder }));
   useLayoutEffect(() => {
-    if (!ssh) setPanel(current => current === 'remote' ? null : current);
-  }, [ssh]);
+    if (!folder && (browsing || panel === 'remote')) setPanel(null);
+  }, [folder, browsing, panel]);
   const insertPath = useCallback((path: string) => draftActions.current?.append(path), []);
   const dismissPanel = useCallback(() => setPanel(null), []);
   const [quick, setQuick] = useState(false);
@@ -755,15 +763,29 @@ const { check } = useConfigReadiness({ config });
   }, []);
   useLayoutEffect(() => setPanel(null), [conversationId]);
   const { activeTaskView, openTask, closePanel, activeDelegateCallId } = executorRecords;
+  const browseProject = useCallback((projectId: string, remote: boolean) => {
+    closePanel();
+    setPanel(prev => typeof prev === 'object' && prev?.projectId === projectId && prev.remote === remote
+      ? null : { projectId, remote });
+  }, [closePanel]);
   const recordOpen = EXECUTOR_RECORD_PANEL_ENABLED && !!activeTaskView && activeTaskView.conversationId === conversationId;
-  const collapsed = !sidebarOpen || (narrow && (!!panel || recordOpen));
+  const switchLayout = useCallback((next: boolean) => {
+    setSplit(next);
+    if (next) {
+      setPanel(null);
+      closePanel();
+      setSplitSidebar(false);
+    }
+  }, [closePanel]);
+  const collapsed = !(split ? splitSidebar : sidebarOpen) || ((split || narrow) && (!!panel || recordOpen));
   const toggleSidebar = useCallback(() => {
-    if (collapsed && narrow) {
+    if (collapsed && (narrow || split)) {
       setPanel(null);
       closePanel();
     }
-    setSidebarOpen(collapsed);
-  }, [collapsed, narrow, closePanel]);
+    if (split) setSplitSidebar(collapsed);
+    else setSidebarOpen(collapsed);
+  }, [collapsed, narrow, split, closePanel]);
   const togglePanel = (next: Panel | 'remote') => {
     closePanel();
     setPanel(prev => prev === next ? null : next);
@@ -786,6 +808,7 @@ const { check } = useConfigReadiness({ config });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.repeat || e.altKey ||
+        (e.target instanceof Element && e.target.closest('.text-editor')) ||
         document.querySelector('[role="dialog"], .ant-image-preview-wrap, .ant-popover:not(.ant-popover-hidden)')) return;
       if (e.key === 'Escape' && (panel || recordOpen)) {
         setPanel(null);
@@ -804,7 +827,7 @@ const { check } = useConfigReadiness({ config });
   }, [toggleSidebar, openSearch, panel, recordOpen, closePanel]);
 
   return (
-    <FileViewer conversationId={conversationId} onQuote={(file, excerpt) => {
+    <FileViewer onDock={switchLayout} conversationId={conversationId} onQuote={(file, excerpt) => {
       const duplicate = file.uploaded && (pendingFiles.some(item =>
         item.file.name === file.name && item.uploadedFile?.storageKey !== file.target) ||
         messages.some(m => m.attachments?.some(a => a.name === file.name && a.storageKey !== file.target)));
@@ -813,14 +836,15 @@ const { check } = useConfigReadiness({ config });
     }}>
     <div className="workspace">
       <div hidden={collapsed} className="sidebar-slot">
-        <Sidebar conversations={conversations} workspace={workspace} activeConversationId={conversationId}
+        <Sidebar onBrowse={browseProject} conversations={conversations} workspace={workspace} activeConversationId={conversationId}
           onNewChat={handleNewChat} onSearch={openSearch} onSettings={handleGoToConfig}
           onSwitchConversation={handleSwitchConversation} onRemoveConversation={handleRemoveConversation}
           onRename={renameConversation} onCleanupClick={openCleanup} />
       </div>
-      <main className="workspace-main">
+      {!collapsed && <PaneDivider pane="sidebar" />}
+      <main className="workspace-main" onPointerDown={() => { if (splitSidebar) setSplitSidebar(false); }}>
         <ChatHeader title={activeConversation?.title || '新对话'} project={project?.name ?? ''}
-          isRunning={showCancel} collapsed={collapsed} panel={recordOpen ? 'tasks' : panel === 'remote' ? null : panel}
+          isRunning={showCancel} collapsed={collapsed} panel={recordOpen ? 'tasks' : panel === 'tasks' || panel === 'files' ? panel : null}
           model={conversationReadiness?.profileName || (conversationModelReady && configConfigured ? '模型方案' : '配置模型')}
           onMenuClick={toggleSidebar} onPanel={togglePanel} onSearch={openSearch} onNewChat={handleNewChat}
           onSettingsClick={() => handleGoToConfig('model')} />
@@ -833,22 +857,26 @@ const { check } = useConfigReadiness({ config });
         <SenderBox ref={draftActions} welcome={welcome} projectPath={project?.path ?? ''} execution={{ ...execution, select: next => {
             if (sendInFlightConversationIdsRef.current.has(conversationId ?? NO_CONVERSATION_FLIGHT_KEY)) return;
             select(next);
-            if (next.kind === 'ssh' && !recordOpen) setPanel(current => current ?? 'remote');
+            if (!recordOpen) setPanel(current => current === 'tasks' || current === 'files' ? current
+              : next.kind === 'ssh' ? 'remote' : null);
           } }} conversationId={conversationId}
-          directoryOpen={panel === 'remote'} onToggleDirectory={() => togglePanel('remote')}
+          directoryOpen={directoryOpen} onToggleDirectory={() => directoryOpen ? dismissPanel() : togglePanel('remote')}
           value={inputValue} onChange={setInputValue} onSend={handleSend} onCancel={handleAbort}
           showCancel={showCancel} onBlocked={handleSendBlocked} canSend={canSend}
           pendingFiles={pendingFiles} onAddFiles={addPendingFiles} onRemoveFile={removePendingFile} />
       </main>
-      {panel === 'remote' && ssh && !recordOpen && <RemoteDirectoryPanel key={targetKey(target)}
-        target={ssh} onInsert={insertPath} onClose={dismissPanel} />}
-      {panel && panel !== 'remote' && !recordOpen && <WorkspaceInspector key={panel} panel={panel}
+      {panel && !recordOpen && <PaneDivider pane="inspector" />}
+      {folder && !recordOpen && <ProjectDirectoryPanel key={JSON.stringify(folder)}
+        target={folder} onInsert={directoryOpen || typeof folder === 'string' ? insertPath : undefined} onClose={dismissPanel} />}
+      {(panel === 'files' || panel === 'tasks') && !recordOpen && <WorkspaceInspector key={panel} panel={panel}
         conversationId={conversationId} messages={messages} taskViews={executorRecords.taskViews}
         onOpen={executorPanel.onOpenPanel} onClose={dismissPanel} />}
       {quick && <QuickOpen conversations={conversations} projects={workspace.projects}
         onSelect={id => { workspace.setFilter(''); handleSwitchConversation(id); }} onClose={() => setQuick(false)}
         commands={[
           { label: '新建对话', run: handleNewChat },
+          ...(project?.path ? [{ label: '浏览本机目录', run: () => browseProject(project.id, false) }] : []),
+          ...(project?.ssh ? [{ label: '浏览远端目录', run: () => browseProject(project.id, true) }] : []),
           { label: '会话任务', run: () => { closePanel(); setPanel('tasks'); } },
           { label: '会话文件与交付目录', run: () => { closePanel(); setPanel('files'); } },
           { label: '人员与技能', run: () => handleGoToConfig('team') },
@@ -897,13 +925,13 @@ const { check } = useConfigReadiness({ config });
       {/* 任务执行记录 dock 右栏（固定布局列，非 Drawer/Modal；
           单点显示开关 EXECUTOR_RECORD_PANEL_ENABLED 控制，默认 true） */}
       {recordOpen && executorRecords.activeTaskView ? (
-        <ExecutorRecordDrawer
+        <><PaneDivider pane="inspector" /><ExecutorRecordDrawer
           taskView={executorRecords.activeTaskView}
           drafts={taskDrafts.current}
           onClose={executorRecords.closePanel}
           onStopTask={executorRecords.stopTask}
           onSendTaskMessage={executorRecords.sendTaskMessage}
-        />
+        /></>
       ) : null}
 
     </div>

@@ -5,6 +5,7 @@ import { TaskTime, formatElapsedTime } from '../hooks/useElapsedSeconds';
 import { memorySummary, taskOutput } from '../lib/task-output';
 import { resolveToolDisplayName } from '../lib/tool-display-names';
 import { copyText } from '../lib/workspace-files';
+import { FilePreviewOrigin } from './FileViewer';
 import { RichMarkdown } from './RichMarkdown';
 import type { ToolCallInfo } from './ToolCallCard';
 
@@ -40,7 +41,9 @@ export function OutputButton({ output, title }: { output: ReturnType<typeof task
       <div className="result-info">
         {output.failed && <Alert type="error" title="任务执行失败" />}
         {output.warnings && <Alert type="warning" title={output.warnings} />}
-        {output.body && <RichMarkdown content={output.body} />}
+        {output.body && <FilePreviewOrigin onLeave={() => setOpen(false)}>
+          <RichMarkdown content={output.body} />
+        </FilePreviewOrigin>}
         {output.body !== output.raw && <details open={!output.body}><summary>原始结果</summary><pre>{output.raw}</pre></details>}
       </div>
     </Modal>}

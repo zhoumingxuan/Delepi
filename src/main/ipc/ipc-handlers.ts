@@ -12,7 +12,7 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { mkdirSync, appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { IPC_CHAT, IPC_CONFIG, IPC_CONV, IPC_EXECUTOR, IPC_FILE, IPC_SSH, IPC_PYTHON, IPC_DIALOG, IPC_SKILLS, IPC_TEAM, IPC_MEMORY, IPC_LOG, IPC_WATCH, IPC_UPDATE } from '@shared/ipc-channels';
+import { IPC_CHAT, IPC_CONFIG, IPC_CONV, IPC_EXECUTOR, IPC_FILE, IPC_SSH, IPC_PROJECT_FILES, IPC_PYTHON, IPC_DIALOG, IPC_SKILLS, IPC_TEAM, IPC_MEMORY, IPC_LOG, IPC_WATCH, IPC_UPDATE } from '@shared/ipc-channels';
 import { GET_LAST_ACTIVE_CONVERSATION } from '@shared/last-active-conversation';
 import type {
   ChatSendFileInput,
@@ -91,8 +91,8 @@ import {
 import { pythonManager, type SystemPythonInfo } from '../modules/python';
 import { snapshotTarget } from '../../shared/project-ssh';
 import { checkProjectSsh } from '../modules/ssh/client';
-import { listProjectDirectory } from '../modules/ssh/directory';
-import { readProjectText, saveProjectText } from '../modules/ssh/remote-text';
+import { list, readText, saveText } from '../modules/project-files/text';
+import { officeCopies, preview } from '../modules/project-files/office';
 
 import {
   getWatchStatus,
@@ -2296,20 +2296,24 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     return checkProjectSsh(target);
   });
 
-  ipcMain.handle(IPC_SSH.LIST, (event, target: unknown, relative: unknown) => {
-    if (event.senderFrame !== mainWindow.webContents.mainFrame) return { error: '无法访问远端目录' };
-    return listProjectDirectory(target, relative);
+  const { createCopy, saveCopy } = officeCopies(async (name, extension) => {
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: '保存本机副本', defaultPath: name, filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
+    });
+    return result.canceled ? undefined : result.filePath;
   });
-
-  ipcMain.handle(IPC_SSH.READ_TEXT, (event, target: unknown, relative: unknown) => {
-    if (event.senderFrame !== mainWindow.webContents.mainFrame) return { error: '无法打开文件' };
-    return readProjectText(target, relative);
-  });
-
-  ipcMain.handle(IPC_SSH.SAVE_TEXT, (event, target: unknown, relative: unknown, draft: unknown) => {
-    if (event.senderFrame !== mainWindow.webContents.mainFrame) return { error: '无法保存文件' };
-    return saveProjectText(target, relative, draft);
-  });
+  function handleFile<T extends unknown[]>(channel: string, handler: (...args: T) => Promise<unknown>) {
+    ipcMain.handle(channel, (event, ...args: T) => {
+      if (event.senderFrame !== mainWindow.webContents.mainFrame) return { error: '无法访问文件' };
+      return handler(...args);
+    });
+  }
+  handleFile(IPC_PROJECT_FILES.LIST, list);
+  handleFile(IPC_PROJECT_FILES.READ, readText);
+  handleFile(IPC_PROJECT_FILES.SAVE, saveText);
+  handleFile(IPC_PROJECT_FILES.PREVIEW, preview);
+  handleFile(IPC_PROJECT_FILES.COPY, createCopy);
+  handleFile(IPC_PROJECT_FILES.SAVE_COPY, saveCopy);
 
   ipcMain.handle(IPC_PYTHON.SELECT_CUSTOM, async (): Promise<SystemPythonInfo> => {
     return await pythonManager.selectCustomPythonPath();

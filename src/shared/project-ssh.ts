@@ -8,14 +8,6 @@ export interface ProjectSsh extends SshTarget {
   directory: string;
 }
 
-export type RemoteEntry = { name: string; type: 'directory' | 'file' | 'link' };
-export type RemoteListing = { directory: string; entries: RemoteEntry[] } | { error: string };
-
-export type RemoteDraft = { text: string; version: string };
-export type RemoteDocument = RemoteDraft & { readOnly?: string };
-export type RemoteReadResult = RemoteDocument | { error: string };
-export type RemoteSaveResult = { version: string } | { error: string };
-
 // 只接收一个明确的主机和用户名。密码、私钥与命令均不属于项目数据。
 export function sshTarget(value: unknown): SshTarget | undefined {
   if (!value || typeof value !== 'object') return;
@@ -73,10 +65,10 @@ export function targetKey(target: ExecutionTarget = localTarget) {
 }
 
 export function targetLabel(scope = 'local') {
-  if (scope === 'local') return '本机';
+  if (scope === 'local') return '本地模式';
   try {
     const [,host,port,user,dir] = JSON.parse(scope);
-    return 'SSH · ' + user + '@' + host + ':' + port + (dir ? ' ' + dir : '');
+    return '远端模式 · ' + user + '@' + host + ':' + port + (dir ? ' ' + dir : '');
   } catch { return '未识别的环境'; }
 }
 

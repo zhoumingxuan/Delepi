@@ -720,7 +720,7 @@ export function ExecutorRecordDrawer(options: {
   return (
     <div
       style={{
-        width: expanded ? 'clamp(280px, 26vw, 400px)' : 0,
+        width: expanded ? 'min(50%, var(--inspector-width, clamp(280px, 26vw, 400px)))' : 0,
         height: '100dvh',
         minHeight: 0,
         flexShrink: 0,

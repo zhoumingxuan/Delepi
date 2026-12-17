@@ -33,7 +33,7 @@ const data = {
      tool('d','delete_memories',{success:true,data:{deleted_count:0,missing_ids:[38]}})],
  c5:[],old:[msg('l','user','历史内容仍在')]
 }
-const profiles = ['本地开发','日常办公'].map((name,i)=>({id:String(i+1),name,mainModelBaseUrl:'https://example.invalid',mainModelApiKey:'demo',mainModelName:'model'+i,executorModelName:'worker'+i,mainModelMultimodal:false,mainThinkingLevel:'',executorThinkingLevel:'',executorContextCompressionThreshold:'',visionLlmBaseUrl:'',visionLlmApiKey:'',visionLlmModel:''}))
+const profiles = ['通用方案','日常办公'].map((name,i)=>({id:String(i+1),name,mainModelBaseUrl:'https://example.invalid',mainModelApiKey:'demo',mainModelName:'model'+i,executorModelName:'worker'+i,mainModelMultimodal:false,mainThinkingLevel:'',executorThinkingLevel:'',executorContextCompressionThreshold:'',visionLlmBaseUrl:'',visionLlmApiKey:'',visionLlmModel:''}))
 let active='1', created=0, binding={old:'',c0:'1'}
 const profileList = p=>({profiles,activeProfileId:active,conversationBoundProfileId:p?.conversationId ? (binding[p.conversationId]??'1') : ''})
 const member = {rowId:1,nickname:'小林',roleType:1,roleLabel:'执行者',profession:'审校员',duty:'校对文档',enabled:true,isMultiTaskParallel:true,skillTags:['核对金额']}
@@ -47,6 +47,59 @@ window.electronAPI={
    events.push({ssh: structuredClone(target)})
    if(window.pauseSsh) return new Promise(resolve=>{window.finishSsh=resolve})
    return window.sshResult || 'connected'
+ }},
+ projectFiles:{
+  readText:async file=>{
+    events.push({readText:structuredClone(file)})
+    const path=file.relative||file.path
+    if(window.failRead)return {error:'无法打开文件'}
+    const ext=path.split('.').pop()
+    const text=window.edited?.[path]?.text??({
+       tsx:'import { useState } from "react";\n\ntype Props = { title: string; amount: number };\n\nexport function Budget({ title, amount }: Props) {\n  const [visible, setVisible] = useState(true);\n  const toggle = () => setVisible(value => !value);\n\n  return (\n    <section>\n      <h2>{title}</h2>\n      <button onClick={toggle}>查看明细</button>\n      {visible && <strong>{amount.toFixed(2)}</strong>}\n    </section>\n  );\n}\n',
+       sql:'SELECT id FROM reports WHERE id = 3;',md:'# 本月计划',cpp:'int main() { return 0; }',cs:'public class Hello {}',
+       java:'public class Hello {}',py:'def hello():\n    return True',go:'package main\nfunc main() {}',
+       js:'const x = true;',mjs:'export const x = true;',cjs:'const x = true;',ts:'const x: boolean = true;',
+       jsx:'const item = <div>Hello</div>;',vue:'<template><h1>Hi</h1></template>',json:'{"amount": 123.45}',
+       xml:'<invoice id="1" />',html:'<html><h1>标题</h1></html>'
+    })[ext]??'季度报告'
+    return {text,version:window.edited?.[path]?.version??'initial',readOnly:window.readOnly?'只读文件':undefined}
+  },
+  saveText:async (file,draft)=>{
+    events.push({savedText:{file:structuredClone(file),draft}})
+    if(window.conflict)return {error:'原文件已更改，未覆盖。请先保留自己的修改，再重新打开。'}
+    if(window.delaySave) await new Promise(resolve=>window.completeSave=resolve)
+    const version='v'+events.length
+    ;(window.edited??={})[file.relative||file.path]={text:draft.text,version}
+    return {version}
+  },
+  preview:async file=>{
+    const key=file.relative.endsWith('xlsx')?'月报.xlsx':'原稿.docx'
+    return {data:Uint8Array.from(atob(window.blobs[key]),x=>x.charCodeAt(0)).buffer}
+  },
+  createCopy:async file=>{
+    events.push({officeCopy:file.relative})
+    return {id:'copy',path:'/home/test/'+file.relative.split('/').pop()}
+  },
+  saveCopy:async id=>{events.push({saveCopy:id});return {version:'next'}},
+  list:async file=>{
+   if(file.kind==='local'){
+     events.push({localFolder:file.path})
+     return {directory:file.path,entries:['预算.json','季度报告.docx','月报.xlsx'].map(name=>({name,type:'file'}))}
+   }
+   const {target,relative}=file
+   events.push({directory:{target:structuredClone(target),relative}})
+   if(window.holdDirectory) return new Promise(resolve=>{window.finishDirectory=resolve})
+   const rows={
+     '':['docs/','src/','tests/','assets/','示例/','README.md','package.json','tsconfig.json','.gitignore'],
+     'src':['components/','hooks/','App.tsx','index.ts','settings.json'],
+     'src/components':['ChatPanel.tsx','Editor.tsx','TreeView.tsx'],
+     'docs':['使用说明.docx','版本记录.md','项目计划.xlsx','界面草图.png','项目需求和验收结果的超长文件名测试无需展开或横向滚动.pdf'],
+     '示例':['sql','js','mjs','cjs','ts','md','cpp','cs','java','py','go','vue','jsx','tsx','json','xml','html','txt'].map(ext=>'sample.'+ext),
+     'tests':Array.from({length:92},(_,i)=>'case-'+(i+1)+'.ts'),
+   }
+   if(relative==='assets' && !window.allowAssets) return {error:'无法读取目录，请检查路径或权限'}
+   return {directory:target.directory+(relative?'/'+relative:''),
+     entries:(rows[relative]||[]).map(n=>({name:n.replace(/\/$/,''),type:n.endsWith('/')?'directory':'file'}))}
  }},
  dialog:{showOpenDialog:async ({properties})=>({canceled:false,filePaths:[properties.includes('openDirectory')?'/home/test/project':'/home/test/demo.md']})},
  on:(key,fn)=>{const subs=handlers[key]??=new Set();subs.add(fn);return ()=>subs.delete(fn)},

@@ -61,7 +61,7 @@ interface SenderBoxProps {
 // ─── Drag / paste helpers ─────────────────────────────────────────
 function hasDraggedFiles(dataTransfer: DataTransfer | null): boolean {
   if (!dataTransfer) return false;
-  if (dataTransfer.files.length > 0) return true;
+  if (dataTransfer.files.length > 0 || dataTransfer.types.includes('Files')) return true;
   return Array.from(dataTransfer.items ?? []).some((item) => item.kind === 'file');
 }
 
@@ -124,7 +124,7 @@ export const SenderBox = memo(function SenderBox({
       if (!hasDraggedFiles(event.dataTransfer)) return;
       event.preventDefault();
       event.stopPropagation();
-      event.dataTransfer.dropEffect = 'copy';
+      event.dataTransfer.dropEffect = showCancel ? 'none' : 'copy';
       if (showCancel) return;
       if (!dragActive) setDragActive(true);
     },
@@ -247,7 +247,7 @@ export const SenderBox = memo(function SenderBox({
           </div>}
           <Input.TextArea ref={textRef} aria-label="任务内容" value={value} variant="borderless"
             onChange={event => onChange?.(event.target.value)} onPaste={handlePaste}
-            placeholder={showCancel ? '可先写下下一条消息…' : welcome ? '描述任务，或拖入文件、粘贴截图…' : '继续对话…'}
+            placeholder={showCancel ? '可先写下下一条消息…' : welcome ? '描述任务，或粘贴、拖入文件…' : '继续对话…'}
             autoSize={{ minRows: welcome ? 3 : 2, maxRows: 7 }}
             onKeyDown={e => {
               if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -262,7 +262,7 @@ export const SenderBox = memo(function SenderBox({
             <Button type="text" aria-label="插入路径" icon={<FolderOpenOutlined />} onClick={() => setPath(projectPath)}>{ssh ? '本机路径' : '插入路径'}</Button>
             {(remote || stale) && <Dropdown disabled={showCancel} trigger={['click']} menu={{
               selectable: true, selectedKeys: target ? [target.kind] : [],
-              items: [{ key: 'local', label: '本机' }, ...(remote ? [{ key: 'ssh',
+              items: [{ key: 'local', label: '本地模式' }, ...(remote ? [{ key: 'ssh',
                 label: <span className="ssh-menu-label">{remoteLabel}</span> }] : [])],
               onClick: ({ key }) => { if (!showCancel && key === 'local') select(localTarget);
                 else if (!showCancel && key === 'ssh' && remote) select(remote);
@@ -270,8 +270,8 @@ export const SenderBox = memo(function SenderBox({
               },
             }}>
               <Button type="text" className="execution-target" aria-label="执行环境" disabled={showCancel}
-                title={runningTarget ?? (stale ? '原目标已更改，请重新选择' : ssh ? remoteLabel : target ? '本机' : '选择执行环境')}>
-                <span>{runningTarget ?? (ssh ? `SSH · ${ssh.username}@${ssh.host}` : target ? '本机' : stale ? '重选环境' : '选择环境')}</span><DownOutlined />
+                title={runningTarget ?? (stale ? '原目标已更改，请重新选择' : ssh ? remoteLabel : target ? '本地模式' : '选择执行环境')}>
+                <span>{runningTarget ?? (ssh ? `远端模式 · ${ssh.username}@${ssh.host}` : target ? '本地模式' : stale ? '重选环境' : '选择环境')}</span><DownOutlined />
               </Button>
             </Dropdown>}
             {ssh ? <Button type="text" aria-pressed={directoryOpen} onClick={onToggleDirectory}>远端目录</Button>

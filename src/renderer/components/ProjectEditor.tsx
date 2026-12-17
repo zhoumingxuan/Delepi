@@ -56,7 +56,7 @@ export function ProjectEditor({ initial, onSave, onCancel }: Props) {
         onChange={e => setName(e.target.value)} /></label>
       <div>本机目录（选填）<LocalPathInput directoryOnly value={path} onChange={setPath} /></div>
       <div className="project-ssh-toggle">
-        <span><ApiOutlined /> SSH 连接</span>
+        <span><ApiOutlined /> 远端连接（SSH）</span>
         <Switch checked={enabled} aria-label="SSH 连接" onChange={next => { change({}); setEnabled(next); }} />
       </div>
       {enabled && <>
@@ -79,7 +79,7 @@ export function ProjectEditor({ initial, onSave, onCancel }: Props) {
           </span>
         </div>
       </>}
-      <span>{enabled ? '保存后，在对话中选择本机或 SSH 执行。'
+      <span>{enabled ? '保存后，可在对话中选择本地模式或远端模式。'
         : '路径可手动插入草稿，交付位置保持不变。'}</span>
     </div>
   </Modal>;

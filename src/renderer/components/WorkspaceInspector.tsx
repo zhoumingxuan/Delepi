@@ -11,7 +11,7 @@ import { TaskTime, formatElapsedTime } from '../hooks/useElapsedSeconds';
 import { OutputButton } from './TaskOutput';
 import type { Panel } from './ChatHeader';
 import { useFileViewer } from './FileViewer';
-import { copyText, displayPath, fileKind, localUrl, openLocal, type LocalFile } from '../lib/workspace-files';
+import { copyText, displayPath, fileKind, localUrl, openLocal, type WorkspaceFile } from '../lib/workspace-files';
 
 interface Props {
   panel: Panel;
@@ -22,11 +22,11 @@ interface Props {
   onClose: () => void;
 }
 
-const indexed = new WeakMap<ChatMessage, LocalFile[]>();
+const indexed = new WeakMap<ChatMessage, WorkspaceFile[]>();
 function filesOf(message: ChatMessage) {
   const cached = indexed.get(message);
   if (cached) return cached;
-  const items: LocalFile[] = [];
+  const items: WorkspaceFile[] = [];
   for (const a of message.attachments ?? []) {
     if (a.storageKey) items.push({ target: a.storageKey, name: a.name, size: a.size, uploaded: true });
   }
@@ -103,7 +103,7 @@ export const WorkspaceInspector = memo(function WorkspaceInspector(props: Props)
   const view = useFileViewer();
   const files = useMemo(() => {
     if (panel !== 'files') return [];
-    const targets = new Map<string, LocalFile>();
+    const targets = new Map<string, WorkspaceFile>();
     for (const msg of messages) for (const f of filesOf(msg)) targets.set(f.target, f);
     return [...targets.values()].reverse();
   }, [messages, panel]);
@@ -143,7 +143,7 @@ export const WorkspaceInspector = memo(function WorkspaceInspector(props: Props)
               </button>
               <Button size="small" type="text" title="复制路径" aria-label="复制路径" icon={<CopyOutlined />}
                 onClick={() => copyText(displayPath(f.target))} />
-              <Button size="small" type="text" title="打开原文件" aria-label="打开原文件" icon={<ExportOutlined />}
+              <Button size="small" type="text" title={uploaded ? '打开附件' : '打开原文件'} aria-label={uploaded ? '打开附件' : '打开原文件'} icon={<ExportOutlined />}
                 onClick={() => openLocal(f.target)} />
             </div>)}
           </section>;

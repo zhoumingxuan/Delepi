@@ -54,7 +54,7 @@ export default defineConfig(({ command }) => {
             build: {
               outDir: 'dist/main',
               rollupOptions: {
-                external: ['better-sqlite3', 'electron'],
+                external: ['better-sqlite3', 'electron', 'ssh2'],
               },
             },
           },

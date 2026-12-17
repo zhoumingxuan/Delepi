@@ -1,0 +1,172 @@
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { App, Button, Spin } from 'antd';
+import { CloseOutlined, ExpandOutlined, LayoutOutlined, CopyOutlined, RedoOutlined, ReloadOutlined, SearchOutlined, UndoOutlined } from '@ant-design/icons';
+import { basicSetup } from 'codemirror';
+import { EditorState, type Text } from '@codemirror/state';
+import { EditorView, keymap } from '@codemirror/view';
+import { indentWithTab, redo, undo, redoDepth, undoDepth } from '@codemirror/commands';
+import { openSearchPanel } from '@codemirror/search';
+import { editorLanguage, editorColors, plain } from '../lib/editor-language';
+import { copyText, displayPath, type WorkspaceFile } from '../lib/workspace-files';
+import '../styles/text-editor.css';
+
+const phrases = EditorState.phrases.of({
+  Find: '查找', Replace: '替换', 'Replace all': '全部替换', 'Go to line': '跳至行', Go: '前往',
+  next: '下一个', previous: '上一个', all: '全部', 'match case': '区分大小写',
+  'by word': '全字匹配', regexp: '正则表达式', replace: '替换', 'replace all': '全部替换',
+  close: '关闭', 'Fold line': '折叠', 'Unfold line': '展开', 'Toggle replace': '展开替换',
+});
+
+type Props = {
+  file: WorkspaceFile; onClose: () => void; docked: boolean; wide: boolean; onToggle: () => void;
+  guard: RefObject<((action: () => void) => void) | null>;
+};
+export default function TextEditor({ file, onClose, guard, docked, wide, onToggle }: Props) {
+  const { modal } = App.useApp();
+  const [written, setWritten] = useState(false);
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
+  const mount = useRef<HTMLDivElement>(null);
+  const editor = useRef<EditorView | null>(null);
+  const saved = useRef<{ doc: Text; version: string } | null>(null);
+  const saving = useRef(false);
+  const [revision, setRevision] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [pending, setPending] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [error, setError] = useState('');
+  const [readOnly, setReadOnly] = useState('');
+  const [label, setLabel] = useState('');
+  const address = file.remote ? file.remote.target.username + '@' + file.remote.target.host + ':' + file.remote.target.port : '本机';
+  const path = file.remote ? file.target : displayPath(file.target);
+
+  useEffect(() => { if (!loading) editor.current?.focus(); }, [loading]);
+  useEffect(() => () => { editor.current?.destroy(); editor.current = null; }, []);
+  useEffect(() => {
+    if (!dirty && !pending) return;
+    const protect = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = true; };
+    window.addEventListener('beforeunload', protect);
+    return () => window.removeEventListener('beforeunload', protect);
+  }, [dirty, pending]);
+
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      const [result, mode] = await Promise.all([
+        window.electronAPI.projectFiles.readText(file.remote ?? { kind: 'local', path: file.target }),
+        editorLanguage(file.name).catch(() => plain),
+      ]);
+      if (!active || !mount.current) return;
+      if ('error' in result) return setError(result.error);
+      const view = new EditorView({
+        parent: mount.current, doc: result.text,
+        extensions: [
+          basicSetup, phrases, editorColors, mode.extension, keymap.of([indentWithTab]),
+          mode.wrap ? EditorView.lineWrapping : [],
+          EditorState.readOnly.of(!!result.readOnly), EditorView.editable.of(!result.readOnly),
+          EditorView.contentAttributes.of({ 'aria-label': '文件内容', spellcheck: 'false' }),
+          EditorView.updateListener.of(update => {
+            if (update.docChanged) {
+              setCanUndo(undoDepth(update.state) > 0);
+              setCanRedo(redoDepth(update.state) > 0);
+              setDirty(!saved.current?.doc.eq(update.state.doc));
+              setWritten(false);
+            }
+          }),
+        ],
+      });
+      editor.current?.destroy();
+      editor.current = view;
+      saved.current = { doc: view.state.doc, version: result.version };
+      setCanUndo(false);
+      setCanRedo(false);
+      setLabel(mode.label);
+      setWritten(false);
+      setReadOnly(result.readOnly ?? '');
+      setDirty(false);
+      setError('');
+    }
+    void load().catch(() => { if (active) setError('文件打开失败，请重试'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [file, revision]);
+
+  async function save() {
+    const view = editor.current;
+    if (!view || !saved.current || loading || saving.current || readOnly) return;
+    const doc = view.state.doc;
+    if (doc.eq(saved.current.doc)) return;
+    saving.current = true;
+    setPending(true);
+    setError('');
+    try {
+      const result = await window.electronAPI.projectFiles.saveText(file.remote ?? { kind: 'local', path: file.target },
+        { text: doc.toString(), version: saved.current.version });
+      if ('error' in result) return setError(result.error);
+      saved.current = { doc, version: result.version };
+      setDirty(!view.state.doc.eq(doc));
+      setWritten(true);
+    } catch {
+      setError('保存失败，修改仍在窗口中');
+    } finally {
+      saving.current = false;
+      setPending(false);
+    }
+  }
+
+  function discard(action: () => void) {
+    if (saving.current) return;
+    if (!dirty) return action();
+    modal.confirm({ title: '放弃未保存的修改？', okText: '放弃修改', cancelText: '继续编辑',
+      okButtonProps: { danger: true }, autoFocusButton: 'cancel', onOk: action });
+  }
+  useLayoutEffect(() => {
+    guard.current = discard;
+    return () => { guard.current = null; };
+  });
+  const ready = !loading && !!editor.current;
+  return <section aria-label="文件编辑" className="text-editor" data-docked={docked}
+    onKeyDown={e => {
+      if (e.key === 'Escape' && !e.defaultPrevented && !e.nativeEvent.isComposing) {
+        e.preventDefault();
+        discard(onClose);
+      }
+    }}
+    onKeyDownCapture={e => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); void save(); }
+    }}>
+    <div className="editor-heading">
+      <strong title={file.name}>{file.name}</strong>
+      <span className="editor-language" role="status">{readOnly || label}</span>
+      <span className="editor-status" data-dirty={dirty} aria-live="polite">
+        {dirty ? '未保存' : written ? '已保存' : ''}
+      </span>
+      {!readOnly && <Button className="editor-save" type="primary" loading={pending} disabled={!ready || !dirty}
+        title={/Mac/.test(navigator.platform) ? '⌘ S' : 'Ctrl S'} onClick={save}>
+        {file.remote ? '保存到远端' : '保存'}</Button>}
+      {wide && <Button type="text" title={docked ? '放大编辑区' : '与对话并排'} aria-label={docked ? '放大编辑区' : '与对话并排'}
+        icon={docked ? <ExpandOutlined /> : <LayoutOutlined />} onClick={onToggle} />}
+      <Button type="text" icon={<CloseOutlined />} aria-label="关闭编辑器" disabled={pending} onClick={() => discard(onClose)} />
+    </div>
+    <div className="editor-bar" role="group" aria-label="编辑工具">
+      <span title={address + ' · ' + path} dir="ltr">{address} · {path}</span>
+      <Button size="small" type="text" title="查找 (Ctrl+F)" aria-label="查找" disabled={!ready}
+        icon={<SearchOutlined />} onClick={() => openSearchPanel(editor.current!)} />
+      {!readOnly && <>
+        <Button size="small" type="text" title="撤销" aria-label="撤销" disabled={!ready || !canUndo}
+          icon={<UndoOutlined />} onClick={() => undo(editor.current!)} />
+        <Button size="small" type="text" title="重做" aria-label="重做" disabled={!ready || !canRedo}
+          icon={<RedoOutlined />} onClick={() => redo(editor.current!)} />
+      </>}
+      <Button size="small" type="text" title="复制全文" aria-label="复制全文" disabled={!ready}
+        icon={<CopyOutlined />} onClick={() => copyText(editor.current!.state.doc.toString())} />
+      <Button size="small" type="text" title="重新载入" aria-label="重新载入" disabled={loading || pending}
+        icon={<ReloadOutlined />} onClick={() => discard(() => { setLoading(true); setRevision(n => n + 1); })} />
+    </div>
+    {error && <div role="alert" className="editor-error">{error}</div>}
+    <div className="editor-body">
+      <div className="editor-mount" ref={mount} inert={loading} />
+      {loading && <Spin />}
+    </div>
+  </section>;
+}

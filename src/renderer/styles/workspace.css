@@ -1,3 +1,11 @@
+.workspace-layout { display: flex; width: 100%; height: 100dvh; overflow: hidden; }
+.workspace-stage { flex: 1; min-width: 0; container: stage / inline-size; }
+.workspace-stage[inert] { position: absolute; inset: 0; visibility: hidden; }
+.pane-divider { width: 0; flex: none; position: relative; z-index: 5; cursor: col-resize; touch-action: none; }
+.pane-divider::after { content: ''; position: absolute; inset: 0 -4px; }
+.pane-divider:hover::before, .pane-divider:active::before, .pane-divider:focus-visible::before {
+  content: ''; position: absolute; inset: 0 -1px; background: #4382db;
+}
 .workspace {
   --line: #e5eaf2;
   --muted: #63718a;
@@ -21,7 +29,7 @@
 .workspace :where(button, .conversation-row) { transition: background-color .15s, color .15s; }
 .workspace *, .file-preview, .quick-list { scrollbar-width: thin; scrollbar-color: #c9d2e2 transparent; }
 .workspace-sidebar, .workspace-main, .workspace-inspector { display: flex; flex-direction: column; min-width: 0; height: 100%; }
-.workspace-sidebar { width: clamp(228px, 18vw, 276px); background: #f6f8fb; border-right: 1px solid var(--line); }
+.workspace-sidebar { width: min(30vw, var(--sidebar-width, clamp(228px, 18vw, 276px))); background: #f6f8fb; border-right: 1px solid var(--line); }
 .workspace-main { flex: 1; container-type: inline-size; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 22px 23px 20px; font: 700 22px/1.3 'Segoe UI', sans-serif; letter-spacing: -.7px; color: #112448; }
 .brand img { width: 33px; height: 33px; border-radius: 9px; }
@@ -93,6 +101,7 @@
 .compose-box { padding: 10px 13px 12px; position: relative; background: white; border: 1px solid #d7dfed; border-radius: 18px; box-shadow: 0 4px 16px #2137620a; transition: box-shadow .2s, border-color .2s; }
 .start-workspace .compose-box { padding: 15px 15px 14px; border-radius: 20px; box-shadow: 0 8px 32px #35598a10, 0 2px 6px #38537308; }
 .compose-box:focus-within { border-color: #88aefa; box-shadow: 0 0 0 3px #3878ff10, 0 8px 30px #35598a0d; }
+.compose-box[data-dragging=true] { outline: 2px dashed #4586d9; outline-offset: -3px; background: #f0f7ff; }
 .compose-box textarea.ant-input { font-size: 15px; line-height: 1.7; padding: 4px 7px; resize: none; }
 .compose-box textarea::placeholder { color: #8491a8; }
 .compose-bar { display: flex; gap: 2px; align-items: center; margin-top: 8px; }
@@ -132,7 +141,7 @@
 .chat-rich-markdown :is(pre, table), .file-preview pre { max-width: 100%; overflow: auto; }
 .chat-rich-markdown table { display: block; width: fit-content; }
 .chat-rich-markdown :is(code,pre), .diff-view pre, .file-preview pre { font-family: Consolas, 'DejaVu Sans Mono', monospace; font-size: 13px; }
-.workspace-inspector { width: clamp(320px, 28vw, 432px); flex: none; border-left: 1px solid var(--line); }
+.workspace-inspector { width: min(50%, var(--inspector-width, clamp(320px, 28vw, 432px))); flex: none; border-left: 1px solid var(--line); }
 .workspace-inspector header { justify-content: space-between; font-weight: 600; font-size: 15px; }
 .inspector-scroll { overflow: auto; padding: 18px 15px; }
 .inspector-scroll h3 { margin: 24px 0 6px 6px; }
@@ -176,6 +185,13 @@
 .diff-add { background: #e2f9ed; color: #075438; }
 .diff-remove { background: #ffe9e8; color: #8a2024; }
 .diff-meta { color: #495e7a; background: #edf3fc; }
+@container stage (max-width: 860px) {
+  .workspace .sidebar-slot:not([hidden]) { position: absolute; inset: 0 auto 0 0; z-index: 6; box-shadow: 6px 0 24px #1c31511c; }
+  .workspace .sidebar-slot + .pane-divider { display: none; }
+  .workspace .workspace-inspector { position: absolute; inset: 0 0 0 auto; z-index: 7; background: #fff;
+    width: min(88%, var(--inspector-width, 320px)); box-shadow: -6px 0 24px #1c31511c; }
+  .workspace-main + .pane-divider:has(+ .workspace-inspector) { display: none; }
+}
 @container (max-width: 700px) {
   .workspace-header { gap: 1px; padding: 0 10px; }
   .model-switch { max-width: 21%; }
@@ -274,6 +290,8 @@
 .compose-bar .insert-project { color: #275fbc; }
 .viewer-title > span:first-child { margin-right: auto; }
 .viewer-title .ant-btn { flex: none; }
+.office-copy { display: flex; align-items: center; gap: 12px; color: #526584; font-size: 13px; }
+.office-copy > span { margin-right: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-preview .word-find { justify-content: flex-end; gap: 6px; padding: 8px 0; color: #61718a; border-bottom: 1px solid #edf0f5; }
 .word-find small { margin-right: auto; font-size: 12px; }
 .word-find .ant-input-affix-wrapper { width: min(220px, 36%); }

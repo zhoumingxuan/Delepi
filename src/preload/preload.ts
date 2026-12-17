@@ -6,7 +6,7 @@
  */
 
 import { contextBridge, ipcRenderer } from 'electron';
-import { IPC_CHAT, IPC_CONFIG, IPC_CONV, IPC_EXECUTOR, IPC_FILE, IPC_SSH, IPC_PYTHON, IPC_DIALOG, IPC_SKILLS, IPC_TEAM, IPC_MEMORY, IPC_LOG, IPC_WATCH, IPC_UPDATE } from '@shared/ipc-channels';
+import { IPC_CHAT, IPC_CONFIG, IPC_CONV, IPC_EXECUTOR, IPC_FILE, IPC_SSH, IPC_PROJECT_FILES, IPC_PYTHON, IPC_DIALOG, IPC_SKILLS, IPC_TEAM, IPC_MEMORY, IPC_LOG, IPC_WATCH, IPC_UPDATE } from '@shared/ipc-channels';
 import { GET_LAST_ACTIVE_CONVERSATION } from '@shared/last-active-conversation';
 import type { ConversationCleanupOptions } from '@shared/types/conversation-cleanup';
 import type {
@@ -211,13 +211,15 @@ const electronAPI = {
   ssh: {
     check: (target: import('@shared/project-ssh').ProjectSsh) =>
       ipcRenderer.invoke(IPC_SSH.CHECK, target),
-    list: (target: import('@shared/project-ssh').ProjectSsh, relative: string) =>
-      ipcRenderer.invoke(IPC_SSH.LIST, target, relative),
-    readText: (target: import('@shared/project-ssh').ProjectSsh, relative: string) =>
-      ipcRenderer.invoke(IPC_SSH.READ_TEXT, target, relative),
-    saveText: (target: import('@shared/project-ssh').ProjectSsh, relative: string, draft: import('@shared/project-ssh').RemoteDraft) =>
-      ipcRenderer.invoke(IPC_SSH.SAVE_TEXT, target, relative, draft),
   },
+  projectFiles: {
+    list: file => ipcRenderer.invoke(IPC_PROJECT_FILES.LIST, file),
+    readText: file => ipcRenderer.invoke(IPC_PROJECT_FILES.READ, file),
+    saveText: (file, draft) => ipcRenderer.invoke(IPC_PROJECT_FILES.SAVE, file, draft),
+    preview: file => ipcRenderer.invoke(IPC_PROJECT_FILES.PREVIEW, file),
+    createCopy: file => ipcRenderer.invoke(IPC_PROJECT_FILES.COPY, file),
+    saveCopy: id => ipcRenderer.invoke(IPC_PROJECT_FILES.SAVE_COPY, id),
+  } satisfies import('@shared/project-files').ProjectFiles,
   python: {
     download: () => ipcRenderer.invoke(IPC_PYTHON.DOWNLOAD),
     selectCustom: () => ipcRenderer.invoke(IPC_PYTHON.SELECT_CUSTOM),

@@ -254,13 +254,16 @@ test('SSH 委派沿用会话选择，保留文件工具和 Python，移除 run_s
   const tools = getExecutorOpenAITools(undefined,ssh).map(t=>t.function);
   const local = getExecutorOpenAITools().map(t=>t.function);
   assert.deepEqual(tools.map(t=>[t.name,t.parameters]), local.filter(t=>t.name!=='run_shell').map(t=>[t.name,t.parameters]));
-  const note='已支持对【目标环境】直接操作';
+  const note='此工具已支持对【目标环境】直接操作';
   const files=['fs_list','fs_stat','fs_search','read_file','fs_append_text'];
   for (const {name,description} of tools) {
     const original=local.find(t=>t.name===name).description;
     assert.ok(!original.includes(note));
-    assert.equal(description,files.includes(name) ? original.trimEnd()+'\n'+note : original);
-    if (files.includes(name)) assert.doesNotMatch(description,/不适配远程|仅限于.*本地/);
+    if (files.includes(name)) {
+      assert.match(original,/不适配远程/);
+      assert.doesNotMatch(description,/不适配远程|仅限于.*本地/);
+      assert.deepEqual(description.split('\n').filter(line=>line.includes(note)).map(line=>line.trim()),['- **'+note+'**']);
+    } else assert.equal(description,original);
   }
   const shell=local.find(t=>t.name==='run_shell');
   assert.deepEqual(getExecutorOpenAITools(['run_shell'],ssh),[]);

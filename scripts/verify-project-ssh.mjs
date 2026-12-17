@@ -10,12 +10,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import ssh2 from 'ssh2';
+import { zipSync } from 'fflate';
 
 const home = await mkdtemp(path.join(tmpdir(), 'delepi-sftp-'));
 const { outputFiles } = await build({
   stdin: { resolveDir: fileURLToPath(new URL('../src/main/tools/', import.meta.url)),
     contents: `
       export {checkProjectSsh} from '../modules/ssh/client';
+      export {listProjectDirectory} from '../modules/ssh/directory';
+      export {list,readText,saveText} from '../modules/project-files/text';
+      export {officeCopies,preview} from '../modules/project-files/office';
       export {fsList} from './fs-list';
       export {fsStat} from './fs-stat';
       export {fsSearch} from './fs-search';
@@ -33,7 +37,8 @@ const { outputFiles } = await build({
 });
 const mod = {exports:{}};
 new Function('module','require',outputFiles[0].text)(mod, createRequire(import.meta.url));
-const {checkProjectSsh,fsList,fsStat,fsSearch,fsAppendText,readFileTool} = mod.exports;
+const {checkProjectSsh,listProjectDirectory,fsList,fsStat,fsSearch,fsAppendText,readFileTool} = mod.exports;
+const {list,readText,saveText,officeCopies,preview} = mod.exports;
 const {Server, utils} = ssh2;
 const {STATUS_CODE: C, OPEN_MODE: M} = utils.sftp;
 const serverKey = utils.generateKeyPairSync('ed25519');
@@ -48,11 +53,13 @@ const files = new Map([
 ]);
 const dirs = new Set(['/home/dev',root,root+'/sub']);
 let logins = 0, opens = 0, writes = 0;
-let onRead, beforeAppend;
+let onRead, beforeAppend, afterStage, refuseRename;
+const modes=new Map();
+const tempFile = name => /\/.delepi-[\da-f-]+\.tmp$/.test(name);
 const target = { host:'127.0.0.1', username:'dev', port:0, directory:'~/项目 A' };
 const context = {executionTarget:{kind:'ssh',projectId:'project',ssh:target}};
 const attrs = name => ({
-  size:files.get(name)?.length ?? 0, mode:dirs.has(name) ? 0o40755 : 0o100644,
+  size:files.get(name)?.length ?? 0, mode:dirs.has(name) ? 0o40755 : (modes.get(name) ?? 0o100644),
   mtime:1700000000, atime:1700000000, uid:1001, gid:1002,
 });
 const entry = name => ({filename:name, longname:name, attrs:attrs(name)});
@@ -77,9 +84,15 @@ function serve(sftp, client) {
     sftp.name(id,children.map(n=>({...entry(n),filename:path.posix.basename(n)})));
   });
   sftp.on('OPEN',(id,name,flags)=>{
-    if(!files.has(name)) return sftp.status(id,C.NO_SUCH_FILE);
-    assert.equal(flags & (M.CREAT|M.TRUNC),0);
-    if(flags & M.WRITE) beforeAppend?.(name);
+    if(tempFile(name) && flags & M.CREAT) {
+      assert.equal(flags,M.WRITE|M.CREAT|M.EXCL|M.TRUNC);
+      assert.ok(!files.has(name));
+      files.set(name,Buffer.alloc(0));
+    } else {
+      if(!files.has(name)) return sftp.status(id,C.NO_SUCH_FILE);
+      assert.equal(flags & (M.CREAT|M.TRUNC),0);
+      if(flags & M.WRITE) beforeAppend?.(name);
+    }
     handles.set(String(id), {name,flags});
     sftp.handle(id,Buffer.from(String(id)));
   });
@@ -91,10 +104,28 @@ function serve(sftp, client) {
   });
   sftp.on('WRITE',(id,h,offset,buf)=>{
     const {name,flags}=handles.get(h.toString());
-    assert.equal(flags,M.WRITE|M.APPEND);
+    if (!tempFile(name)) assert.equal(flags,M.WRITE|M.APPEND);
     assert.equal(offset,files.get(name).length);
     files.set(name, Buffer.concat([files.get(name),buf]));
     writes++;
+    sftp.status(id,C.OK);
+  });
+  sftp.on('FSETSTAT',(id,h,attrs)=>{
+    const {name}=handles.get(h.toString());
+    modes.set(name,0o100000|attrs.mode);
+    afterStage?.();
+    sftp.status(id,C.OK);
+  });
+  sftp.on('RENAME',(id,from,to)=>{
+    if(refuseRename) return sftp.status(id,C.FAILURE);
+    assert.ok(tempFile(from) && files.has(to));
+    files.set(to,files.get(from)); files.delete(from);
+    modes.set(to,modes.get(from)); modes.delete(from);
+    sftp.status(id,C.OK);
+  });
+  sftp.on('REMOVE',(id,name)=>{
+    assert.ok(tempFile(name));
+    files.delete(name); modes.delete(name);
     sftp.status(id,C.OK);
   });
   sftp.on('CLOSE',(id,h)=>{handles.delete(h.toString());sftp.status(id,C.OK);});
@@ -158,6 +189,21 @@ test('指定端口、散列主机名、账号及目录验证，共用一个连�
 
 test('远端目录、详情与搜索共用 POSIX 路径，递归搜索只连接一次', async()=>{
   await trust(serverKey.public);
+  const initial = opens;
+  for (const relative of ['..', '/etc', 'sub/../file', 'a//b', 'x\0y', 42]) {
+    assert.ok((await listProjectDirectory(target,relative)).error);
+  }
+  assert.equal(opens,initial);
+  const tree=await listProjectDirectory(target,'');
+  assert.equal(tree.directory,root);
+  assert.equal(tree.entries.length,3);
+  assert.deepEqual(tree.entries[0],{name:'sub',type:'directory'});
+  assert.ok(tree.entries.some(e=>e.name==='文档.txt'&&e.type==='file'));
+  const child=await listProjectDirectory(target,'sub');
+  assert.equal(child.directory,root+'/sub');
+  assert.deepEqual(child.entries,[{name:'second.txt',type:'file'}]);
+  assert.ok((await listProjectDirectory(target,'missing')).error);
+  assert.equal(writes,0);
   const list=await fsList({directory:'.',depth:1},context);
   assert.ok(list.success,list.message);
   assert.equal(list.data.file_count,3);
@@ -260,4 +306,110 @@ test('追加前被其他进程改动时拒绝写入',{timeout:10000},async()=>{
     assert.equal(writes,n);
     assert.equal(files.get(file).toString(),'other process');
   } finally { beforeAppend=undefined; }
+});
+
+const remote = relative => ({kind:'ssh', target, relative});
+test('在本机项目打开并保存，保留换行和 BOM，拦截同长度冲突', async()=>{
+  const file={kind:'local',path:path.join(home,'财务 计划.csv')};
+  await writeFile(file.path,'\uFEFF原文\r\n');
+  const dir=await list({kind:'local',path:home});
+  assert.ok(dir.entries.some(e=>e.name==='财务 计划.csv'));
+  const doc=await readText(file);
+  assert.equal(doc.text,'原文\n');
+  const next=await saveText(file,{...doc,text:'新文\n'});
+  assert.ok(next.version,next.error);
+  assert.equal(await readFile(file.path,'utf8'),'\uFEFF新文\r\n');
+  assert.match((await saveText(file,doc)).error,/已更改/);
+  assert.equal(await readFile(file.path,'utf8'),'\uFEFF新文\r\n');
+  assert.ok((await readText({kind:'local',path:'relative.txt'})).error);
+  assert.ok((await readText({kind:'invalid',path:file.path})).error);
+});
+
+test('SSH 文本读取与写回保留 BOM、换行和执行位，可清空文件', {timeout:18000},async()=>{
+  const name=root+'/script.sh',file=remote('script.sh');
+  modes.set(name,0o100755);
+  files.set(name,Buffer.from('\uFEFFecho first\r\n'));
+  const doc=await readText(file);
+  assert.equal(doc.text,'echo first\n',doc.error);
+  const next=await saveText(file,{...doc,text:'echo 数据\n'});
+  assert.ok(next.version,next.error);
+  assert.equal(modes.get(name),0o100755);
+  assert.equal(files.get(name).toString(),'\uFEFFecho 数据\r\n');
+  const empty=await saveText(file,{...next,text:''});
+  assert.ok(empty.version,empty.error);
+  assert.equal(files.get(name).toString(),'\uFEFF');
+  assert.equal([...files.keys()].filter(tempFile).length,0);
+});
+
+test('同长度冲突、写入途中变更及替换失败均保留原件', {timeout:18000},async()=>{
+  const file=remote('notes.txt'),name=root+'/notes.txt';
+  files.set(name,Buffer.from('123'));
+  const doc=await readText(file);
+  files.set(name,Buffer.from('456'));
+  const draft={...doc,text:'abc'};
+  assert.match((await saveText(file,draft)).error,/已更改/);
+  files.set(name,Buffer.from('123'));
+  afterStage=()=>files.set(name,Buffer.from('789'));
+  try { assert.match((await saveText(file,draft)).error,/已更改/); }
+  finally { afterStage=undefined; }
+  assert.equal(files.get(name).toString(),'789');
+  files.set(name,Buffer.from('123'));
+  refuseRename=true;
+  try { assert.ok((await saveText(file,draft)).error); }
+  finally { refuseRename=false; }
+  assert.equal(files.get(name).toString(),'123');
+  assert.equal([...files.keys()].filter(tempFile).length,0);
+});
+
+test('文本大小边界、二进制、错误编码、混合换行与只读文件', {timeout:18000},async()=>{
+  const file=remote('edge'),name=root+'/edge';
+  for (const buf of [Buffer.from([0xff,1]),Buffer.alloc(1048577,1),Buffer.from('A\0B')]) {
+    files.set(name,buf);
+    assert.ok((await readText(file)).error);
+  }
+  files.set(name,Buffer.alloc(1048576,65));
+  const doc=await readText(file);
+  assert.equal(doc.text.length,1048576);
+  assert.ok((await saveText(file,{...doc,text:doc.text+'B'})).error);
+  for(const [str,mode] of [['a\nb\r\n',0o100644],['a',0o100444]]) {
+    modes.set(name,mode);
+    files.set(name,Buffer.from(str));
+    const ro=await readText(file);
+    assert.ok(ro.readOnly);
+    assert.ok((await saveText(file,{...ro,text:'changed'})).error);
+  }
+  assert.ok((await readText(remote('../escape'))).error);
+  assert.ok((await readText(remote('sub'))).error);
+});
+
+test('Word 和 Excel 仅在选择副本并主动保存后写回，冲突时保留双方文件', {timeout:25000},async()=>{
+  for (const ext of ['docx','xlsx']) {
+    const file=remote('文书.'+ext), name=root+'/'+file.relative;
+    const make=value=>Buffer.from(zipSync({
+      '[Content_Types].xml':Buffer.from('<Types/>'),
+      [ext==='xlsx'?'xl/workbook.xml':'word/document.xml']:Buffer.from('<data>'+value+'</data>'),
+    }));
+    const original=make('original'),changed=make('changed');
+    files.set(name,original);
+    const {createCopy,saveCopy}=officeCopies(async suggested=>path.join(home,suggested));
+    assert.deepEqual(Buffer.from((await preview(file)).data),original);
+    const copy=await createCopy(file);
+    assert.ok(copy.id,copy.error);
+    assert.deepEqual(await readFile(copy.path),original);
+    assert.ok((await createCopy(file)).error);
+    assert.ok((await saveCopy('other')).error);
+    await writeFile(copy.path,'');
+    assert.ok((await saveCopy(copy.id)).error);
+    await writeFile(copy.path,zipSync({'wrong.xml':Buffer.from('abc')}));
+    assert.ok((await saveCopy(copy.id)).error);
+    await writeFile(copy.path,changed);
+    assert.deepEqual(files.get(name),original);
+    const result=await saveCopy(copy.id);
+    assert.ok(result.version,result.error);
+    assert.deepEqual(files.get(name),changed);
+    files.set(name,original);
+    assert.match((await saveCopy(copy.id)).error,/已更改/);
+    assert.deepEqual(await readFile(copy.path),changed);
+    assert.deepEqual(files.get(name),original);
+  }
 });

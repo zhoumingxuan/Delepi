@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Alert, Button, Spin, Upload } from 'antd';
 import { CodeHighlighter } from '@ant-design/x';
-import { copyText, fileKind, localUrl, type LocalFile } from '../lib/workspace-files';
+import { copyText, fileKind, localUrl, type WorkspaceFile } from '../lib/workspace-files';
 import { WordPreview, readWord } from './WordPreview';
 import { DiffView } from './DiffView';
 import { PreviewImage } from './PreviewImage';
@@ -60,34 +60,39 @@ function SourceFile({ data, name }: { data: ArrayBuffer; name: string }) {
 }
 
 export default function FilePreview({ file, conversationId, onQuote }: {
-  file: LocalFile; conversationId: string | null; onQuote: (excerpt: string) => void;
+  file: WorkspaceFile; conversationId: string | null; onQuote: (excerpt: string) => void;
 }) {
   const kind = fileKind(file.name);
   const [content, setContent] = useState<React.ReactNode>(<Spin />);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState('');
   useEffect(() => {
     let blob = '';
     const controller = new AbortController();
     const { signal } = controller;
     async function load() {
-      let url = localUrl(file.target);
+      let url = file.remote ? undefined : localUrl(file.target);
       const media = kind === 'video' || kind === 'image';
       let data: ArrayBuffer | undefined;
       if (!url) {
-        if (!conversationId || !file.uploaded) throw Error();
-        const result = await window.electronAPI.file.read({ conversationId, storageKey: file.target });
+        if (!file.remote && (!conversationId || !file.uploaded)) throw Error();
+        const result = file.remote ? await window.electronAPI.projectFiles.preview(file.remote)
+          : await window.electronAPI.file.read({ conversationId: conversationId!, storageKey: file.target });
+        if ('error' in result) {
+          if (!signal.aborted) setFailed(String(result.error));
+          return;
+        }
         if (signal.aborted || result.data.byteLength > maxBytes) throw Error();
         data = result.data;
         if (media && !signal.aborted) {
           const fallback = file.name.toLowerCase().endsWith('.webm') ? 'video/webm' : '';
-          const type = result.contentType && result.contentType !== 'application/octet-stream' ? result.contentType : fallback;
+          const type = 'contentType' in result && typeof result.contentType === 'string' && result.contentType && result.contentType !== 'application/octet-stream' ? result.contentType : fallback;
           url = blob = URL.createObjectURL(new Blob([data], { type }));
         }
       }
       if (signal.aborted) return;
       if (media) {
         if (!url) throw Error();
-        setContent(kind === 'video' ? <video controls preload="metadata" src={url} onError={() => setFailed(true)} />
+        setContent(kind === 'video' ? <video controls preload="metadata" src={url} onError={() => setFailed(file.remote ? '此文件暂时无法预览' : failure)} />
           : <PreviewImage src={url} alt={file.name} />);
         return;
       }
@@ -101,8 +106,8 @@ export default function FilePreview({ file, conversationId, onQuote }: {
         setContent(<Suspense fallback={<Spin />}><PdfPages data={data} onQuote={onQuote} /></Suspense>);
       } else setContent(<SourceFile name={file.name} data={data} />);
     }
-    void load().catch(() => { if (!signal.aborted) setFailed(true); });
+    void load().catch(() => { if (!signal.aborted) setFailed(file.remote ? '此文件暂时无法预览' : failure); });
     return () => { controller.abort(); if (blob) URL.revokeObjectURL(blob); };
   }, [kind, file, conversationId, onQuote]);
-  return <div className="file-preview">{failed ? <Alert type="warning" title={failure} /> : content}</div>;
+  return <div className="file-preview">{failed ? <Alert type="warning" title={failed} /> : content}</div>;
 }

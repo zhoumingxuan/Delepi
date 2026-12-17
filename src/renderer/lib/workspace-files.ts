@@ -1,10 +1,13 @@
 import { message } from 'antd';
+import type { RemotePath } from '@shared/project-files';
 
-export interface LocalFile {
+export interface WorkspaceFile {
   target: string;
   name: string;
   size?: number;
   uploaded?: boolean;
+  remote?: RemotePath;
+  edit?: boolean;
 }
 
 export function localUrl(path: string): string | undefined {
@@ -43,7 +46,7 @@ export function fileKind(name: string) {
   if (/\.docx$/i.test(name)) return 'word';
   if (/\.xlsx$/i.test(name)) return 'sheet';
   if (/\.pdf$/i.test(name)) return 'pdf';
-  if (/\.(?:[cm]?[jt]sx?|py|rs|c|cc|cpp|cs|h|hpp|go|rb|java|kt|php|swift|sh|ps1|sql|css|scss|html?|xml|json|toml|vue|ya?ml|diff|patch|txt|log|csv|md)$/i.test(name)) return 'code';
+  if (/\.(?:[cm]?[jt]sx?|py|rs|c|cc|cpp|cxx|cs|h|hpp|go|rb|java|kt|php|swift|sh|bash|zsh|ps1|sql|css|scss|html?|xml|xsd|svg|jsonc?|toml|vue|ya?ml|diff|patch|txt|log|csv|tsv|md|markdown)$/i.test(name)) return 'code';
   return 'other';
 }
 
