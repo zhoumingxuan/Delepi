@@ -1,12 +1,15 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Dropdown, Input, Modal, type InputRef, type MenuProps } from 'antd';
-import { CheckOutlined, CloseOutlined, DeleteOutlined, EditOutlined, FileAddOutlined, FolderAddOutlined, MoreOutlined } from '@ant-design/icons';
+import { BranchesOutlined, CheckOutlined, CloseOutlined, DeleteOutlined, EditOutlined, FileAddOutlined, FolderAddOutlined, MoreOutlined } from '@ant-design/icons';
 import type { TreeAction, VersionSource } from '@shared/project-files';
 import { EditingFiles } from './EditorWorkspace';
 
-export const TreeContext = createContext<{ target: VersionSource['target']; refresh: () => void; actions?: HTMLElement | null }>({
-  target: '', refresh: () => {},
+export const TreeContext = createContext<{
+  target: VersionSource['target']; refresh: () => void; actions?: HTMLElement | null;
+  history: (relative: string) => void;
+}>({
+  target: '', refresh: () => {}, history: () => {},
 });
 
 const labels = { newFile: '新建文件', newFolder: '新建文件夹', rename: '重命名', delete: '删除' };
@@ -14,7 +17,7 @@ const labels = { newFile: '新建文件', newFolder: '新建文件夹', rename: 
 export function ProjectTreeRow({ relative, directory, className, expand, children, link }: {
   relative: string; directory: boolean; className: string; expand?: () => void; children: ReactNode; link?: boolean;
 }) {
-  const { target, refresh, actions } = useContext(TreeContext);
+  const { target, refresh, actions, history } = useContext(TreeContext);
   const editors = useContext(EditingFiles);
   const [action, setAction] = useState<TreeAction>();
   const [value, setValue] = useState('');
@@ -73,6 +76,7 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
 
   const menu: MenuProps = {
     items: [
+      ...(!directory ? [{ key: 'history', label: '版本记录', icon: <BranchesOutlined /> }] : []),
       ...(directory ? [
         { key: 'newFile', label: labels.newFile, icon: <FileAddOutlined /> },
         { key: 'newFolder', label: labels.newFolder, icon: <FolderAddOutlined /> },
@@ -82,7 +86,11 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
         { key: 'delete', label: labels.delete, icon: <DeleteOutlined />, danger: true, disabled: inUse },
       ] : []),
     ],
-    onClick: ({ key }) => start(key as TreeAction),
+    onClick: ({ key }) => {
+      setContext(false);
+      if (key === 'history') history(relative);
+      else start(key as TreeAction);
+    },
   };
   const form = action && action !== 'delete' && <div className="tree-form">
     <div>
@@ -105,6 +113,7 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
       open={context} onOpenChange={setContext}>
       <div ref={row} className={className} hidden={action === 'rename'}
         onKeyDown={event => {
+          if (!event.currentTarget.contains(event.target as Node)) return;
           if (event.key === 'F2') start('rename');
           else if (event.key === 'Delete') start('delete');
           else return;

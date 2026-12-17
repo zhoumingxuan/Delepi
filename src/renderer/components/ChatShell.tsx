@@ -500,7 +500,7 @@ const { check } = useConfigReadiness({ config });
     //   输入框计算，与重发目标（暂存快照）无关；其内容非空性由暂存前提保证（暂存仅发生
     //   在 canSend=true 的发送尝试上），showCancel/上传中已在上方对 queued 逐项生效，
     //   方案决策与就绪守卫在下方（与正常发送同一顺序）逐项生效，重发仍通过全部现有发送守卫
-    const executionTarget = queued ? queued.executionTarget : target;
+    const executionTarget: ExecutionTarget | undefined = queued ? queued.executionTarget : target;
     if (!executionTarget || (!queued && !canSend)) return;
     // 防重入（按会话隔离，双击/回车连击）：同会话在途则拦截；无会话 id（null→创建会话流程）在途时保持原全局拦截语义
     // ：flightKey 直接复用进入时捕获的 targetConversationId（与守卫/发送同源，杜绝二次读取状态漂移）

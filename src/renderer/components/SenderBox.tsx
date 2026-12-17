@@ -278,7 +278,7 @@ export const SenderBox = memo(function SenderBox({
               </Button>
             </Dropdown>}
             {ssh ? <Button type="text" aria-pressed={directoryOpen} onClick={onToggleDirectory}>远端目录</Button>
-              : target && projectPath && !value.split('\n').includes(projectPath) &&
+              : !directoryProblem && target && projectPath && !value.split('\n').includes(projectPath) &&
                 <Button className="insert-project" type="text" title={`插入本机目录 ${projectPath}`}
                   onClick={() => insert(projectPath)}>引用项目目录</Button>}
             <span className="compose-tip">{saving ? '正在保存附件' : 'Shift + Enter 换行'}</span>

@@ -11,7 +11,7 @@ import type { ProjectSsh } from '@shared/project-ssh';
 import type { RootAccess } from '../hooks/useProjectRoot';
 import type { DirectoryEntry, DirectoryListing } from '@shared/project-files';
 import { useFileViewer } from './FileViewer';
-import { ProjectChanges, VersionButton } from './ProjectVersions';
+import { ProjectChanges } from './ProjectVersions';
 import { ProjectTreeRow, TreeContext } from './ProjectTreeRow';
 import { copyText, fileKind } from '../lib/workspace-files';
 import '../styles/remote-directory.css';
@@ -32,7 +32,7 @@ function FileRow({ entry, path, onInsert, target, relative }: BrowserProps & {
   const view = useFileViewer();
   const kind = entry.type === 'link' ? 'link' : fileKind(entry.name);
   const Icon = icons[kind];
-  const versionSource = (kind === 'code' || kind === 'other') && !relative.split('/').includes('.git')
+  const versionSource = kind !== 'link' && !relative.split('/').includes('.git')
     ? { target, relative } : undefined;
   const open = () => view({
     name: entry.name, target: path, versionSource,
@@ -44,7 +44,6 @@ function FileRow({ entry, path, onInsert, target, relative }: BrowserProps & {
       disabled={kind === 'link'} onClick={open}>
       <Icon data-kind={kind} /><span dir="auto">{entry.name}</span>
     </button>
-    {versionSource && <VersionButton source={versionSource} className="remote-action" />}
     {onInsert && <Button type="text" size="small" className="remote-action" title="引用文件"
       aria-label={`引用文件 ${entry.name}`} icon={<PlusOutlined />} onClick={() => onInsert(path)} />}
     <Button type="text" size="small" className="remote-action" title="复制路径" aria-label={`复制路径 ${entry.name}`}
@@ -163,13 +162,13 @@ export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
     {access.problem ? <div className="root-problem" role="alert">
       <strong>{access.problem}</strong>
       <div dir="ltr">{local ? target : target.directory}</div>
-      <Button size="small" loading={checking} onClick={retry}>重试</Button>
+      <Button size="small" aria-label="重试" loading={checking} onClick={retry}>重试</Button>
       <Button size="small" type="link" onClick={onEdit}>编辑项目</Button>
     </div> : <>
     <div className="directory-tree" onClickCapture={e => {
       if ((e.target as Element).closest('.remote-file, .remote-root, .remote-folder')) select('');
     }}>
-      <TreeContext.Provider value={{ target, actions, refresh: () => setRevision(n => n + 1) }}>
+      <TreeContext.Provider value={{ target, actions, history: select, refresh: () => setRevision(n => n + 1) }}>
         <Branch target={target} revision={revision} relative="" onInsert={onInsert} onFailure={access.check} />
       </TreeContext.Provider>
     </div>

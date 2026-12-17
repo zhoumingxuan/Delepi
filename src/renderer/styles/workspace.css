@@ -232,7 +232,22 @@
   .reply-workspace .compose-box textarea { max-height: 105px !important; overflow: auto !important; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .workspace *, .ant-modal, .ant-drawer-content-wrapper { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  .workspace *, .ant-modal, .ant-drawer-content-wrapper {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+  /* 加载指示在工作区和弹窗中都保留慢速旋转，避免每帧停在同一角度。 */
+  .anticon-loading.anticon-spin, .ant-spin-dot.ant-spin-dot-spin {
+    animation-duration: 1.6s !important;
+    animation-iteration-count: infinite !important;
+  }
+  /* 用固定明暗区分四个点，取消闪烁。 */
+  .ant-spin-dot .ant-spin-dot-item { animation: none !important; }
+  .ant-spin-dot .ant-spin-dot-item:nth-child(2) { opacity: .5; }
+  .ant-spin-dot .ant-spin-dot-item:nth-child(3) { opacity: .75; }
+  .ant-spin-dot .ant-spin-dot-item:nth-child(4) { opacity: 1; }
 }
 
 
@@ -344,8 +359,14 @@
   .sheet-preview { grid-template-columns: minmax(0,1fr); }
   .sheet-bar { flex-wrap: wrap; }
 }
-@container (max-width: 520px) {
+@container (max-width: 620px) {
   .compose-bar .ant-btn-text { padding: 0 5px; }
+  .compose-bar .execution-target { max-width: clamp(100px, calc(100% - 310px), 205px); }
   .compose-tip { display: none; }
   .compose-bar .send-action { margin-left: auto; }
+}
+@container (max-width: 460px) {
+  .compose-bar [aria-label="添加文件"] > span:not(.ant-btn-icon),
+  .compose-bar [aria-label="插入路径"] > span:not(.ant-btn-icon) { display: none; }
+  .compose-bar .execution-target { max-width: clamp(80px, calc(100% - 205px), 170px); }
 }

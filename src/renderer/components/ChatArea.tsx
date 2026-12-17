@@ -809,6 +809,7 @@ export const ChatArea = memo(function ChatArea({
           <Button
             className="scroll-to-bottom-fab scroll-to-bottom-fab-visible"
             shape="circle"
+            size="small"
             icon={<DownOutlined />}
             aria-label="滚动到底部"
             title="滚动到底部"
@@ -816,7 +817,7 @@ export const ChatArea = memo(function ChatArea({
             style={{
               position: 'sticky',
               bottom: 8,
-              margin: '-40px auto 0',
+              margin: '-28px -26px 0 auto',
               display: 'block',
             }}
           />

@@ -60,9 +60,9 @@ export function ProjectChanges({ target, revision, selected, select }: {
           </button>;
         })}
       </div>}
+    </>}
     {selected && <ProjectVersions key={selected} source={{ target, relative: selected }} close={() => select('')}
       afterSave={() => reload(n => n + 1)} />}
-    </>}
   </div>;
 }
 
@@ -109,7 +109,7 @@ function ProjectVersions({ source, close, afterSave }: { source: VersionSource; 
       <span>{remote ? 'Git · 本机缓存' : 'Git · 本机项目'}</span>
       {view?.changed && <Input aria-label="提交说明" placeholder="提交说明（选填）" maxLength={120}
         value={message} onChange={e => setMessage(e.target.value)} disabled={!!pending} />}
-      <Button onClick={close} disabled={saving}>关闭</Button>
+      <Button autoFocus onClick={close} disabled={saving}>关闭</Button>
       {view?.changed && <Button type="primary" loading={saving} disabled={!!pending}
         onClick={() => load({ ...source, action: 'save', message, last: view.last, version: view.version })}>
         提交此文件</Button>}
