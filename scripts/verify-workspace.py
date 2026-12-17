@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import traceback
@@ -154,16 +155,42 @@ def layout():
         assert send['y'] + send['height'] <= h
         if w == 1280:
             shot('welcome')
-        panel('文件')
+        panel('任务')
         expect(l('.workspace-sidebar')).to_be_hidden() if w == 900 else expect(l('.workspace-sidebar')).to_be_visible()
-        panel('文件')
+        panel('任务')
+
+    # 同名会话、执行中的会话、未归类会话在同一个列表里。
+    p.evaluate("""localStorage.setItem('delepi.workspace.projects.v1', JSON.stringify([
+      {id:'a',name:'年度报表',path:'/work/report',ids:['c1','c2']},
+      {id:'b',name:'合作协议'+ '修订稿'.repeat(10),path:'',ids:['c3']}
+    ]))""")
+    p.reload()
+    p.set_viewport_size(dict(width=1280,height=800))
+    rows=l('.conversation-open')
+    expect(rows.nth(1)).to_have_attribute('title','项目周报格式调整 · 年度报表')
+    expect(rows.nth(2).locator('.state-dot.active')).to_be_visible()
+    expect(rows.nth(3)).to_contain_text('合作协议')
+    expect(rows.first.locator('.conversation-project')).to_have_count(0)
+    assert rows.nth(3).evaluate('n=>n.scrollWidth<=n.clientWidth')
+    assert rows.nth(3).locator('.conversation-project').evaluate('n=>n.scrollWidth>n.clientWidth')
+    shot('conversation-projects')
+    p.get_by_role('combobox',name='筛选项目').click()
+    l('.ant-select-item-option-content').filter(has_text='年度报表').click()
+    p.get_by_role('tab',name='历史对话').click()
+    expect(rows).to_have_count(2)
+    expect(l('.conversation-project')).to_have_count(0)
 
 
 @case('W02')
 def editor():
     expect(button('发送')).to_be_disabled()
     draft().fill('保留我的草稿')
-    text('Word 文档').click()
+    expect(l('.example-list button')).to_have_text(['提炼要点','整理会议纪要','拟定工作计划'])
+    text('数据分析').click()
+    expect(text('分析变化')).to_be_visible()
+    text('编程开发').click()
+    expect(text('定位构建报错')).to_be_visible()
+    text('文档处理').click()
     text('比对文档版本').click()
     assert draft().input_value().startswith('保留我的草稿\n')
     draft().dispatch_event('keydown', {'key':'Enter','isComposing':True})
@@ -214,6 +241,9 @@ def resize_pane(name,selector,by):
 def project():
     button('新建项目').click()
     p.get_by_placeholder('例如，季度报告').fill('报表开发')
+    expect(l('.ant-modal-footer .ant-btn-primary')).to_be_disabled()
+    p.get_by_placeholder('粘贴本机文件夹路径').fill('reports')
+    expect(l('.ant-modal-footer .ant-btn-primary')).to_be_disabled()
     p.get_by_placeholder('粘贴本机文件夹路径').fill('/home/dev/reports')
     l('.ant-modal-footer .ant-btn-primary').click()
     button('新建对话').click()
@@ -222,11 +252,11 @@ def project():
     button('引用项目目录').click()
     expect(draft()).to_have_value('/home/dev/reports')
     expect(l('.insert-project')).to_have_count(0)
-    button('浏览项目文件').click()
+    expect(p.get_by_role('tab',name='项目文件')).to_have_attribute('aria-selected','true')
     expect(l('.remote-address')).to_have_text('本机目录')
     assert calls('localFolder') == ['/home/dev/reports']
     resize_pane('对话导航宽度','.workspace-sidebar',40)
-    resize_pane('详情栏宽度','.remote-panel',-42)
+    expect(l('.workspace-sidebar .remote-list')).to_be_visible()
     text('预算.json').click()
     expect(l('.editor-heading')).to_contain_text('JSON')
     expect(l('.editor-bar')).to_contain_text('/home/dev/reports/预算.json')
@@ -242,7 +272,8 @@ def project():
     assert calls('open')[-1]=='/home/dev/reports/季度报告.docx'
     p.keyboard.press('Escape')
     expect(l('.file-viewer')).to_have_count(0)
-    button('关闭面板').click()
+    p.get_by_role('tab',name='历史对话').click()
+    expect(l('.conversation-open')).to_have_count(1)
     assert not calls('send')
     assert p.evaluate("JSON.parse(localStorage.getItem('delepi.workspace.projects.v1'))[0].ids[0]") == 'z1'
     draft().fill('')
@@ -329,11 +360,14 @@ def project():
     text('docs').click()
     expect(text('Editor.tsx')).to_be_visible()
     assert [x['relative'] for x in calls('directory')] == ['', 'src','src/components','docs']
+    expect(l('.remote-list')).to_be_in_viewport(ratio=1)
+    assert l('.remote-list').evaluate("n=>n.scrollHeight>n.clientHeight && n.getBoundingClientRect().bottom<=document.querySelector('.sidebar-footer').getBoundingClientRect().top+1")
     p.mouse.move(3,3)
     shot('remote-tree')
     p.set_viewport_size({'width':900,'height':700})
     expect(button('发送')).to_be_in_viewport(ratio=1)
     assert l('.remote-list').evaluate("e=>e.scrollWidth<=e.clientWidth")
+    assert l('.remote-list').evaluate("e=>e.getBoundingClientRect().bottom<=document.querySelector('.sidebar-footer').getBoundingClientRect().top+1")
     text('Editor.tsx').click()
     expect(l('.editor-heading')).to_contain_text('React · TSX')
     expect(l('.editor-bar')).to_contain_text('dev@linux.example:22')
@@ -432,19 +466,18 @@ def project():
     button('刷新目录').click()
     p.wait_for_function("window.calls.filter(c=>c.directory?.relative==='src/components').length===2")
     expect(text('Editor.tsx')).to_be_visible()
-    panel('文件')
+    p.get_by_role('tab',name='历史对话').click()
     expect(l('.remote-panel')).to_have_count(0)
-    expect(l('.delivery-folder')).to_contain_text('打开交付目录')
-    panel('文件')
+    expect(l('.conversation-open')).to_have_count(1)
     p.evaluate('window.holdDirectory=true')
     button('远端目录').click()
     p.wait_for_function('!!window.finishDirectory')
     button('执行环境').click()
     text('本地模式').click()
     p.evaluate("window.holdDirectory=false; window.finishDirectory({directory:'/old',entries:[{type:'file',name:'stale'}]})")
-    expect(l('.remote-panel')).to_have_count(0)
+    expect(l('.remote-address')).to_have_text('本机目录')
     expect(button('远端目录')).to_have_count(0)
-    button('浏览项目文件').click()
+    button('切换浏览目录').click()
     l('.ant-dropdown-menu-item').filter(has_text='远端目录').first.click()
     text('src').click()
     text('components').click()
@@ -453,7 +486,7 @@ def project():
     expect(l('.cm-content')).to_contain_text('继续修改')
     l('.cm-content').press('Control+End')
     p.keyboard.insert_text('分栏测试')
-    button('与对话并排').click()
+    expect(button('放大编辑区')).to_be_visible()
     expect(draft()).to_be_in_viewport()
     transfer_files('paste',['并排.txt'])
     expect(l('.pending-preview')).to_have_text('并排.txt')
@@ -483,7 +516,7 @@ def project():
     text('远端模式 · dev@linux.example:22 /srv/work tree').click()
     expect(text('src')).to_be_visible()
     expect(text('stale')).to_have_count(0)
-    p.keyboard.press('Escape')
+    p.get_by_role('tab',name='历史对话').click()
     expect(l('.remote-panel')).to_have_count(0)
     draft().fill('检查工作目录')
     assert not calls('send') and len(calls('ssh')) == 4
@@ -514,7 +547,10 @@ def project():
     expect(button('引用项目目录')).to_be_visible()
     button('发送').click()
     p.wait_for_function("window.calls.filter(c=>c.send).length===2")
-    assert calls('send')[-1]['executionTarget']=={'kind':'local'}
+    assert calls('send')[-1]['executionTarget']=={'kind':'local','projectDirectory':'/home/dev/reports'}
+    p.get_by_role('tab',name='项目文件').click()
+    expect(l('.remote-root')).to_contain_text('/home/dev/reports')
+    expect(l('.remote-panel')).to_have_count(1)
     p.evaluate("window.finishRun('z1')")
     assert not p.evaluate("JSON.parse(localStorage.getItem('delepi.workspace.projects.v1'))[0].ssh")
     button('项目管理').click()
@@ -540,18 +576,46 @@ def draft_switch():
 
 
 @case('W06')
-def files():
+def project_binding():
+    p.evaluate("""localStorage.setItem('delepi.workspace.projects.v1', JSON.stringify([
+        {id:'a', name:'本月报表', path:'/work/reports', ids:['c1','c2']},
+        {id:'b', name:'核对清单', path:'/work/list', ids:[]}
+    ]))""")
+    p.reload()
     select_chat(0)
-    panel('文件')
-    expect(l('.inspector-file')).to_have_count(3)
-    expect(l('.inspector-file').first).to_contain_text('report v2.docx')
-    shot('files')
-    button('打开交付目录').click()
-    l('.inspector-file').nth(1).locator('button').last.click()
-    expect(l('.ant-message')).to_contain_text('无法打开')
-    l('.inspector-file').nth(2).locator('button').last.click()
-    assert calls('open') == ['output','old/second.docx','old/first.docx']
-    shot('files-error')
+    expect(l('.panel-actions')).not_to_contain_text('文件')
+    p.keyboard.press('Control+k')
+    expect(l('.quick-list')).not_to_contain_text('会话文件')
+    p.keyboard.press('Escape')
+    def move_to(name):
+        l('.conversation-row[data-active=true] .row-menu').click()
+        text('归入项目').hover()
+        l('.ant-dropdown-menu-item:visible').get_by_text(name,exact=True).click()
+    def send_to(target, label):
+        draft().fill(label)
+        button('发送').click()
+        p.wait_for_function('label=>calls.some(c=>c.send?.message===label)',arg=label)
+        assert calls('send')[-1]['executionTarget']==target
+        p.evaluate("window.finishRun('c0')")
+    move_to('本月报表')
+    send_to({'kind':'local','projectDirectory':'/work/reports'},'第一次归入')
+    move_to('核对清单')
+    send_to({'kind':'local','projectDirectory':'/work/list'},'转入另一个项目')
+    move_to('移出项目')
+    send_to({'kind':'local'},'移出')
+    p.get_by_role('combobox',name='筛选项目').click()
+    l('.ant-select-item-option-content').filter(has_text='本月报表').click()
+    expect(l('.remote-root')).to_contain_text('/work/reports')
+    expect(l('.history-heading')).not_to_be_visible()
+    send_to({'kind':'local'},'仅筛选不归类')
+    shot('project-tree')
+    p.get_by_role('tab',name='历史对话').click()
+    expect(l('.conversation-open')).to_have_count(2)
+    l('.history-heading button[aria-pressed]').click()
+    expect(l('.conversation-open')).to_have_count(1)
+    expect(l('.conversation-open')).to_contain_text('检查数据导入逻辑')
+    shot('project-history')
+    return '会话归入、改归、移出、仅筛选、执行中筛选、会话文件入口移除'
 
 
 @case('W07')
@@ -590,6 +654,31 @@ def reading():
     expect(button('滚动到底部')).to_be_visible()
     button('滚动到底部').click()
     expect(l('.timeline-scroll')).to_contain_text('进度29')
+    p.evaluate("""testData.c5=[{id:'long',role:'assistant',content:'正文内容',status:'success',
+      createdAt:new Date().toISOString(),thinking:'根据资料核对合同条款及期限。'.repeat(170)+'X'.repeat(500)+'末尾'}]""")
+    select_chat(5)
+    summary=l('.ant-think-status-wrapper')
+    expect(summary).to_be_visible()
+    for width in (1366,900):
+        p.set_viewport_size(dict(width=width,height=670))
+        for expanded in (False,True):
+            if expanded:
+                summary.click()
+                expect(l('.ant-think-content')).to_contain_text('末尾')
+            p.wait_for_timeout(380)
+            for selector in ('.timeline-scroll','.chat-message-list','.ant-think','.ant-think-status-wrapper'):
+                assert l(selector).first.evaluate('n=>n.scrollWidth<=n.clientWidth+1'), (selector,width,expanded)
+            assert summary.evaluate("n=>n.getBoundingClientRect().right<=n.closest('.timeline-scroll').getBoundingClientRect().right")
+            if expanded:
+                assert l('.ant-think-content').evaluate('n=>n.scrollWidth<=n.clientWidth+1')
+                summary.click()
+                p.wait_for_timeout(350)
+    p.evaluate("streamThought('c5','核对合同条款范围。'.repeat(200)+'X'.repeat(600))")
+    expect(l('.ant-think-status-wrapper').last).to_contain_text('思考中')
+    expect(l('.ant-think-content').last).to_be_visible()
+    for selector in ('.ant-bubble-list-scroll-box','.ant-think','.ant-think-content'):
+        assert l(selector).last.evaluate('n=>n.scrollWidth<=n.clientWidth+1'),selector
+    return '万条历史消息中阅读位置稳定，长思考在收起、展开和流式状态均无横向滚动'
 
 
 @case('W09')
@@ -641,10 +730,18 @@ def concurrent():
 def memory_tool():
     select_chat(4)
     expect(l('.memory-action')).to_have_count(3)
+    def gaps():
+        return l('.memory-action button').evaluate_all('a=>a.map(x=>x.getBoundingClientRect().top)')
+    y = gaps()
+    assert all(32 <= b-a <= 42 for a,b in zip(y,y[1:])), y
     expect(l('.memory-action').first).to_contain_text('1 条')
     assert '数据按月核对' not in l('body').inner_text()
     l('.memory-action button').first.click()
     text('数据按月核对').wait_for()
+    assert gaps()[1] >= l('.result-info').first.evaluate("n=>n.getBoundingClientRect().bottom")
+    shot('memory-spacing')
+    l('.memory-action button').first.click()
+    assert gaps()==y
     expect(l('.memory-action').last).to_contain_text('未命中 1 条')
 
 @case('W12')
@@ -712,6 +809,14 @@ def profile():
                        ('视觉识别', ['visionLlmBaseUrl', 'visionLlmApiKey', 'visionLlmModel'])]:
         if slot == '视觉识别':
             text(slot).click()
+            hint=text('请填写下方的视觉模型配置')
+            expect(hint).to_be_visible()
+            l('#visionEnabled').click()
+            expect(hint).not_to_be_visible()
+            expect(l('#visionLlmModel')).to_be_disabled()
+            l('#visionEnabled').click()
+            expect(hint).to_be_visible()
+            expect(l('.ant-message-notice-info')).to_have_count(0)
         for key, value in zip(keys, ['https://example.invalid', 'demo', 'new-name']):
             field = l('#' + key)
             field.fill(value)
@@ -748,6 +853,27 @@ def no_binding():
     p.keyboard.press('Escape')
     expect(l('.ant-drawer-content')).to_be_hidden()
     text('历史内容仍在').wait_for()
+    draft().fill('核对资料')
+    draft().press('Enter')
+    expect(l('.ant-modal')).to_have_count(1)
+    expect(l('.ant-modal-body')).to_contain_text('方案')
+    expect(l('.ant-message-notice')).to_have_count(0)
+    expect(draft()).to_have_value('核对资料')
+    text('前往配置 →').click()
+    expect(l('.profile-bar')).to_be_visible()
+    assert not calls('send')
+    p.reload()
+    select_chat(5)
+    p.evaluate("""() => {
+        electronAPI.config.getConversationReadiness=async()=>({
+          profileResolved:true,profilesAvailable:2,missing:['baseUrl','apiKey','modelName']
+        })
+    }""")
+    draft().fill('再发一次')
+    draft().press('Enter')
+    expect(l('.ant-modal-body')).to_contain_text('请填写接口地址、API 密钥、模型名称')
+    expect(l('.ant-message-notice')).to_have_count(0)
+    assert not calls('send')
 
 
 @case('W17')
@@ -859,15 +985,11 @@ def code():
         button('引用选段').click()
         expect(draft()).to_have_value('「工作区 变更.patch」\n> +after\n')
         expect(l('.file-preview')).to_have_count(0)
-        panel('文件')
-        item=l('.inspector-file').filter(has_text=patch.name)
-        expect(item).to_have_count(1)
-        item.locator('button').first.click()
+        text('查看变更').click()
         l('.viewer-title').get_by_role('button',name=re.compile(r'^编\s*辑$')).click()
         expect(l('.cm-content')).to_be_visible()
         assert calls('readText')[-1]['kind']=='local' and calls('readText')[-1]['path'].startswith('file:')
         button('关闭编辑器').click()
-        panel('文件')
         text('查看输出').click()
         p.get_by_text('查看变更',exact=True).last.click()
         expect(l('.file-preview .diff-add')).to_have_count(2)
@@ -981,9 +1103,8 @@ def clipboard():
 @case('W23')
 def old_path():
     select_chat(3)
-    panel('文件')
-    expect(l('.inspector-file')).to_have_count(4)
-    assert 'not-real' not in l('.workspace-inspector').inner_text()
+    expect(l('.panel-actions')).not_to_contain_text('文件')
+    panel('任务')
     p.set_viewport_size(dict(width=900,height=600))
     expect(l('.workspace-sidebar')).to_be_hidden()
     button('展开侧栏').click()
@@ -1045,6 +1166,667 @@ def upload():
     expect(l('.pending-files')).to_have_count(0)
     expect(button('发送')).to_be_disabled()
 
+
+@case('W31')
+def single_failure():
+    notices=l('.ant-message-notice')
+    p.evaluate("""() => {electronAPI.conversations.create=async()=>{throw Error('无法创建')}}""")
+    draft().fill('请保留这条草稿')
+    draft().press('Enter')
+    expect(notices).to_have_count(1)
+    expect(notices).to_contain_text('创建会话失败')
+    expect(draft()).to_have_value('请保留这条草稿')
+    expect(notices).to_have_count(0)
+    with p.expect_file_chooser() as fc:
+        text('添加文件').click()
+    fc.value.set_files({'name':'note.txt','mimeType':'text/plain','buffer':b'example'})
+    expect(notices).to_have_count(1)
+    expect(notices).to_contain_text('创建会话失败')
+    expect(draft()).to_have_value('请保留这条草稿')
+    expect(l('.pending-files')).to_have_count(0)
+    p.reload()
+    select_chat(5)
+    p.evaluate("""() => {
+      window.attempts=0
+      electronAPI.chat.send=async ({conversationId:id})=>{
+        const fail=()=>emitChatError(id,'连接失败（请查看日志：log.txt）')
+        if (++window.attempts===1) {fail();fail()} else setTimeout(fail,40)
+        throw Error("Error invoking remote method 'chat:send': Error: 连接失败")
+      }
+    }""")
+    draft().fill('稍后重试')
+    for attempt in (1,2):
+        draft().press('Enter')
+        p.wait_for_function('n=>window.attempts===n',arg=attempt)
+        p.wait_for_timeout(250)
+        expect(notices).to_have_count(1)
+        expect(notices).to_contain_text('连接失败')
+        expect(notices).not_to_contain_text('invoking remote')
+        expect(draft()).to_have_value('稍后重试')
+        if attempt==1:
+            expect(notices).to_contain_text('log.txt')
+            expect(notices).to_have_count(0)
+    p.evaluate("emitChatError('c5','连接失败，原因不同'); emitChatError('c1','连接失败')")
+    expect(notices).to_have_count(3)
+    return '发送与添加附件时创建失败、双通道正逆序、短错误、重试、不同原因及不同会话'
+
+
+@case('W32')
+def directory_defaults():
+    expect(l('.panel-actions')).not_to_contain_text('文件')
+    button('新建项目').click()
+    p.get_by_placeholder('例如，季度报告').fill('服务器资料')
+    p.get_by_role('switch',name='SSH 连接').click()
+    p.get_by_placeholder('主机名或 IP 地址').fill('server.example')
+    p.get_by_placeholder('远程用户名').fill('demo')
+    expect(l('.ant-modal-footer .ant-btn-primary')).to_be_disabled()
+    p.get_by_placeholder('/home/dev/project').fill('/srv/finance')
+    l('.ant-modal-footer .ant-btn-primary').click()
+    button('新建对话').click()
+    draft().fill('生成文档')
+    expect(button('发送')).to_be_disabled()
+    button('执行环境').click()
+    expect(l('.ant-dropdown-menu-item').filter(has_text='本地模式')).to_have_count(0)
+    l('.ant-dropdown-menu-item').filter(has_text='demo@server.example').click()
+    expect(button('发送')).to_be_enabled()
+    expect(l('.remote-root')).to_contain_text('/srv/finance')
+    expect(l('.workspace-sidebar .remote-panel')).to_have_count(1)
+    assert not calls('open')
+    expect(l('.remote-address')).to_have_text('demo@server.example')
+    button('发送').click()
+    p.wait_for_function("calls.some(c=>c.send)")
+    sent=calls('send')[-1]
+    assert sent['executionTarget']['kind']=='ssh' and sent['executionTarget']['ssh']['directory']=='/srv/finance'
+    assert sent['message']=='生成文档'
+    return 'SSH 项目目录必填，目录树展示，用户正文未插入路径'
+
+
+def dock(title, container, x, y, side, cancel=False):
+    box=l(title).first.bounding_box()
+    rect=l(container).first.bounding_box()
+    p.mouse.move(box['x']+box['width']*.52,box['y']+box['height']*.5)
+    p.mouse.down()
+    p.mouse.move(rect['x']+rect['width']*x,rect['y']+rect['height']*y,steps=8)
+    expect(l('.dock-preview')).to_have_attribute('data-side',side)
+    if cancel: p.keyboard.press('Escape')
+    p.mouse.up()
+    expect(l('.dock-preview')).to_have_count(0)
+
+@case('W33')
+def dock_tasks():
+    select_chat(2)
+    p.evaluate("testSignal('D')")
+    dock('.brand','.workspace-stage',.95,.5,'right')
+    assert l('.workspace-sidebar').bounding_box()['x']>1000
+    panel('任务')
+    dock('.task-heading','.workspace-content',.5,.95,'bottom')
+    expect(l('.workspace-layout')).to_have_attribute('data-inspector','bottom')
+    h=l('.workspace-inspector').bounding_box()['height']
+    p.get_by_role('separator',name='详情栏高度').press('ArrowUp')
+    assert l('.workspace-inspector').bounding_box()['height']>h
+    l('.task-row').get_by_text('执行记录').click()
+    field=p.get_by_placeholder('向此任务发送消息')
+    field.fill('任务 D 草稿')
+    dock('.record-title','.workspace-content',.03,.5,'left',True)
+    expect(field).to_have_value('任务 D 草稿')
+    expect(l('.workspace-layout')).to_have_attribute('data-inspector','bottom')
+    dock('.record-title','.workspace-content',.03,.5,'left')
+    assert l('.executor-record').bounding_box()['x']==0
+    expect(field).to_have_value('任务 D 草稿')
+    p.reload()
+    expect(l('.workspace-layout')).to_have_attribute('data-sidebar','right')
+    expect(l('.workspace-layout')).to_have_attribute('data-inspector','left')
+    button('对话导航布局').click()
+    text('恢复默认布局').click()
+    expect(l('.workspace-layout')).to_have_attribute('data-sidebar','left')
+    expect(l('.workspace-layout')).to_have_attribute('data-inspector','right')
+    assert not p.evaluate("localStorage.getItem('delepi.layout.inspector.height')")
+
+@case('W34')
+def dock_editor():
+    p.evaluate("""localStorage.setItem('delepi.workspace.projects.v1', JSON.stringify([
+      {id:'a',name:'年度报表',path:'/work/report',ids:['c1']}
+    ]))""")
+    p.reload()
+    select_chat(1)
+    l('.project-link').click()
+    text('预算.json').click()
+    l('.cm-content').press('Control+End')
+    p.keyboard.insert_text('test')
+    dock('.editor-heading','.workspace-layout',.5,.97,'bottom')
+    expect(l('.text-editor')).to_have_attribute('data-docked','true')
+    expect(l('.workspace-sidebar .remote-list')).to_be_in_viewport()
+    expect(l('.cm-content')).to_contain_text('test')
+    h=l('.text-editor').bounding_box()['height']
+    p.get_by_role('separator',name='编辑区高度').press('ArrowDown')
+    assert l('.text-editor').bounding_box()['height']<h
+    expect(draft()).to_be_in_viewport()
+    shot('bottom-editor')
+    dock('.editor-heading','.workspace-layout',.03,.5,'left')
+    assert l('.text-editor').bounding_box()['x']==0
+    expect(l('.workspace-sidebar .remote-list')).to_be_in_viewport()
+    expect(l('.cm-content')).to_contain_text('test')
+    l('.cm-content').press('Control+z')
+    expect(l('.editor-save')).to_be_disabled()
+    button('关闭编辑器').click()
+    text('预算.json').click()
+    expect(l('.text-editor')).to_have_attribute('data-docked','true')
+
+@case('W35')
+def git_changes():
+    p.evaluate("""localStorage.setItem('delepi.workspace.projects.v1', JSON.stringify([
+      {id:'a',name:'年度报表',path:'/work/report',ids:['c1']}
+    ]))""")
+    p.reload()
+    select_chat(1)
+    l('.project-link').click()
+    button('查看更改').click()
+    expect(l('.remote-root')).to_contain_text('/work/report')
+    expect(l('.remote-list')).to_be_visible()
+    expect(l('.remote-list')).to_contain_text('季度报告.docx')
+    expect(l('.change-file')).to_have_count(3)
+    expect(l('.change-file b')).to_have_text(['M','A','D'])
+    for idx, label in enumerate(['修改','新增','删除']):
+        expect(l('.change-file b').nth(idx)).to_have_attribute('title',label)
+    assert not calls('versions')
+    for i, name in enumerate(['预算.json','资料/说明.md','旧版.txt']):
+        l('.change-file').nth(i).click()
+        expect(l('.project-versions .diff-view')).to_contain_text(name+' 当前内容')
+        assert calls('versions')[-1]['relative']==name
+    l('.change-file').first.click()
+    expect(l('.project-versions .diff-view')).to_contain_text('预算.json 当前内容')
+    l('.version-toolbar .ant-select').click()
+    l('.ant-select-item-option-content').filter(has_text='初稿').click()
+    expect(l('.project-versions .diff-remove')).to_contain_text('初稿')
+    p.wait_for_timeout(360)
+    assert abs(l('.project-versions').bounding_box()['x'] - l('.workspace-sidebar').bounding_box()['width']) < 2
+    assert not any(e['action']=='save' for e in calls('versions'))
+    shot('git-changes')
+    p.get_by_label('提交说明').fill('确认本期')
+    button('提交此文件').click()
+    expect(l('.version-comparison')).to_contain_text('已提交')
+    assert calls('versions')[-1]==dict(target='/work/report',relative='预算.json',action='save',
+        message='确认本期',last='abcd001',version='v1')
+    p.keyboard.press('Escape')
+    expect(l('.project-versions')).to_have_count(0)
+    button('收起更改').click()
+    expect(l('.remote-list')).to_be_visible()
+    text('预算.json').click()
+    expect(l('.cm-content')).to_be_visible()
+    button('版本记录 预算.json').click()
+    expect(l('.project-versions')).to_be_visible()
+    p.keyboard.press('Escape')
+    expect(l('.project-versions')).to_have_count(0)
+    expect(l('.cm-content')).to_be_visible()
+    l('.remote-list').get_by_text('季度报告.docx',exact=True).click(button='right')
+    l('.ant-dropdown-menu:visible').get_by_text('版本记录',exact=True).click()
+    expect(l('.version-heading')).to_contain_text('季度报告.docx')
+    expect(l('.version-comparison')).to_contain_text('暂不支持内容对比')
+    expect(l('.diff-add')).to_have_count(0)
+    assert calls('versions')[-1]['relative']=='季度报告.docx'
+    p.keyboard.press('Escape')
+    expect(l('.project-versions')).to_have_count(0)
+    expect(l('.cm-content')).to_be_visible()
+
+@case('W36')
+def project_root():
+    # 使用真实的项目目录读取函数，只查询当前源码树的文件名。
+    project = base.parent
+    p.set_viewport_size({'width':1480,'height':1080})
+    folders = [project, project/'src', project/'src'/'main', project/'src'/'main'/'tools']
+    js = """
+      const source = require('esbuild').buildSync({
+        entryPoints: ['src/main/modules/project-files/local.ts'],
+        bundle: true, platform:'node', format:'cjs', write:false,
+      }).outputFiles[0].text
+      const mod={exports:{}}
+      new Function('module','require',source)(mod,require)
+      Promise.all(process.argv.slice(1).map(mod.exports.listLocal)).then(data=>console.log(JSON.stringify(data)))
+    """
+    data = json.loads(subprocess.check_output(['node','-e',js,*map(str,folders)],cwd=project))
+    assert [d['directory'] for d in data] == list(map(str,folders))
+    p.evaluate("""root=>localStorage.setItem('delepi.workspace.projects.v1',JSON.stringify([
+      {id:'workspace',name:'Delepi',path:root,ids:['c0']}
+    ]))""",str(project))
+    p.reload()
+    p.evaluate("""data=>{electronAPI.projectFiles.list=async file=>{
+      window.calls.push({tree:file.path})
+      return data.find(d=>d.directory===file.path) || {error:'未知路径'}
+    }}""",data)
+    select_chat(0)
+    l('.project-link').click()
+    expect(l('.remote-root')).to_contain_text(str(project))
+    expect(l('.remote-list > .remote-row')).to_have_count(len(data[0]['entries']))
+    for folder in folders[1:]:
+        l('.remote-list').get_by_title(str(folder),exact=True).click()
+    item=l('.remote-list').get_by_title(str(folders[-1]/'git.ts'),exact=True)
+    expect(item).to_be_visible()
+    l('.remote-list').get_by_title(str(folders[1]),exact=True).evaluate("node=>node.scrollIntoView({block:'start'})")
+    p.mouse.move(580,50)
+    assert calls('tree')==list(map(str,folders))
+    assert not calls('versions') and not calls('changes')
+    shot('real-project')
+    p.get_by_role('tab',name='历史对话').click()
+    p.get_by_role('tab',name='项目文件').click()
+    expect(l('.remote-root')).to_contain_text(str(project))
+    return '本机项目根目录逐层读取到 src/main/tools/git.ts，未依赖会话产物或 Git 列表'
+
+@case('W37')
+def edit_tree():
+    p.evaluate("""() => {
+      const rows={'/work':[]}
+      electronAPI.projectFiles.list=async f=>({directory:f.path,entries:structuredClone(rows[f.path]||[])})
+      electronAPI.projectFiles.modify=async r=>{
+        calls.push({modify:r})
+        const dir=r.target+(r.relative?'/'+r.relative:'')
+        if (r.action.startsWith('new')) {
+          if(rows[dir].some(x=>x.name===r.name))return {error:'已有同名文件或文件夹'}
+          rows[dir].push({name:r.name,type:r.action==='newFile'?'file':'directory'})
+          if (r.directory)rows[dir+'/'+r.name]=[]
+        } else {
+          const i=dir.lastIndexOf('/'), files=rows[dir.slice(0,i)]
+          const idx=files.findIndex(x=>x.name===dir.slice(i+1))
+          if(r.action==='delete')files.splice(idx,1)
+          else {rows[dir.slice(0,i+1)+r.name]=rows[dir];files[idx].name=r.name}
+        }
+        return {ok:true}
+      }
+    }""")
+    button('新建项目').click()
+    p.get_by_placeholder('例如，季度报告').fill('文件操作')
+    p.get_by_placeholder('粘贴本机文件夹路径').fill('/work')
+    l('.ant-modal-footer .ant-btn-primary').click()
+    expect(l('.remote-root')).to_contain_text('/work')
+    assert calls('versions')==[dict(action='init',target='/work')]
+    def enter(name):
+        node=l('.tree-form input')
+        node.fill(name)
+        node.press('Enter')
+    button('新建文件夹').click()
+    enter('资料')
+    text('资料').click(button='right')
+    l('.ant-dropdown-menu:visible').get_by_text('新建文件',exact=True).click()
+    enter('索引.md')
+    expect(text('索引.md')).to_be_visible()
+    expect(l('.ant-dropdown-menu:visible')).to_have_count(0)
+    text('索引.md').click(button='right')
+    l('.ant-dropdown-menu:visible').get_by_text('重命名',exact=True).click()
+    enter('说明.md')
+    expect(text('说明.md')).to_be_visible()
+    expect(l('.ant-dropdown-menu:visible')).to_have_count(0)
+    button('新建文件夹').click()
+    enter('资料')
+    expect(l('.tree-form [role=alert]')).to_contain_text('同名')
+    l('.tree-form input').press('Escape')
+    expect(l('.tree-form')).to_have_count(0)
+    l('.remote-folder .remote-name').press('F2')
+    enter('清单')
+    expect(text('清单')).to_be_visible()
+    text('清单').click()
+    expect(text('说明.md')).to_be_visible()
+    l('.remote-file .remote-name').press('Delete')
+    l('.ant-modal-footer .ant-btn-default').click()
+    expect(text('说明.md')).to_be_visible()
+    assert not any(x['action']=='delete' for x in calls('modify'))
+    l('.remote-folder .remote-name').press('Delete')
+    l('.ant-modal-footer .ant-btn-dangerous').click()
+    expect(text('清单')).to_have_count(0)
+    assert calls('modify')[-1]==dict(action='delete',target='/work',relative='清单',directory=True)
+
+def open_test_project():
+    p.evaluate("""localStorage.setItem('delepi.workspace.projects.v1', JSON.stringify([
+      {id:'a',name:'年度报表',path:'/work/report',ids:['c1'],
+        ssh:{host:'linux.example',port:22,username:'dev',directory:'/srv/report'}}
+    ]))""")
+    p.reload()
+    p.evaluate("""() => {
+      const list = electronAPI.projectFiles.list
+      electronAPI.projectFiles.list = async f => f.kind==='ssh' ? list(f) : {
+        directory:f.path,entries:['README.md','明细.markdown','预算.json','季度报告.docx'].map(name=>({name,type:'file'}))
+      }
+    }""")
+    select_chat(1)
+    l('.project-link').click()
+    expect(l('.remote-root')).to_contain_text('/work/report')
+
+@case('W38')
+def editor_groups():
+    open_test_project()
+    def tree(name):
+        return l('.remote-list').get_by_text(name,exact=True)
+    visible=l('.text-editor:visible')
+    code=visible.locator('.cm-content')
+    tree('README.md').click()
+    expect(visible.locator('.editor-language')).to_have_text('Markdown')
+    code.press('Control+End')
+    p.keyboard.insert_text('\n\n## 审核意见\n\n')
+    p.keyboard.type('~~~py')
+    expect(l('.cm-completionLabel').first).to_have_text('python')
+    p.wait_for_timeout(150)
+    p.keyboard.press('Tab')
+    expect(code).to_contain_text('~~~python')
+    tree('明细.markdown').click()
+    expect(visible.locator('.editor-language')).to_have_text('Markdown')
+    expect(l('.editor-tab[data-dirty=true]')).to_have_count(1)
+    l('.remote-file .remote-name').filter(has_text='README.md').press('Delete')
+    expect(l('.ant-modal')).to_have_count(0)
+    expect(l('.editor-tab[data-dirty=true]')).to_have_count(1)
+    tree('README.md').click()
+    expect(code).to_contain_text('审核意见')
+    assert len(calls('readText'))==2
+    code.press('Control+s')
+    expect(visible.locator('.editor-save')).to_be_disabled()
+    assert calls('savedText')[-1]['draft']['text'].endswith('~~~python')
+    button('切换浏览目录').click()
+    l('.ant-dropdown-menu-item').filter(has_text='远端目录').first.click()
+    tree('README.md').click()
+    expect(visible.locator('.editor-bar')).to_contain_text('dev@linux.example')
+    expect(code).not_to_contain_text('审核意见')
+    code.press('Control+End')
+    p.keyboard.insert_text(' · 远端草稿')
+    expect(l('.editor-tab')).to_have_count(3)
+    tab=l('.editor-tab[data-active=true] [role=tab]')
+    tab.drag_to(l('.editor-workspace'),target_position={'x':210,'y':650})
+    expect(visible).to_have_count(2)
+    expect(p.get_by_role('separator',name='编辑窗口分隔条')).to_have_attribute('aria-orientation','horizontal')
+    p.get_by_role('separator',name='编辑窗口分隔条').press('ArrowDown')
+    left=l('.text-editor[data-group="0"]:visible')
+    right=l('.text-editor[data-group="1"]:visible')
+    left.get_by_role('tab',name='README.md',exact=False).click()
+    expect(left.locator('.cm-content')).to_contain_text('审核意见')
+    expect(right.locator('.cm-content')).to_contain_text('远端草稿')
+    right.get_by_role('button',name='放大编辑区').click()
+    expect(p.get_by_role('separator',name='编辑窗口分隔条')).to_have_attribute('aria-orientation','vertical')
+    shot('editor-groups')
+    right.locator('.cm-content').press('Control+z')
+    expect(right.locator('.cm-content')).not_to_contain_text('远端草稿')
+    right.locator('.cm-content').press('Control+y')
+    right.locator('.cm-content').press('Control+s')
+    expect(right.locator('.editor-save')).to_be_disabled()
+    assert calls('savedText')[-1]['file']['kind']=='ssh' and calls('savedText')[-1]['file']['relative']=='README.md'
+    right.get_by_role('button',name='合并编辑窗口').click()
+    expect(visible).to_have_count(1)
+    expect(code).to_contain_text('远端草稿')
+    button('分开显示').click()
+    expect(visible).to_have_count(2)
+    right.get_by_role('button',name='关闭编辑器').click()
+    expect(visible).to_have_count(1)
+    p.set_viewport_size({'width':900,'height':700})
+    button('收起编辑器').click()
+    expect(visible).to_have_count(0)
+    button('返回编辑器').click()
+    expect(visible).to_have_count(1)
+    expect(l('.editor-tab')).to_have_count(2)
+    return 'Markdown 补全与保存、同名跨环境、后台文件保护、拖动分组、分隔条、合并和窄窗恢复'
+
+@case('W39')
+def unavailable_root():
+    open_test_project()
+    button('执行环境').click()
+    text('本地模式').click()
+    draft().fill('请继续检查')
+    l('.remote-list').get_by_text('README.md',exact=True).click()
+    code=l('.cm-content')
+    code.press('Control+End')
+    p.keyboard.insert_text(' · 仍在编辑')
+    p.evaluate("""() => {window.rootProblem='本机项目目录不存在或已移动';window.dispatchEvent(new Event('focus'))}""")
+    issue=l('.root-problem')
+    expect(issue).to_contain_text('本机项目目录不存在')
+    expect(issue).to_contain_text('/work/report')
+    expect(button('新建文件夹')).to_have_count(0)
+    expect(button('查看更改')).to_have_count(0)
+    expect(button('发送')).to_be_disabled()
+    expect(code).to_contain_text('仍在编辑')
+    expect(draft()).to_have_value('请继续检查')
+    button('编辑项目').click()
+    expect(p.get_by_placeholder('粘贴本机文件夹路径')).to_have_value('/work/report')
+    p.keyboard.press('Escape')
+    expect(l('.ant-modal')).to_have_count(0)
+    p.evaluate("""() => { window.rootProblem='';window.dispatchEvent(new Event('focus')) }""")
+    expect(l('.remote-root')).to_contain_text('/work/report')
+    expect(button('发送')).to_be_enabled()
+    button('执行环境').click()
+    l('.ant-dropdown-menu-item').filter(has_text='dev@linux.example').click()
+    expect(l('.remote-root')).to_contain_text('/srv/report')
+    p.evaluate("window.rootProblem='远端项目目录不存在或已移动'")
+    draft().press('Enter')
+    expect(issue).to_contain_text('远端项目目录不存在')
+    expect(button('发送')).to_be_disabled()
+    expect(l('.ant-message-notice')).to_have_count(0)
+    expect(draft()).to_have_value('请继续检查')
+    assert not calls('send') and not calls('modify')
+    assert calls('rootCheck')[-1]['host']=='linux.example'
+    assert l('.compose-bar').evaluate("el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().height<48")
+    shot('root-missing')
+    p.evaluate("window.rootProblem='连接超时，请检查网络及端口'")
+    issue.get_by_role('button',name='重试').click()
+    expect(issue).to_contain_text('连接超时')
+    expect(issue).not_to_contain_text('不存在')
+    p.evaluate("""() => {window.rootProblem='';window.dispatchEvent(new Event('focus'))}""")
+    expect(l('.remote-root')).to_contain_text('/srv/report')
+    expect(button('发送')).to_be_enabled()
+    p.get_by_role('tab',name='历史对话').click()
+    expect(l('.conversation-open')).to_have_count(1)
+    expect(code).to_contain_text('仍在编辑')
+    assert not calls('send') and not calls('modify')
+    return '本机外移、远端发送前失效、断线、重试、历史对话及草稿保留'
+
+@case('W40')
+def sales_example():
+    from openpyxl import load_workbook
+    path=base.parent/'examples'/'sales.xlsx'
+    rows=list(load_workbook(path,data_only=True).active.values)[1:]
+    assert len(rows)==6 and all(r[4]==r[3]-r[2] for r in rows)
+    assert [sum(r[c] for r in rows) for c in [2,3]]==[100000,112000]
+    assert [sum(r[4] for r in rows if r[0]==channel) for channel in ['网店','门店','经销']]==[9000,5000,-2000]
+    p.evaluate("""localStorage.setItem('delepi.workspace.projects.v1',JSON.stringify([
+      {id:'sales',name:'经营分析',path:'/work/sales',ids:['c6','c2']},
+      {id:'legal',name:'合同审阅',path:'/work/legal',ids:['c4']},
+      {id:'team',name:'团队周报',path:'/work/team',ids:['c1','c3']}
+    ]))""")
+    p.reload()
+    p.set_viewport_size({'width':1440,'height':1050})
+    p.evaluate(r"""([size,blob])=>{
+      blobs['sales.xlsx']=blob
+      const [user,task,answer]=structuredClone(testData.c0)
+      user.content='请按渠道对比 10 月和 11 月的销售额，核对合计，找出增长的主要来源。'
+      user.attachments=[{name:'sales.xlsx',size,id:'sales',storageKey:'old/sales.xlsx',contentType:'application/octet-stream'}]
+      task.toolCall.arguments=JSON.stringify({task_name:'汇总六条销售明细',member_nickname:'小林'})
+      const check=structuredClone(task)
+      check.id='review'
+      check.toolCall.callId='review'
+      check.toolCall.arguments=JSON.stringify({task_name:'复核渠道增减额与合计',member_nickname:'小周'})
+      answer.content='## 11 月销售额环比增长 12%\n\n网店贡献了 **75% 的净增长**。门店增加 5,000 元，经销减少 2,000 元。\n\n| 渠道 | 10 月（元） | 11 月（元） | 增减额（元） |\n|---|---:|---:|---:|\n| 网店 | 40,000 | 49,000 | +9,000 |\n| 门店 | 35,000 | 40,000 | +5,000 |\n| 经销 | 25,000 | 23,000 | −2,000 |\n| **合计** | **100,000** | **112,000** | **+12,000** |\n\n网店增加 9,000 元，除以三个渠道的净增额 12,000 元，得到 75%。'
+      electronAPI.conversations.getMessages=async()=>[user,task,check,answer]
+    }""",[path.stat().st_size,base64.b64encode(path.read_bytes()).decode()])
+    select_chat(6)
+    expect(text('复核渠道增减额与合计')).to_be_visible()
+    expect(text('112,000')).to_be_visible()
+    p.mouse.move(1,1)
+    shot('sales-workspace')
+    text('sales.xlsx').click()
+    l('.sheet-scroll [data-address=E2]').click()
+    expect(l('.cell-bar code')).to_have_text('=D2-C2')
+    expect(l('.cell-value')).to_have_text('6,000.00')
+    shot('sales-sheet')
+    button('引用单元格').click()
+    expect(draft()).to_have_value(re.compile(r'sales\.xlsx.*销售明细!E2',re.DOTALL))
+    return '实际示例工作簿的六行数据、月合计、渠道净增及 E2 公式引用通过，任务记录为演示数据'
+
+def assert_loading_motion(icons,count=1):
+    expect(icons).to_have_count(count)
+    for i in range(count):
+        expect(icons.nth(i)).to_be_visible()
+    for mode in ('no-preference','reduce'):
+        p.emulate_media(reduced_motion=mode)
+        # 检查实际帧的朝向，不能只看类名或 animation-play-state。
+        durations=icons.evaluate_all("""async icons => {
+            const sample = () => icons.map(icon => {
+                const style = getComputedStyle(icon)
+                const m = new DOMMatrixReadOnly(style.transform)
+                return [parseFloat(style.animationDuration), Math.atan2(m.b,m.a)]
+            })
+            const values = [sample()]
+            for (let i=0;i<4;i++) {
+                await new Promise(r=>setTimeout(r,110))
+                values.push(sample())
+            }
+            return icons.map((icon,i)=>[values[0][i][0], Math.max(...values.map(v=>
+                Math.abs(Math.sin((v[i][1]-values[0][i][1])/2))))])
+        }""")
+        assert len(durations)==count and all(.8<=d<=2.5 and turn>.25 for d,turn in durations), (mode,durations)
+    dots=icons.locator('.ant-spin-dot-item')
+    if dots.count():
+        shades=dots.evaluate_all("xs=>xs.map(x=>[getComputedStyle(x).animationName,getComputedStyle(x).opacity])")
+        assert all(name=='none' for name,_ in shades) and len({opacity for _,opacity in shades})==4, shades
+
+
+def defer_request(method):
+    p.evaluate("""method => {
+        const [service,key]=method.split('.')
+        const api=electronAPI[service], original=api[key]
+        const pending=new Promise(resolve=>window.releaseRequest=()=>{
+            api[key]=original
+            resolve()
+        })
+        api[key]=async (...args)=>{await pending;return original(...args)}
+    }""",method)
+
+
+def check_wait(selector):
+    icons=l(selector)
+    assert_loading_motion(icons)
+    p.evaluate('releaseRequest()')
+    expect(icons).to_have_count(0)
+
+
+@case('W41')
+def running_indicators():
+    select_chat(2)
+    p.evaluate("""() => {
+        const get = electronAPI.executor.getTaskRecord
+        electronAPI.executor.getTaskRecord = async request => {
+            const result = structuredClone(await get(request))
+            if (result.status === 'running') {
+                const tool = result.entries[0]
+                tool.status = 'running'
+                delete tool.finishedAt
+                result.entries.push(
+                    {kind:'thinking',seq:2,startedAt:tool.startedAt,text:'核对内容',status:'running'},
+                    {kind:'notice',seq:3,createdAt:tool.startedAt,type:'context-compression',status:'in-progress',text:'整理上下文'}
+                )
+            }
+            return result
+        }
+        testSignal('A')
+    }""")
+    button('查看任务执行记录').click()
+    icons=l('.chat-delegate-card .anticon-loading, .executor-record .anticon-loading')
+    assert_loading_motion(icons,4)
+    p.evaluate("testSignal('A','completed')")
+    expect(p.get_by_placeholder('任务已结束')).to_be_disabled()
+    expect(icons).to_have_count(0)
+    return '任务卡、工具、思考、压缩在两种动效设置下均转动，结束后移除'
+
+
+@case('W42')
+def project_loading():
+    open_test_project()
+    defer_request('projectFiles.changes')
+    button('查看更改').click()
+    check_wait('.project-changes .ant-spin-dot-spin')
+    expect(l('.change-file')).to_have_count(3)
+    button('收起更改').click()
+    button('切换浏览目录').click()
+    l('.ant-dropdown-menu-item').filter(has_text='远端目录').first.click()
+    expect(l('.remote-root')).to_contain_text('/srv/report')
+    defer_request('projectFiles.list')
+    text('src').click()
+    check_wait('.remote-folder .anticon-loading')
+    expect(text('App.tsx')).to_be_visible()
+    defer_request('projectFiles.list')
+    text('assets').click()
+    check_wait('.remote-folder .anticon-loading')
+    expect(l('.remote-state[role=alert]')).to_contain_text('无法读取目录')
+    p.evaluate('window.allowAssets=true')
+    defer_request('projectFiles.list')
+    button('重试').click()
+    check_wait('.remote-folder .anticon-loading')
+    expect(text('空目录')).to_be_visible()
+    defer_request('projectFiles.readText')
+    l('.remote-list').get_by_text('README.md',exact=True).click()
+    check_wait('.editor-body .ant-spin-dot-spin')
+    code=l('.cm-content')
+    code.press('Control+End')
+    p.keyboard.insert_text('补充')
+    defer_request('projectFiles.saveText')
+    code.press('Control+s')
+    check_wait('.editor-save .anticon-loading')
+    expect(l('.editor-save')).to_be_disabled()
+    return '更改列表、远端目录读取和失败重试、编辑器读写在等待时转动，完成后移除'
+
+
+@case('W43')
+def message_loading():
+    defer_request('conversations.getMessages')
+    select_chat(3)
+    check_wait('.timeline-scroll .ant-spin-dot-spin')
+    defer_request('file.read')
+    text('原稿.docx').click()
+    check_wait('.file-viewer .ant-spin-dot-spin')
+    expect(l('.file-preview article')).to_contain_text('示例合同')
+    p.keyboard.press('Escape')
+    select_chat(5)
+    p.evaluate("streamThought('c5','','')")
+    assert_loading_motion(l('.timeline-scroll .ant-spin-dot-spin'))
+    p.evaluate("streamThought('c5','正在核对条款')")
+    assert_loading_motion(l('.ant-think .anticon-loading'))
+    expect(l('.timeline-scroll .ant-spin-dot-spin')).to_have_count(0)
+    p.evaluate("finishRun('c5')")
+    expect(l('.ant-think .anticon-loading')).to_have_count(0)
+    return '历史对话、Word 预览、等待首段回复和流式思考均转动，切换和结束后无残留'
+
+
+@case('W44')
+def settings_loading():
+    select_chat(0)
+    defer_request('config.listProfiles')
+    open_model()
+    check_wait('.profile-bar .anticon-loading')
+    p.keyboard.press('Escape')
+    defer_request('memory.list')
+    text('记忆管理').click()
+    check_wait('.ant-table-wrapper .ant-spin-dot-spin')
+    expect(l('.memory-summary').first).to_be_visible()
+    p.keyboard.press('Escape')
+    defer_request('team.list')
+    text('人员与技能').click()
+    check_wait('.ant-table-wrapper .ant-spin-dot-spin')
+    defer_request('team.update')
+    toggle=p.get_by_role('switch',name='启用 小林')
+    toggle.click()
+    check_wait('.ant-switch .anticon-loading')
+    expect(toggle).not_to_be_checked()
+    return '模型方案、记忆、人员列表及启用开关均在等待时转动，响应后恢复'
+
+
+@case('W45')
+def update_loading():
+    # 更新只注入状态，不访问更新源或调用下载接口。
+    p.evaluate("emitUpdate({phase:'checking',promptKind:'available'})")
+    spin=l('.ant-modal .ant-spin-dot-spin')
+    assert_loading_motion(spin)
+    progress=l('.ant-modal .ant-progress-status-active')
+    for received in (25,80):
+        p.evaluate("""n=>emitUpdate({phase:'downloading',promptKind:'available',
+            progress:{receivedBytes:n,totalBytes:100}})""",received)
+        expect(spin).to_have_count(0)
+        expect(progress).to_have_attribute('aria-valuenow',str(received))
+        expect(l('.ant-modal-body')).to_contain_text(str(received)+'%（')
+    p.evaluate("emitUpdate({phase:'downloaded',promptKind:'downloaded',latestVersion:'1.0.0'})")
+    expect(progress).to_have_count(0)
+    expect(l('.ant-modal-body')).to_contain_text('已下载')
+    return '检查更新时图标转动，下载进度随模拟字节数从 25% 变到 80%，下载结束后进度条移除'
 
 if __name__ == '__main__':
     blobs = {'月报.xlsx':workbook(), '原稿.docx':docx(), '预览.pdf':pdf(), 'test.py':b'print("before")\n'}

@@ -20,17 +20,24 @@ const { outputFiles } = await build({
       export {listProjectDirectory} from '../modules/ssh/directory';
       export {list,readText,saveText} from '../modules/project-files/text';
       export {officeCopies,preview} from '../modules/project-files/office';
+      export {versions,changes} from '../modules/project-files/versions';
+      export {modify} from '../modules/project-files/tree';
+      export {checkRoot} from '../modules/project-files/root';
+      export {openStore} from '../modules/project-files/version-store';
+      export {gitTool} from './git';
       export {fsList} from './fs-list';
       export {fsStat} from './fs-stat';
       export {fsSearch} from './fs-search';
       export {fsAppendText} from './fs-append-text';
       export {readFileTool} from './read-file';
     ` },
-  bundle:true, platform:'node', format:'cjs', external:['ssh2'], write:false,
+  bundle:true, platform:'node', format:'cjs', external:['ssh2','dugite/*'], write:false,
   define: { 'process.env.SSH_AUTH_SOCK': '""', 'process.platform': '"linux"' },
   plugins:[{name:'isolate-home', setup(b) {
     b.onResolve({filter:/^electron$/}, () => ({path:'electron', namespace:'fixture'}));
-    b.onLoad({filter:/^electron$/,namespace:'fixture'}, () => ({contents:'export const app = {getPath: () => process.cwd()}'}));
+    b.onLoad({filter:/^electron$/,namespace:'fixture'}, () => ({contents:'export const app = {getPath: () => process.cwd()}; export const dialog={showMessageBox: async()=>({response:globalThis.gitResponse??0})}; export const shell={trashItem:p=>globalThis.testTrash(p)}'}));
+    b.onResolve({filter:/utils\/storage-paths$/}, () => ({path:'storage',namespace:'fixture'}));
+    b.onLoad({filter:/^storage$/,namespace:'fixture'}, () => ({contents:'export const resolveClientBinDir = () => '+JSON.stringify(home)}));
     b.onResolve({filter:/^node:os$/}, () => ({path:'os', namespace:'fixture'}));
     b.onLoad({filter:/.*/,namespace:'fixture'}, () => ({contents:'export const homedir = () => '+JSON.stringify(home)}));
   }}],
@@ -39,6 +46,7 @@ const mod = {exports:{}};
 new Function('module','require',outputFiles[0].text)(mod, createRequire(import.meta.url));
 const {checkProjectSsh,listProjectDirectory,fsList,fsStat,fsSearch,fsAppendText,readFileTool} = mod.exports;
 const {list,readText,saveText,officeCopies,preview} = mod.exports;
+const {versions,changes,openStore,gitTool,modify,checkRoot} = mod.exports;
 const {Server, utils} = ssh2;
 const {STATUS_CODE: C, OPEN_MODE: M} = utils.sftp;
 const serverKey = utils.generateKeyPairSync('ed25519');
@@ -69,6 +77,16 @@ function serve(sftp, client) {
     sftp.attrs(id,attrs(name)) : sftp.status(id,C.NO_SUCH_FILE);
   sftp.on('REALPATH',(id,name) => sftp.name(id,[entry(name==='.' ? '/home/dev' : name)]));
   sftp.on('STAT',sendStat).on('LSTAT',sendStat);
+  sftp.on('MKDIR',(id,name)=>{
+    if(!name.startsWith(root+'/临时')||dirs.has(name)||files.has(name)) return sftp.status(id,C.FAILURE);
+    dirs.add(name);
+    sftp.status(id,C.OK);
+  });
+  sftp.on('RMDIR',(id,name)=>{
+    if(!name.startsWith(root+'/临时') || [...dirs,...files.keys()].some(x=>x.startsWith(name+'/'))) return sftp.status(id,C.FAILURE);
+    dirs.delete(name);
+    sftp.status(id,C.OK);
+  });
   sftp.on('FSTAT',(id,h)=>sendStat(id, handles.get(h.toString()).name));
   sftp.on('OPENDIR',(id,name)=>{
     if(!dirs.has(name)) return sftp.status(id,C.NO_SUCH_FILE);
@@ -84,7 +102,7 @@ function serve(sftp, client) {
     sftp.name(id,children.map(n=>({...entry(n),filename:path.posix.basename(n)})));
   });
   sftp.on('OPEN',(id,name,flags)=>{
-    if(tempFile(name) && flags & M.CREAT) {
+    if((tempFile(name) || name.startsWith(root+'/临时')) && flags & M.CREAT) {
       assert.equal(flags,M.WRITE|M.CREAT|M.EXCL|M.TRUNC);
       assert.ok(!files.has(name));
       files.set(name,Buffer.alloc(0));
@@ -118,13 +136,21 @@ function serve(sftp, client) {
   });
   sftp.on('RENAME',(id,from,to)=>{
     if(refuseRename) return sftp.status(id,C.FAILURE);
+    if(from.startsWith(root+'/临时') && to.startsWith(root+'/临时')) {
+      if (dirs.has(to)||files.has(to)) return sftp.status(id,C.FAILURE);
+      if (dirs.delete(from)) dirs.add(to);
+      for (const [name,buf] of [...files]) if (name===from || name.startsWith(from+'/')) {
+        files.set(to+name.slice(from.length),buf);files.delete(name);
+      }
+      return sftp.status(id,C.OK);
+    }
     assert.ok(tempFile(from) && files.has(to));
     files.set(to,files.get(from)); files.delete(from);
     modes.set(to,modes.get(from)); modes.delete(from);
     sftp.status(id,C.OK);
   });
   sftp.on('REMOVE',(id,name)=>{
-    assert.ok(tempFile(name));
+    assert.ok(tempFile(name)||name.startsWith(root+'/临时'));
     files.delete(name); modes.delete(name);
     sftp.status(id,C.OK);
   });
@@ -412,4 +438,201 @@ test('Word 和 Excel 仅在选择副本并主动保存后写回，冲突时保�
     assert.deepEqual(await readFile(copy.path),changed);
     assert.deepEqual(files.get(name),original);
   }
+});
+
+test('内置 Git 无系统 PATH 可建仓、保存与核对，提交需确认且不带其他暂存文件', {timeout:60000}, async()=>{
+  const project=path.join(home,'Git 项目');
+  await mkdir(project);
+  const src={target:project,relative:'报 表.txt'};
+  const file=path.join(project,src.relative);
+  const ctx={executionTarget:{kind:'local',projectDirectory:project}};
+  const run=command=>gitTool.execute({command},ctx);
+  const oldPath=process.env.PATH;
+  try {
+    process.env.PATH='';
+    assert.equal(await versions({action:'init',target:project}),null);
+    const repo=await openStore(project);
+    assert.equal(repo.head,'');
+    assert.match(await repo.text('--version'),/git version/);
+    await writeFile(file,'第一版\n');
+    await writeFile(path.join(project,'unrelated.txt'),'不能一起提交');
+    await repo.git(['add','--','unrelated.txt']);
+    const v=await versions({...src,action:'compare'});
+    assert.ok(v.patch?.includes('+第一版'),JSON.stringify(v));
+    assert.equal((await run('git commit -m "自动" -- "报 表.txt"')).success,false);
+    assert.equal((await openStore(project)).head,'');
+    const save=await versions({...src,action:'save',version:v.version,last:v.last,message:'第一版'});
+    assert.ok(save.last,JSON.stringify(save));
+    assert.equal(await repo.text('ls-tree','--name-only','HEAD'),src.relative);
+    assert.equal(await repo.text('diff','--cached','--name-only'),'unrelated.txt');
+    await writeFile(file,'第二版\n');
+    const changed=await changes(project);
+    assert.ok(changed.files?.some(x=>x.relative===src.relative&&x.status==='M'),JSON.stringify(changed));
+    for (const cmd of ['git status --short','git diff -- "报 表.txt"','git log --oneline','git show HEAD','git ls-files']) {
+      const r=await run(cmd);
+      assert.equal(r.success,true,JSON.stringify(r));
+      assert.ok(r.data.stdout);
+    }
+    for(const cmd of ['git push','git commit -am abc','git -c x=y status','git reset --hard','git diff -- ../x','git branch x','git status && git commit','git log --output=x']) {
+      assert.equal((await run(cmd)).success,false,cmd);
+    }
+    const stale=await versions({...src,action:'compare'});
+    await writeFile(file,'第三版\n');
+    assert.ok((await versions({...src,action:'save',version:stale.version,last:stale.last,message:'过期'})).error);
+    globalThis.gitResponse=1;
+    const ok=await run('git commit -m "用户确认" -- "报 表.txt"');
+    assert.ok(ok.success,JSON.stringify(ok));
+    const older=await versions({...src,action:'compare',ref:save.last});
+    assert.ok(older.patch?.includes('-第一版')&&older.patch?.includes('+第三版'),JSON.stringify(older));
+    await rm(file);
+    const deleted=await versions({...src,action:'compare'});
+    assert.ok(deleted.patch?.includes('-第三版'),JSON.stringify(deleted));
+    assert.ok((await changes(project)).files.some(f=>f.status==='D'));
+    assert.equal(await versions({action:'init',target:project}),null);
+    assert.equal((await openStore(project)).head,ok.data.stdout);
+    assert.ok((await versions({...src,relative:'../x',action:'compare'})).error);
+  } finally { process.env.PATH=oldPath; delete globalThis.gitResponse; }
+});
+
+test('Word 版本变更仅报告状态，正文不作为代码差异，已有版本与原文件均保留', {timeout:30000}, async()=>{
+  const project=path.join(home,'文档版本');
+  await mkdir(project);
+  const source={target:project,relative:'合同.docx'};
+  const file=path.join(project,source.relative);
+  const make=value=>Buffer.from(zipSync({'[Content_Types].xml':Buffer.from('<Types/>'),
+    'word/document.xml':Buffer.from('<w:document><w:body><w:p><w:r><w:t>'+value+'</w:t></w:r></w:p></w:body></w:document>')}));
+  const original=make('调整前'), updated=make('调整后');
+  await writeFile(file,original);
+  const view=await versions({...source,action:'compare'});
+  assert.match(view.notice,/新增Word 文档，暂不支持内容对比/);
+  assert.equal(view.patch,undefined);
+  const saved=await versions({...source,action:'save',version:view.version,last:view.last,message:'初稿'});
+  assert.ok(saved.last,JSON.stringify(saved));
+  await writeFile(file,updated);
+  const changed=await versions({...source,action:'compare'});
+  assert.match(changed.notice,/已修改Word 文档，暂不支持内容对比/);
+  assert.equal(changed.patch,undefined);
+  assert.equal(changed.changed,true);
+  assert.deepEqual(await (await openStore(project)).read(source.relative,saved.last),original);
+  assert.deepEqual(await readFile(file),updated);
+});
+
+test('子项目复用父仓库，确认后的改写和已有暂存均不会进入新提交', {timeout:30000}, async()=>{
+  const parent=path.join(home,'已有项目'), folder=path.join(parent,'子项目');
+  await mkdir(folder,{recursive:true});
+  const repo=await openStore(parent,true);
+  const store=await openStore(folder,true);
+  const file='测试.md', name=path.join(folder,file);
+  const data=Buffer.from('# 测试\n');
+  await writeFile(name,'与核对时不同');
+  await assert.rejects(store.save(file,data,'旧稿'),/文件已变化/);
+  assert.equal((await openStore(folder)).head,'');
+  await writeFile(name,data);
+  const id=await store.save(file,data,'项目初稿');
+  assert.equal((await openStore(parent)).head,id);
+  assert.equal(await repo.text('ls-tree','-r','--name-only','HEAD'),'子项目/'+file);
+  await writeFile(name,'新内容\n');
+  await store.git(['add','--',file]);
+  await assert.rejects((await openStore(folder)).save(file,Buffer.from('新内容\n'),'新稿'),/已有暂存/);
+  assert.equal((await openStore(folder)).head,id);
+  assert.equal(await repo.text('diff','--cached','--name-only'),'子项目/'+file);
+});
+
+test('SSH 版本库只在本机，实时查看新增、修改、删除和断线，零远端写入', {timeout:60000},async()=>{
+  await trust(serverKey.public);
+  const name='sub/git.txt', full=root+'/'+name, source={target,relative:name};
+  const before=writes;
+  files.set(full,Buffer.from('alpha\n'));
+  assert.equal(await versions({action:'init',target}),null);
+  const repo=await openStore(target);
+  assert.ok(repo.cwd.startsWith(home));
+  assert.equal(await repo.text('rev-parse','--is-bare-repository'),'true');
+  const first=await versions({...source,action:'compare'});
+  assert.ok(first.patch?.includes('+alpha'),JSON.stringify(first));
+  const saved=await versions({...source,action:'save',version:first.version,last:first.last,message:'基准'});
+  assert.ok(saved.last,JSON.stringify(saved));
+  assert.ok(!(await changes(target)).files.some(f=>f.relative===name));
+  files.set(full,Buffer.from('beta\n'));
+  const list=await changes(target);
+  assert.ok(list.files?.some(f=>f.relative===name&&f.status==='M'),JSON.stringify(list));
+  const diff=await gitTool.execute({command:'git diff -- sub/git.txt'},context);
+  assert.ok(diff.data.stdout?.includes('-alpha')&&diff.data.stdout?.includes('+beta'),JSON.stringify(diff));
+  files.set(full,Buffer.alloc(1024*1024+1));
+  const incomplete=await changes(target);
+  assert.match(incomplete.notice,/仅显示已核对/);
+  assert.equal(incomplete.files.some(f=>f.status==='D'),false);
+  files.delete(full);
+  assert.ok((await changes(target)).files.some(f=>f.relative===name&&f.status==='D'));
+  const del=await versions({...source,action:'compare'});
+  assert.ok(del.patch?.includes('-alpha'),JSON.stringify(del));
+  const removed=await versions({...source,action:'save',last:del.last,version:del.version,message:'移除'});
+  assert.ok(removed.last,JSON.stringify(removed));
+  assert.ok((await changes({...target,directory:'/not-available'})).error);
+  assert.equal(writes,before);
+  assert.ok(![...files.keys()].some(n=>n.includes('/.git/')));
+});
+
+test('本机和 SSH 已打开项目目录被外部移走、同名文件占用、恢复、失联',async()=>{
+  await trust(serverKey.public);
+  const local=path.join(home,'可移走的目录'), moved=local+'-已改名';
+  const {rename}=await import('node:fs/promises');
+  await mkdir(local);
+  assert.equal(await checkRoot(local),null);
+  await rename(local,moved);
+  assert.match((await checkRoot(local)).error,/本机项目目录不存在/);
+  await writeFile(local,'占用路径');
+  assert.match((await checkRoot(local)).error,/本机项目目录不存在/);
+  await rm(local);
+  await rename(moved,local);
+  assert.equal(await checkRoot(local),null);
+  assert.equal(await checkRoot(target),null);
+  dirs.delete(root);
+  try {
+    assert.match((await checkRoot(target)).error,/远端项目目录不存在/);
+    assert.equal(dirs.has(root),false);
+    assert.ok((await modify({target,relative:'',directory:true,action:'newFile',name:'不会写入.txt'})).error);
+    assert.equal(files.has(root+'/不会写入.txt'),false);
+  } finally { dirs.add(root); }
+  assert.equal(await checkRoot(target),null);
+  const offline=await checkRoot({...target,port:1});
+  assert.ok(offline?.error && !offline.error.includes('不存在'));
+});
+
+test('项目树本机和 SSH 逐层新建、重名保护、重命名、删除和边界', {timeout:60000},async()=>{
+  await trust(serverKey.public);
+  const local=path.join(await (await import('node:fs/promises')).realpath(home),'本机目录');
+  await mkdir(local);
+  const trashed=[];
+  globalThis.testTrash=async file=>{
+    assert.ok(file.startsWith(local+path.sep));
+    trashed.push(file);
+    await (await import('node:fs/promises')).rename(file,path.join(home,'trash-'+trashed.length));
+  };
+  try {
+    for (const location of [local,target]) {
+      const run=(action,relative,directory,name)=>modify({target:location,action,relative,directory,name});
+      const check=async(...args)=>assert.deepEqual(await run(...args),{ok:true});
+      const read=async relative=>list(typeof location==='string'
+        ? {kind:'local',path:path.join(local,relative)} : {kind:'ssh',target,relative});
+      for (const name of ['','..','../x','a/b','.git','a\\b']) assert.ok((await run('newFile','',true,name)).error);
+      assert.ok((await run('delete','',true)).error);
+      assert.ok((await run('delete','../x',true)).error);
+      await check('newFolder','',true,'临时 01');
+      await check('newFile','临时 01',true,'a.txt');
+      await check('newFile','临时 01',true,'b.txt');
+      assert.ok((await run('newFile','临时 01',true,'a.txt')).error);
+      assert.ok((await run('rename','临时 01/a.txt',false,'b.txt')).error);
+      assert.ok((await run('delete','临时 01/a.txt',true)).error);
+      await check('rename','临时 01/a.txt',false,'文档.md');
+      await check('rename','临时 01',true,'临时目录');
+      assert.deepEqual((await read('临时目录')).entries.map(e=>e.name).sort(),['b.txt','文档.md']);
+      await check('delete','临时目录/b.txt',false);
+      await check('newFolder','临时目录',true,'子目录');
+      await check('newFile','临时目录/子目录',true,'sub.txt');
+      await check('delete','临时目录',true);
+      assert.ok(!(await read('')).entries.some(e=>e.name.startsWith('临时')));
+    }
+    assert.equal(trashed.length,2);
+    assert.ok(![...files.keys()].some(k=>k.startsWith(root+'/临时')));
+  } finally { delete globalThis.testTrash; }
 });

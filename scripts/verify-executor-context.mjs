@@ -15,7 +15,8 @@ const { outputFiles } = await build({
       export { runDelegatedTask, writeTaskLog, authoritativeBriefRead, authoritativeBriefWrite } from './executor-agent';
       export { getExecutorOpenAITools, executeToolCall } from '../../tools/executor-registry';
       export { deliverBriefDiff } from './brief-diff';
-      export { buildMainSystemPrompt, MAIN_TOOLS } from '../main-agent/prompt';
+      export { buildMainSystemPrompt, buildMainTools, MAIN_TOOLS } from '../main-agent/prompt';
+      export { snapshotTarget } from '../../../shared/project-ssh';
       export * from './executor-context-compression';
       export * from './executor-task-log';
       export { fixture } from 'fixture';
@@ -25,13 +26,15 @@ const { outputFiles } = await build({
   plugins: [{
     name: 'executor-fixture',
     setup(builder) {
+      builder.onResolve({ filter: /project-files\/(versions|version-store)$/ }, () => ({ path: 'fixture', namespace: 'stub' }));
       builder.onResolve({ filter: /^(fixture|electron|@\/main\/tools\/.*|.*\/(db|openai-client|adapter-factory|role-skills|config-manager|main-agent-message-content))$/ },
         () => ({ path: 'fixture', namespace: 'stub' }));
       builder.onResolve({ filter: /\/(watch-runtime-flag|skill-query|storage-paths)$/ },
         () => ({ path: 'fixture', namespace: 'stub' }));
       builder.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: `
         export const fixture = {};
-        export const resolveMonthlyOutputDir = () => fixture.dir, resolveConversationDir = () => fixture.dir;
+        export const dialog = {}, openStore = unused, changes = unused, versions = unused;
+        export const resolveConversationOutputDir = () => fixture.output, resolveConversationDir = () => fixture.dir;
         export const listActiveMemories = () => fixture.memories || [], listEnabledTeamMembers = () => [];
         export const isWatchRuntimeRunning = () => !!fixture.watch;
         export const MEMORY_ERR={}, ACTIVE_MEMORY_LIMIT = 10, skillQuery = () => {};
@@ -44,9 +47,10 @@ const { outputFiles } = await build({
         export const nonStreamChatNoRetry = (args) => fixture.compress(args);
         export const initAdapterWithFallback = async () => ({adapter:fixture.adapter, protocol:'cc'});
         export const warnCodingPlanMismatch = () => {};
-        export const getTeamMemberByNickname = () => null;
+        export const getTeamMemberByNickname = nickname => nickname === '小林' ? {nickname,skillTags:[],profession:'审校'} : null;
         export function unused() { throw new Error('unexpected dependency'); }
         function localTool(input,context) {
+          fixture.toolContext = context;
           return {success:true,code:'OK',message:'ok',data:{input,runDir:context.runDir}};
         }
         export { localTool as runWithPython, unused as runShell, localTool as readFileTool, unused as InspectMedia,
@@ -58,11 +62,23 @@ const { outputFiles } = await build({
 });
 const {
   getExecutorOpenAITools, executeToolCall, deliverBriefDiff, authoritativeBriefRead, authoritativeBriefWrite,
-  fixture, buildMainSystemPrompt, MAIN_TOOLS, runDelegatedTask, writeTaskLog, readTaskLogBlock, TASK_LOG_FILENAME,
+  fixture, snapshotTarget, buildMainSystemPrompt, buildMainTools, MAIN_TOOLS, runDelegatedTask, writeTaskLog, readTaskLogBlock, TASK_LOG_FILENAME,
   decideExecutorContextCompression: decide, createExecutorContextCompressionRunner: createRunner,
 } = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
 
 const model = { model: 'test' };
+test('Git 只在项目执行者提供，主智能体不注册，唯一参数 command', () => {
+  assert.ok(!MAIN_TOOLS.some(t => t.function.name === 'git'));
+  assert.equal(getExecutorOpenAITools(['git'], {kind:'local'}).length, 0);
+  for (const target of [{kind:'local',projectDirectory:'/p'}, {kind:'ssh',ssh:{directory:'~'}}]) {
+    const tools=getExecutorOpenAITools(['git'],target);
+    assert.equal(tools.length,1);
+    assert.deepEqual(Object.keys(tools[0].function.parameters.properties),['command']);
+    assert.deepEqual(tools[0].function.parameters.required,['command']);
+    assert.equal(tools[0].function.description.includes('【目标环境】'),target.kind==='ssh');
+    assert.ok(!JSON.stringify(tools).includes('SSH 模式'));
+  }
+});
 const system = { role: 'system', content: 's'.repeat(100000) };
 const user = { role: 'user', content: '# 背景信息\n' + 'a'.repeat(100000) + '\n# 当前任务日志\n' + 'b'.repeat(100000) };
 const overflow = { role: 'assistant', content: 'x'.repeat(65536) };
@@ -72,6 +88,7 @@ async function setup(t) {
   const dir = await mkdtemp(path.join(tmpdir(), 'delepi-context-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   fixture.dir = dir;
+  fixture.output = path.join(dir,'output');
   return dir;
 }
 
@@ -195,7 +212,6 @@ for (const mode of ['local', 'ssh']) test(mode + ' 执行器连续两次压缩�
   };
   const result = await runDelegatedTask({
     conversationId: 'test', assistantConfig: { executorModel: model }, finalOutputDir: dir,
-    outputDir: path.join(dir, '交付 目录'),
     currentUploadedFiles: [{name:'需求.md',absolutePath:path.join(dir,'需求.md')}],
     runtimeSettingsSnapshot: { executorContextCompressionThreshold: '64K', visionEnabled: false },
     toolContext: { runDir: dir, visionEnabled: false, executionTarget: mode === 'ssh' ? ssh : undefined },
@@ -217,14 +233,14 @@ for (const mode of ['local', 'ssh']) test(mode + ' 执行器连续两次压缩�
     for (const turn of turns) {
       assert.match(turn[0].content, /差异以 diff 代码块写入【权威简报】/);
       assert.equal(turn[0].content.split('# 目标环境').length,2);
-      const block = turn[0].content.split('# 目标环境')[1].split('\n# ')[0];
-      for (const field of ['SSH','build.example','2222','dev','/work/repo']) assert.ok(block.includes(field));
+      const block = turn[0].content.split('# 目标环境')[1].split('\n# 任务静态信息')[0];
+      for (const field of ['SSH','build.example','2222','dev']) assert.ok(block.includes(field));
       assert.match(turn[0].content, /\/work\/repo/);
       assert.match(turn[0].content, /dev/);
       assert.match(turn[0].content, /2222/);
       const localHeadings = (content, names) => {
         for (const name of names) {
-          const line = content.split('\n').find(row => row.trimStart().startsWith('# '+name));
+          const line = content.split('\n').find(row => row.trimStart().startsWith('# '+name) || row.startsWith('- a.'+name));
           assert.match(line ?? '', /【本机环境】.*非【目标环境】/, name);
         }
       };
@@ -232,12 +248,16 @@ for (const mode of ['local', 'ssh']) test(mode + ' 执行器连续两次压缩�
       localHeadings(turn[1].content,['当前会话目录','当前用户上传的文件清单']);
       assert.ok(turn[1].content.includes(path.join(dir,'需求.md')));
       assert.ok(turn[1].content.includes(dir));
-      assert.doesNotMatch(turn[1].content, /交付 目录/);
+      assert.match(turn[0].content, /项目主目录（属【目标环境】）：`\/work\/repo`/);
+      assert.match(turn[0].content, /交付目录（属【目标环境】）：`\/work\/repo`/);
+      assert.ok(!turn[0].content.includes(fixture.output));
     }
     assert.doesNotMatch(final[0].content, /补丁存至/);
   } else {
     assert.doesNotMatch(final[0].content + final[1].content, /build\.example|# 目标环境|【本机环境】/);
-    assert.ok(final[0].content.includes(path.join(dir, '交付 目录')));
+    assert.equal(final[0].content.split(fixture.output).length,2);
+    assert.match(final[0].content, /补丁存至【交付目录】/);
+    assert.doesNotMatch(final[0].content, /项目主目录/);
     assert.match(final[0].content, /Unified Diff[\s\S]*\[查看变更\]\(file:\/\/\/[^)]*\.patch\)/);
   }
   assert.doesNotMatch(final[1].content, /Unified Diff/);
@@ -250,7 +270,8 @@ for (const mode of ['local', 'ssh']) test(mode + ' 执行器连续两次压缩�
 
 test('SSH 委派沿用会话选择，保留文件工具和 Python，移除 run_shell',async ()=>{
   const delegate = MAIN_TOOLS.find(t=>t.function.name==='delegate_executor').function.parameters;
-  assert.deepEqual(Object.keys(delegate.properties).sort(), ['context','delivery_spec','delivery_type','member_nickname','task_boundary','task_name','task_target']);
+  assert.deepEqual(Object.keys(delegate.properties), [...delegate.required,'delivery_dir']);
+  assert.equal(delegate.required.length,7);
   const tools = getExecutorOpenAITools(undefined,ssh).map(t=>t.function);
   const local = getExecutorOpenAITools().map(t=>t.function);
   assert.deepEqual(tools.map(t=>[t.name,t.parameters]), local.filter(t=>t.name!=='run_shell').map(t=>[t.name,t.parameters]));
@@ -263,6 +284,8 @@ test('SSH 委派沿用会话选择，保留文件工具和 Python，移除 run_s
       assert.match(original,/不适配远程/);
       assert.doesNotMatch(description,/不适配远程|仅限于.*本地/);
       assert.deepEqual(description.split('\n').filter(line=>line.includes(note)).map(line=>line.trim()),['- **'+note+'**']);
+    } else if (name === 'git') {
+      assert.ok(description.includes('【目标环境】') && description.includes('【本机环境】'));
     } else assert.equal(description,original);
   }
   const shell=local.find(t=>t.name==='run_shell');
@@ -300,10 +323,102 @@ test('记忆继续按适用条件复用，新旧记录与当前环境同时可�
   } finally { delete fixture.memories; }
 });
 
+test('本机项目路径随发送快照保留，未绑定与 SSH 不携带本机项目路径', () => {
+  for (const projectDirectory of ['C:\\work\\季度报告', '/work/报表', '\\\\server\\docs\\报表']) {
+    const original = {kind:'local',projectDirectory};
+    const target = snapshotTarget(original);
+    original.projectDirectory = '/other';
+    assert.equal(target.projectDirectory,projectDirectory);
+    assert.ok(Object.isFrozen(target));
+  }
+  assert.deepEqual(snapshotTarget({kind:'local'}),{kind:'local'});
+  assert.equal(snapshotTarget({...ssh,projectDirectory:'C:\\local'}).projectDirectory,undefined);
+  for (const projectDirectory of ['', 'relative', 'C:report', '/work\n伪造', 1]) {
+    assert.throws(() => snapshotTarget({kind:'local',projectDirectory}),/绝对路径/);
+  }
+});
+
+test('委派只向主模型展示项目主目录，按绑定和模式选择交付参数说明', async t => {
+  const root = await setup(t);
+  const local = {kind:'local',projectDirectory:path.join(root,'报告 资料')};
+  const home = {...ssh,ssh:{...ssh.ssh,directory:''}};
+  const spec = target => buildMainTools(target).find(tool=>tool.function.name==='delegate_executor').function.parameters;
+  for (const [target,project,tip] of [
+    [undefined,undefined,/当前会话的交付目录/], [local,local.projectDirectory,/【项目主目录】/],
+    [ssh,ssh.ssh.directory,/远端【项目主目录】/], [home,'~',/远端【项目主目录】/],
+  ]) {
+    const message = buildMainSystemPrompt(target);
+    assert.doesNotMatch(message, /# 交付目录/);
+    if (project) assert.ok(message.includes('# 项目主目录\n```\n'+project+'\n```'));
+    else assert.doesNotMatch(message,/# 项目主目录/);
+    const schema = spec(target);
+    assert.match(schema.properties.delivery_dir.description,tip);
+    assert.deepEqual(Object.keys(schema.properties),[...schema.required,'delivery_dir']);
+    assert.equal(schema.required.length,7);
+  }
+  assert.match(spec().properties.delivery_dir.description,/当前会话的交付目录/);
+});
+
+test('多次委派分别计算目录，显式位置不改项目，SSH 不使用本地交付路径', async t => {
+  const dir=await setup(t);
+  const project = path.join(dir,'本机 项目');
+  const local = {kind:'local', projectDirectory:project};
+  const output=path.join(dir,'output');
+  const override=path.join(dir,'另存 副本');
+  const home={...ssh,ssh:{...ssh.ssh,directory:''}};
+  const protocol=path.join(dir,'task');
+  await (await import('node:fs/promises')).mkdir(protocol);
+  await writeFile(path.join(protocol,'report.id'),'test-id');
+  await writeFile(path.join(protocol,'report.md'),'测试简报');
+  for (const [target,requested,expected] of [
+    [undefined,undefined,output],[undefined,'   ',output],[local,undefined,project],
+    [local,override,override],[local,undefined,project],[ssh,undefined,'/work/repo'],
+    [ssh,'/work/交付 结果','/work/交付 结果'],[home,undefined,'~'],[home,'~/成果',null],
+    [ssh,'D:\\local',null],[local,'relative',null],[ssh,'dir',null],[local,123,null],
+    [ssh,'/bad\n# 目录',null],
+  ]) {
+    const turns=[];
+    fixture.toolContext=undefined;
+    fixture.adapter={onChunk(){}, close(){}, async sendMessage(messages){
+      turns.push(messages.slice());
+      const assistantMessage=turns.length===1 ? {tool_calls:[{
+        id:'script',type:'function',function:{name:'run_with_python',arguments:JSON.stringify({code:'print(1)'})}
+      }]} : {content:'```json\n{"success":true,"errors":[],"warnings":[],"report_id":"test-id"}\n```'};
+      return {assistantMessage,content:assistantMessage.content??''};
+    }};
+    const result=await runDelegatedTask({
+      conversationId:'test',assistantConfig:{executorModel:model},finalOutputDir:protocol,
+      runtimeSettingsSnapshot:{visionEnabled:false},
+      toolContext:{executionTarget:target,runDir:dir,visionEnabled:false},
+      rawArguments:JSON.stringify({task_name:'验证',member_nickname:'小林',task_target:'核对',
+        task_boundary:['仅测试'],delivery_type:'权威简报',delivery_spec:'核对',context:'报告',delivery_dir:requested}),
+    });
+    if (!expected) {
+      assert.equal(result.success,false);
+      assert.match(result.message,/delivery_dir/);
+      assert.equal(turns.length,0);
+      continue;
+    }
+    assert.equal(result.success,true,result.message);
+    const initial=turns[0][0].content;
+    const lines=initial.split('# 任务静态信息')[1].split('```')[1].trim().split('\n');
+    const note=target?.kind==='ssh' ? '（属【目标环境】）' : '';
+    assert.equal(lines.length,target ? 3 : 2);
+    assert.ok(lines.at(-1).includes('交付目录'+note+'：`'+expected+'`'));
+    if (target) assert.ok(lines[1].includes('项目主目录'+note+'：`'+(target===local ? project : target.ssh.directory || '~')+'`'));
+    assert.ok(!initial.includes('[object Object]'));
+    assert.equal(fixture.toolContext.runDir,dir);
+    assert.ok(!('sessionDir' in fixture.toolContext));
+    if (expected===output) assert.ok((await (await import('node:fs/promises')).stat(output)).isDirectory());
+    if (target?.kind==='ssh') assert.ok(!initial.includes(output));
+  }
+});
+
 const diffBlock = file=>'~~~diff\n--- a/'+file+'\n+++ b/'+file+'\n@@ -1 +1 @@\n-旧值\n+新值\n~~~';
 test('SSH 差异由简报合并并在本机交付，重复核验仍返回原链接',async t=>{
   const dir=await setup(t);
-  const context={finalOutputDir:dir,executionTarget:ssh};
+  fixture.output=path.join(dir,'固定会话目录','output');
+  const context={conversationId:'demo',finalOutputDir:dir,executionTarget:ssh};
   const chapter_content='核对完成\n'+diffBlock('测试 文件.ts')+'\n'+diffBlock('second.py');
   assert.ok((await authoritativeBriefWrite({chapter_title:'交付',chapter_content},context)).success);
   const first=await authoritativeBriefRead({},context);
@@ -315,7 +430,7 @@ test('SSH 差异由简报合并并在本机交付，重复核验仍返回原链�
   assert.match(md,/核对完成/);
   assert.doesNotMatch(md,/旧值/);
   const dest=fileURLToPath(link[1]);
-  assert.equal(path.dirname(dest),dir);
+  assert.equal(path.dirname(dest),fixture.output);
   const patch=await readFile(dest,'utf8');
   assert.match(patch,/^-旧值$/m);
   assert.match(patch,/^\+新值$/m);

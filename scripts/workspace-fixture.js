@@ -49,6 +49,24 @@ window.electronAPI={
    return window.sshResult || 'connected'
  }},
  projectFiles:{
+  checkRoot:async target=>{
+    events.push({rootCheck:structuredClone(target)})
+    return window.rootProblem?{error:window.rootProblem}:null
+  },
+  changes:async target=>{
+    events.push({changes:target})
+    return {files:[{relative:'预算.json',status:'M'},{relative:'资料/说明.md',status:'A'},{relative:'旧版.txt',status:'D'}]}
+  },
+  versions:async request=>{
+    events.push({versions:request})
+    if(request.action==='init')return null
+    const file=request.relative
+    const history=[{id:'abcd001',time:Date.now(),message:'核对金额'},{id:'abcd000',time:Date.now()-3600000,message:'初稿'}]
+    const view={history,ref:request.ref||history[0].id,version:'v1',last:'abcd001',changed:true}
+    if(request.action==='save')return {...view,changed:false,notice:'已提交至本机仓库'}
+    if(file.endsWith('.docx'))return {...view,notice:'已修改Word 文档，暂不支持内容对比'}
+    return {...view,patch:'--- a/'+file+'\n+++ b/'+file+'\n@@ -1,1 +1,1 @@\n-'+(request.ref?'初稿':'上次内容')+'\n+'+file+' 当前内容\n'}
+  },
   readText:async file=>{
     events.push({readText:structuredClone(file)})
     const path=file.relative||file.path
@@ -130,6 +148,15 @@ window.electronAPI={
    upload:async f=>({file:{...f,id:'u1',storageKey:'folder/'+f.name}}),delete:async()=>{}},
  chat:{send:async p=>events.push({send:p}),abort:async id=>events.push({abort:id})}
 }
+window.streamThought=(conversationId,thinking,content='正文内容')=>listeners['chat:assistant-started']({
+  conversationId,message:msg('working','assistant',content,{thinking})
+})
+window.electronAPI.update={
+  getState:async()=>({phase:'idle'}),
+  onStateChanged:fn=>window.electronAPI.on('update:state-changed',fn)
+}
+window.emitUpdate=state=>listeners['update:state-changed'](state)
+window.emitChatError=(conversationId,error)=>listeners['chat:error']({conversationId,error})
 window.finishRun=conversationId=>listeners['chat:done']({conversationId})
 window.testData=data
 
