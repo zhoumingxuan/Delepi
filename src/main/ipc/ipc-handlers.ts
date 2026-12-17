@@ -122,6 +122,7 @@ import {
   setConversationRunning,
 } from '../db';
 import {
+  manageRoles,
   createTeamMember,
   deleteTeamMember,
   listTeamMembers,
@@ -1548,6 +1549,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   // ================================================================
 
   const teamChannels = [
+    IPC_TEAM.ROLES,
     IPC_TEAM.LIST,
     IPC_TEAM.CREATE,
     IPC_TEAM.UPDATE,
@@ -1559,6 +1561,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     ipcMain.removeHandler(channel);
   }
 
+  ipcMain.handle(IPC_TEAM.ROLES, (_event, request) => manageRoles(request));
   type TeamListParams = { keyword?: string };
   type TeamDeleteParams = { nickname?: string };
 

@@ -1,0 +1,114 @@
+import { useEffect, useRef, useState } from 'react';
+import { App, Button, Dropdown, Flex, Input, Modal, Select, Spin } from 'antd';
+import { MoreOutlined, PlusOutlined, ToolOutlined } from '@ant-design/icons';
+import { missingFile, readTool, type RoleAction, type RoleView, type ToolFiles } from '@shared/role-tools';
+import { ToolPackageEditor } from './ToolPackageEditor';
+import '../styles/role-tools.css';
+
+function reason(error: unknown) {
+  return String(error).replace(/^(?:Error: )?Error invoking remote method '[^']*': /, '').replace(/^Error: /, '');
+}
+
+export function RoleManagementTab({ active }: { active: boolean }) {
+  const { message, modal } = App.useApp();
+  const [view, setView] = useState<RoleView>({ roles: [], tools: [] });
+  const [busy, setBusy] = useState(false);
+  const [editing, edit] = useState<{ original?: string; files: ToolFiles }>();
+  const [naming, setNaming] = useState<{ id?: number; name: string }>();
+  const current = useRef<number>(1);
+  const role = view.roles.find(item => item.id === view.selected);
+
+  async function update(request: RoleAction) {
+    setBusy(true);
+    try {
+      const result = await window.electronAPI.roles(request);
+      setView(result);
+      current.current = result.selected ?? 1;
+      return true;
+    } catch (error) {
+      message.error(reason(error));
+      return false;
+    } finally { setBusy(false); }
+  }
+
+  useEffect(() => {
+    if (active) void update({ action: 'tools', id: current.current });
+  }, [active]);
+
+  function confirmDelete(name?: string) {
+    if (!role) return;
+    modal.confirm({
+      title: name ? '移除工具「' + name + '」？' : '删除角色「' + role.name + '」？',
+      content: name ? '该角色的成员将在下次任务中失去此工具。' : '该角色的工具与草稿也会删除。',
+      okText: name ? '移除' : '删除', cancelText: '取消', okButtonProps: { danger: true },
+      onOk: () => update(name ? { action: 'deleteTool', id: role.id, name } : { action: 'deleteRole', id: role.id }),
+    });
+  }
+
+  const add = <Button type="primary" icon={<PlusOutlined />} disabled={!role || busy}
+    onClick={() => edit({ files: { yaml: '', json: '', scripts: {} } })}>添加工具</Button>;
+  return <Spin spinning={busy} delay={200}>
+    <div className="role-tools">
+      <Flex gap={8} align="center" wrap>
+        <Select aria-label="选择角色" value={role?.id} disabled={busy} placeholder="选择角色" showSearch
+          optionFilterProp="label" style={{ flex: '1 1 150px', minWidth: 0 }}
+          options={view.roles.map(item => ({ value: item.id, label: item.name }))}
+          onChange={id => void update({ action: 'tools', id })} />
+        <Button disabled={busy} onClick={() => setNaming({ name: '' })} icon={<PlusOutlined />}>新增角色</Button>
+        {role && !role.builtin && <Dropdown trigger={['click']} menu={{
+          items: [
+            { key: 'rename', label: '重命名' },
+            { key: 'delete', danger: true, disabled: !!role.members.length, label: role.members.length ? '请先移出成员再删除' : '删除角色' },
+          ],
+          onClick: ({ key }) => key === 'rename' ? setNaming({ id: role.id, name: role.name }) : confirmDelete(),
+        }}><Button aria-label="角色操作" icon={<MoreOutlined />} /></Dropdown>}
+      </Flex>
+      {role && <>
+        <div className="role-users">{role.members.length ? '使用此角色的成员　' + role.members.join('、') :
+          '暂无成员。可在「人员与技能」中为成员选择此角色。'}</div>
+        {view.tools.length ? <>
+          <Flex align="center" justify="space-between" className="role-section">
+            <strong>MCP 工具</strong>{add}
+          </Flex>
+          {view.tools.map(files => {
+            const tool = readTool(files);
+            const missing = missingFile(tool);
+            return <div className="role-tool-row" key={tool.name}>
+              <div>
+                <strong>{tool.name}</strong>
+                {missing && <span className="role-draft">草稿 · {missing}</span>}
+                <p>{tool.conditions}</p>
+              </div>
+              <Button size="small" type="link" onClick={() => edit({ original: tool.name, files })}>
+                {missing ? '补齐' : '编辑'}
+              </Button>
+              <Dropdown trigger={['click']} menu={{
+                items: [{ key: 'remove', label: '移除工具', danger: true }], onClick: () => confirmDelete(tool.name),
+              }}><Button size="small" type="text" aria-label={tool.name + '的操作'} icon={<MoreOutlined />} /></Dropdown>
+            </div>;
+          })}
+        </> : <div className="role-empty">
+          <ToolOutlined />
+          <strong>为「{role.name}」添加 MCP 工具</strong>
+          <p>同一角色的成员共享工具。可导入已有文件，或从示例开始。</p>
+          {add}
+        </div>}
+      </>}
+      {naming && <Modal open centered width={400} title={naming.id ? '重命名角色' : '新增角色'}
+        okText="保存" cancelText="取消" confirmLoading={busy} okButtonProps={{ disabled: !naming.name.trim() }}
+        onCancel={() => !busy && setNaming(undefined)} onOk={async () => {
+          if (await update({ action: 'saveRole', ...naming })) setNaming(undefined);
+        }}>
+        <Input autoFocus aria-label="角色名称" placeholder="角色名称，例如财务分析师" maxLength={32} value={naming.name}
+          onChange={e => setNaming({ ...naming, name: e.target.value })} />
+      </Modal>}
+      {role && editing && <ToolPackageEditor role={role.name} initial={editing.files} busy={busy}
+        onClose={() => edit(undefined)} onSave={async files => {
+          if (await update({ action: 'saveTool', id: role.id, original: editing.original, files })) {
+            edit(undefined);
+            message.success(missingFile(readTool(files)) ? '已保存草稿' : '已保存，下次委派生效');
+          }
+        }} />}
+    </div>
+  </Spin>;
+}

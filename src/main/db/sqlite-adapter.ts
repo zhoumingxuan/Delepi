@@ -1,6 +1,6 @@
 /**
  * SQLite 数据库适配器
- * 9 张表 DDL：conversations / messages / context_compressions / settings / model_profiles / team_members / team_member_skills / memories / memory_relations
+ * 数据表：team_roles / role_tools / conversations / messages / context_compressions / settings / model_profiles / team_members / team_member_skills / memories / memory_relations
  * conversations 含列 model_profile_id（会话级模型方案绑定），
  * 存量库就地 ALTER TABLE ADD COLUMN 补建 + 存量行回填空串；不 DROP、不重建、不动既有列。
  * 值守模式的指令邮件一律不落库（不创建值守状态/已处理两张表；存量库中的
@@ -18,6 +18,7 @@ import {
   DB_FILE_NAME,
   DATA_DIR_NAME,
   BUILTIN_EXECUTOR_TASK_TAGS,
+  TEAM_MEMBER_ROLE_TYPE_LABELS,
   type TeamMemberRoleType,
 } from '../constants';
 
@@ -664,6 +665,23 @@ export function getDb(): Database.Database {
     }
     console.error('[SQLite] 模型方案未迁移，原记录已保留，方案只读');
   }
+
+  // 保留存量人员的 role_type 编号，内置角色只补缺失项。
+  dbInstance.exec(`
+    CREATE TABLE IF NOT EXISTS team_roles (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      builtin INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS role_tools (
+      role_id INTEGER NOT NULL REFERENCES team_roles(id),
+      name TEXT NOT NULL,
+      files TEXT NOT NULL,
+      PRIMARY KEY (role_id, name)
+    );
+  `);
+  const seedRole = dbInstance.prepare('INSERT OR IGNORE INTO team_roles (id, name, builtin) VALUES (?, ?, 1)');
+  for (const [id, label] of Object.entries(TEAM_MEMBER_ROLE_TYPE_LABELS)) seedRole.run(Number(id), label);
 
   syncOrcaWhaleSkillTagsOnce(dbInstance);
 

@@ -14,6 +14,7 @@ const { outputFiles } = await build({
     contents: `
       export { runDelegatedTask, writeTaskLog, authoritativeBriefRead, authoritativeBriefWrite } from './executor-agent';
       export { getExecutorOpenAITools, executeToolCall } from '../../tools/executor-registry';
+      export { mcpInventory } from '../../tools/role-mcp';
       export { deliverBriefDiff } from './brief-diff';
       export { buildMainSystemPrompt, buildMainTools, MAIN_TOOLS } from '../main-agent/prompt';
       export { snapshotTarget } from '../../../shared/project-ssh';
@@ -47,6 +48,8 @@ const { outputFiles } = await build({
         export const nonStreamChatNoRetry = (args) => fixture.compress(args);
         export const initAdapterWithFallback = async () => ({adapter:fixture.adapter, protocol:'cc'});
         export const warnCodingPlanMismatch = () => {};
+        export const toolsForExecutor = () => fixture.roleTools ?? [];
+        export const runRoleScript = unused;
         export const getTeamMemberByNickname = nickname => nickname === '小林' ? {nickname,skillTags:[],profession:'审校'} : null;
         export function unused() { throw new Error('unexpected dependency'); }
         function localTool(input,context) {
@@ -61,12 +64,27 @@ const { outputFiles } = await build({
   }],
 });
 const {
-  getExecutorOpenAITools, executeToolCall, deliverBriefDiff, authoritativeBriefRead, authoritativeBriefWrite,
+  getExecutorOpenAITools, executeToolCall, mcpInventory, deliverBriefDiff, authoritativeBriefRead, authoritativeBriefWrite,
   fixture, snapshotTarget, buildMainSystemPrompt, buildMainTools, MAIN_TOOLS, runDelegatedTask, writeTaskLog, readTaskLogBlock, TASK_LOG_FILENAME,
   decideExecutorContextCompression: decide, createExecutorContextCompressionRunner: createRunner,
 } = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
 
 const model = { model: 'test' };
+test('角色 MCP 仅完整工具可见，清单不携带协议和脚本', async () => {
+  const tool = {name:'count',conditions:'统计字符',protocol:{script:'count.py'},scripts:{'count.py':'print(1)'}};
+  const args = JSON.stringify({ operation:'查询协议', args:'--tool count' });
+  assert.equal(mcpInventory([]),'');
+  assert.doesNotMatch(mcpInventory([tool]),/count\.py|print\(1\)/);
+  assert.match(mcpInventory([tool]),/统计字符/);
+  assert.ok(!MAIN_TOOLS.some(t=>t.function.name==='mcp'));
+  assert.deepEqual(getExecutorOpenAITools(['mcp']),[]);
+  assert.equal((await executeToolCall('mcp',args,'a',{roleTools:[]})).result.code,'TOOL_NOT_FOUND');
+  const names=getExecutorOpenAITools(undefined,undefined,true).map(t=>t.function.name);
+  assert.equal(names.indexOf('mcp'),names.indexOf('run_with_python')-1);
+  const context={roleTools:[tool],visionEnabled:false};
+  assert.deepEqual((await executeToolCall('mcp',args,'a',context)).result.data,tool.protocol);
+  assert.equal((await executeToolCall('mcp',args.replace('count','other'),'b',context)).result.success,false);
+});
 test('Git 只在项目执行者提供，主智能体不注册，唯一参数 command', () => {
   assert.ok(!MAIN_TOOLS.some(t => t.function.name === 'git'));
   assert.equal(getExecutorOpenAITools(['git'], {kind:'local'}).length, 0);

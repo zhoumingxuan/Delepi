@@ -25,7 +25,7 @@ export interface ConfigCheckModalProps {
   /** 关闭 Modal 回调 */
   onClose: () => void;
   /** 前往配置回调，传入目标 Tab */
-  onGoToConfig: (tab: 'model' | 'python') => void;
+  onGoToConfig: (tab: 'model') => void;
 }
 
 // ---------------------------------------------------------------------------

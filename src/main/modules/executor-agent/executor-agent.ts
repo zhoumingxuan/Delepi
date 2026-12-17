@@ -60,7 +60,8 @@ import {
   isRecord,
 } from '../../utils/index';
 import { formatCurrentDateTime } from '../../utils/helper';
-import { getTeamMemberByNickname } from '../../db';
+import { getTeamMemberByNickname, toolsForExecutor } from '../../db';
+import { mcpInventory } from '../../tools/role-mcp';
 import { buildExecutorSkillInventorySection, resolveMemberSkillsDir } from '../skill-system/role-skills';
 import {
   resolveExecutorToolProgressDisplayName,
@@ -835,6 +836,7 @@ ${skillTags.map((tag) => `- ${tag}`).join('\n')}
 type MemberInjectionParts = {
   profileText: string;
   skillSectionText: string;
+  roleType?: number | null;
   skillTags: string[];
 };
 
@@ -852,10 +854,12 @@ function buildMemberInjectionText(memberNickname: string): MemberInjectionParts 
   }
 
   let profession = '';
+  let roleType: number | null | undefined;
   let skillTags: string[] = [];
 
   try {
     const member = getTeamMemberByNickname(nickname);
+    roleType = member?.roleType;
     profession = normalizeString(member?.profession);
     skillTags = Array.isArray(member?.skillTags)
       ? member.skillTags.map((tag) => normalizeString(tag)).filter(Boolean)
@@ -865,6 +869,7 @@ function buildMemberInjectionText(memberNickname: string): MemberInjectionParts 
   }
 
   return {
+    roleType,
     profileText: buildMemberProfileSection(nickname, profession),
     skillSectionText: buildMemberSkillPrioritySection(skillTags),
     skillTags,
@@ -918,6 +923,8 @@ export async function runDelegatedTask(
 
   // 人员与技能注入（member_nickname 缺失或为空白 → 两段注入文本均为空串：不注入、不报错、不改走失败路径）
   const memberInjection = buildMemberInjectionText(parsedInput.memberNickname);
+  const roleTools = toolsForExecutor(memberInjection.roleType);
+  const hasMcp = roleTools.length > 0;
   // 人员专属技能库注入：技能目录绝对路径（规则章节消费）+ 技能清单章节（系统提示词消费）；
   // 读取失败按空清单降级，绝不阻断委派任务（role-skills 层内部已 try/catch）。
   const memberRoleSkillsInjection = await buildExecutorSkillInventorySection(
@@ -933,6 +940,7 @@ export async function runDelegatedTask(
     jobList,
     // 人员专属技能库定位键：技能查询工具仅从上下文读取人员昵称，模型无法跨人员读取
     memberNickname: parsedInput.memberNickname,
+    roleTools,
     // 最终输出目录：权威简报写入/读取工具据此定位 task_temp_* 目录与 report.md / report.id
     finalOutputDir: options.finalOutputDir,
   };
@@ -946,8 +954,8 @@ export async function runDelegatedTask(
   const delegatedExecutorTools = getExecutorOpenAITools(
     options.runtimeSettingsSnapshot.visionEnabled
       ? undefined
-      : getDefaultEnabledExecutorToolNames().filter((name) => name !== 'inspect_media'),
-    executionTarget,
+      : getDefaultEnabledExecutorToolNames(hasMcp).filter((name) => name !== 'inspect_media'),
+    executionTarget, hasMcp,
   );
 
 // 构建消息
@@ -979,6 +987,7 @@ export async function runDelegatedTask(
         currentPid: process.pid,
         memberProfileText: memberInjection.profileText,
         memberSkillSectionText: memberInjection.skillSectionText,
+        mcpSection: mcpInventory(roleTools),
       }),
     },
     {

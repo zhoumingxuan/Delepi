@@ -45,7 +45,7 @@ export function useSettings() {
     // - conversationId：发起编辑的会话 id（主进程按该会话已落库的绑定方案定位写入目标）；
     // - profileId：保存发起时的上下文方案身份（ConfigDrawer displayProfileId），主进程按该 id
     //   直接定位目标方案写入，不读到达时刻可变状态——迟到的保存天然写回发起时的上下文方案；
-    // 缺省（如 OtherSettingsTab/PythonEnvTab 等无会话上下文调用方）时不携带，主进程回落旧行为。
+    // 缺省（如 OtherSettingsTab 等无会话上下文调用方）时不携带，主进程回落旧行为。
     async (
       key: keyof AppSettings,
       value: unknown,

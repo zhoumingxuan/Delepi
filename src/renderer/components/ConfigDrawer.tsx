@@ -1,6 +1,6 @@
 /**
  * ConfigDrawer 配置抽屉组件
- * 配置项：API/模型/视觉识别 + Python 环境（双 Tab 布局）
+ * 配置模型、人员、角色工具和记忆
  * 客户端单主题：antd v6 ConfigProvider 默认值
  */
 
@@ -47,7 +47,7 @@ import {
 } from '@ant-design/icons';
 import type { AppSettings, ModelProfile, CustomSkillTag } from '@shared/types/config';
 import { EMPTY_MODEL_SLOT_VALUES, MODEL_SLOT_CONFIG_KEYS, PROTOCOL_CONFIG_KEYS, resolveModelProtocolValue } from '@shared/constants';
-import { PythonEnvTab } from './PythonEnvTab';
+import { RoleManagementTab } from './RoleManagementTab';
 import { ModelProfileBar, type ModelSection } from './ModelProfileBar';
 import { useModelFieldSave } from '../hooks/useModelFieldSave';
 import { TeamManagementTab } from './TeamManagementTab';
@@ -1516,11 +1516,6 @@ export const ConfigDrawer = memo(function ConfigDrawer({
               ),
             },
             {
-              key: "python",
-              label: "Python 环境",
-              children: <PythonEnvTab />,
-            },
-            {
               key: "other",
               label: "其他设置",
               children: <OtherSettingsTab />,
@@ -1528,7 +1523,12 @@ export const ConfigDrawer = memo(function ConfigDrawer({
             {
               key: "team",
               label: "人员与技能",
-              children: <TeamManagementTab />,
+              children: <TeamManagementTab active={open && activeKey === 'team'} />,
+            },
+            {
+              key: "roles",
+              label: "角色管理",
+              children: <RoleManagementTab active={open && activeKey === 'roles'} />,
             },
             {
               key: "memory",

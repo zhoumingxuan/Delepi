@@ -31,7 +31,7 @@ import { PaneDivider } from './PaneDivider';
 import { useProjects } from '../hooks/useProjects';
 import '../styles/workspace.css';
 import { ConfigDrawer } from './ConfigDrawer';
-import { Sidebar } from './Sidebar';
+import { Sidebar, type SettingsTab } from './Sidebar';
 import { SenderBox, type DraftActions } from './SenderBox';
 import { useExecutionTarget } from '../hooks/useExecutionTarget';
 import { isAbsoluteDirectory, type ExecutionTarget } from '@shared/project-ssh';
@@ -221,7 +221,7 @@ export function ChatShell() {
   const previousDraft = useRef({ draftKey, conversationId });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [configDrawerActiveTab, setConfigDrawerActiveTab] = useState<'model' | 'python' | 'other' | 'team' | 'memory'>('model');
+  const [configDrawerActiveTab, setConfigDrawerActiveTab] = useState<SettingsTab>('model');
 const [showConfigCheckModal, setShowConfigCheckModal] = useState(false);
 const [configCheckMissingItems, setConfigCheckMissingItems] = useState<ConfigMissingItem[]>([]);
 const [cleanupOpen, setCleanupOpen] = useState(false);
@@ -233,7 +233,7 @@ const [cleanupOpen, setCleanupOpen] = useState(false);
   const profileChoiceResolverRef = useRef<((profileId: string | null) => void) | null>(null);
 
 
-const { check } = useConfigReadiness({ config });
+const { check } = useConfigReadiness();
 
   // ============================================================
   // 会话模型配置就绪视图（config:conversation-readiness）
@@ -383,12 +383,12 @@ const { check } = useConfigReadiness({ config });
   // ============================================================
   const handleCloseConfigDrawer = useCallback(() => setSettingsOpen(false), []);
   const handleConfigDrawerTabChange = useCallback(
-    (tab: string) => setConfigDrawerActiveTab(tab as 'model' | 'python' | 'other' | 'team' | 'memory'),
+    (tab: string) => setConfigDrawerActiveTab(tab as SettingsTab),
     [],
   );
   const handleCloseConfigCheckModal = useCallback(() => setShowConfigCheckModal(false), []);
   const handleGoToConfig = useCallback((tab: string) => {
-    setConfigDrawerActiveTab(tab as 'model' | 'python' | 'other' | 'team' | 'memory');
+    setConfigDrawerActiveTab(tab as SettingsTab);
     setSettingsOpen(true);
   }, []);
 

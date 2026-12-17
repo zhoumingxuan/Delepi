@@ -45,6 +45,7 @@ export function buildExecutorSystemPrompt(options: {
   memberProfileText: string;
   /** 可优先使用的技能章节文本（落在「# 角色定义」章节之后；插槽无条件保留） */
   memberSkillSectionText: string;
+  mcpSection?: string;
 }): string {
   const pathNote = localPathNote(options.executionTarget);
   const projectDir = projectDirectory(options.executionTarget);
@@ -347,6 +348,8 @@ O --> END[结束]
   - errors  string[]类型  必填。当前任务失败时记录阻断原因、失败动作、完整错误信息和未完成关键点；当前任务成功时为空数组。
   - report_id  string类型  必填，非空，必须与读取【权威简报】时获取的 report_id 一致（即 report.id 文件内容中的 GUID）。
 \`\`\`
+
+${options.mcpSection ?? ''}
 `.trim();
 
 }

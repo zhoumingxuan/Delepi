@@ -2,40 +2,24 @@
  * useConfigReadiness — 配置就绪检查 Hook
  *
  * 功能：
- * - 接收全局 config（只消费非模型槽位键：Python 环境等全局项）
  * - 返回 check(conversationReadiness)：入参为「本次发送将使用的会话模型配置就绪视图」，
  *   该视图由主进程按会话已落库的绑定方案解析（与 chat:send 运行期取值同一函数）
  * - check() 依次检查：
  *   1. 主智能体模型配置 3 项：baseUrl / apiKey / modelName 均非空
  *      （来源=会话绑定方案；无方案 = 三项全缺，调用方显式失败）
  *      文案与处置入口由主进程 reason 派生：本对话尚未选择方案 ≠ 没有任何方案 ≠ 三要素未填写
- *   2. Python 环境：customPythonPath 非空（自定义模式，全局语义）
  * - 返回 ConfigReadinessResult { isReady, missingItems }
  */
 
-import { useCallback, useMemo } from 'react';
+import { useCallback } from 'react';
 import type {
-  AppSettings,
   ConfigMissingItem,
   ConfigReadinessResult,
   ConversationModelReadiness,
   MainModelMissingKey,
 } from '@shared/types/config';
 
-// ---------------------------------------------------------------------------
-// Hook 参数
-// ---------------------------------------------------------------------------
-
-export interface UseConfigReadinessParams {
-  /** 全局配置：仅消费非模型槽位键（Python 环境） */
-  config: AppSettings | null;
-}
-
-// ---------------------------------------------------------------------------
-// Hook 实现
-// ---------------------------------------------------------------------------
-
-export function useConfigReadiness({ config }: UseConfigReadinessParams) {
+export function useConfigReadiness() {
   /**
    * 就绪检查：大模型三要素只认「会话绑定方案的解析结果」，
    * 不读全局运行时 15 键（全局键仅是全局激活方案的投影，会话绑定方案非激活时必然误判）。
@@ -81,26 +65,11 @@ export function useConfigReadiness({ config }: UseConfigReadinessParams) {
       });
     }
 
-    // --- 2. Python 环境检查（全局语义，保持原口径） ---
-    const useBuiltin = config?.useBuiltinPython ?? true;
-
-    if (!useBuiltin) {
-      // 自定义模式：检查 customPythonPath 是否非空
-      if (!config?.customPythonPath?.trim()) {
-        missingItems.push({
-          type: 'python_config',
-          label: 'Python 环境',
-          targetTab: 'python',
-          detail: ['自定义 Python 路径未设置，请选择或输入 Python 解释器路径'],
-        });
-      }
-    }
-
     return {
       isReady: missingItems.length === 0,
       missingItems,
     };
-  }, [config]);
+  }, []);
 
   return { check };
 }

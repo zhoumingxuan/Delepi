@@ -36,6 +36,7 @@ export interface ToolRuntimeContext {
   watchCommandContext?: WatchCommandContext;
   /** 当前执行人员昵称（委派组装期由 runDelegatedTask 注入；技能查询工具据此定位人员专属技能库） */
   memberNickname?: string;
+  roleTools?: import('@shared/role-tools').RoleTool[];
 }
 
 export function normalizeOptionalString(value: unknown): string | undefined {

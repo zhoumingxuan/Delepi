@@ -10,4 +10,5 @@ export * from './repositories/message.repo';
 export * from './repositories/context-compression.repo';
 export * from './repositories/runtime-state.repo';
 export * from './repositories/team-member.repo';
+export * from './repositories/team-role.repo';
 export * from './repositories/memory.repo';

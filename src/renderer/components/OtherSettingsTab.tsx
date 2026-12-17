@@ -1,7 +1,7 @@
 /**
  * OtherSettingsTab — 其他设置（值守模式）Tab 组件（开关真实启停）
  *
- * 功能（具名导出函数组件 + useSettings() 读写 + AntApp.useApp() 反馈，结构同 PythonEnvTab.tsx）：
+ * 功能（具名导出函数组件 + useSettings() 读写 + AntApp.useApp() 反馈）：
  * - 值守模式总开关：真实启停（调 watch:start / watch:stop）；开启前本地校验邮箱/授权码，
  *   主进程执行 IMAP/SMTP 真实自检；含"自检中 / 运行中 / 已停止"状态反馈与开启失败错误提示
  * - 运行状态区：每 5 秒递归 setTimeout 轮询 watch:status，展示状态、增量游标、本次运行已处理封数

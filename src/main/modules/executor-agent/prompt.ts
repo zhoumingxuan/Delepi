@@ -1,3 +1,4 @@
+import { mcpTool } from '../../tools/role-mcp';
 import { runWithPython } from '@/main/tools/run-with-python';
 import { runShell } from '@/main/tools/run-shell';
 import { readFileTool } from '@/main/tools/read-file';
@@ -404,6 +405,7 @@ export const EXECUTOR_TOOLS = {
         },
         execute: fsAppendText,
     },
+    mcp: mcpTool,
     run_with_python: {
         config: {
             name: 'run_with_python',

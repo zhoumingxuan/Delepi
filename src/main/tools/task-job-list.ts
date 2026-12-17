@@ -13,7 +13,7 @@
 import type { ChildProcess } from 'node:child_process';
 
 /** 产生台账条目的工具 */
-export type TaskProcessTool = 'run_shell' | 'run_with_python';
+export type TaskProcessTool = 'run_shell' | 'run_with_python' | 'mcp';
 
 /** 条目生命周期状态：仅 running 可变，其余状态一律幂等跳过 */
 export type TaskProcessStatus = 'running' | 'exited' | 'reaped' | 'reap_failed';

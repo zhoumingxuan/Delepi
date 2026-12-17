@@ -9,6 +9,7 @@ import { COMMON_WORKFLOW_PROMPT } from './workflow-prompt';
 import { isWatchRuntimeRunning } from '../watch/watch-runtime-flag';
 import { ACTIVE_MEMORY_LIMIT, listActiveMemories, listEnabledTeamMembers } from '../../db';
 import {
+  buildMainMemoryDeleteTool,
   buildMainMemoryQueryTool,
   buildMainMemoryRecordTool,
   toMemoryDisplayItem,
@@ -269,6 +270,7 @@ export function buildMainTools(target: ExecutionTarget = localTarget) {
     },
     buildMainMemoryRecordTool(),
     buildMainMemoryQueryTool(),
+    buildMainMemoryDeleteTool(),
   ];
 // 仅值守运行中（isWatchRuntimeRunning）send_email 进入主智能体工具清单
   // ——判定源与执行层拦截（send-email.ts 入口）完全同源；watch:start/stop 与运行期回落关闭经

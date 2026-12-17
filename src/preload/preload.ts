@@ -95,6 +95,7 @@ const electronAPI = {
     /** 保存内置技能模板覆写（content=null 恢复默认内容并删除覆写文件） */
     saveBuiltinOverride: (params: unknown) => ipcRenderer.invoke(IPC_SKILLS.SAVE_BUILTIN_OVERRIDE, params),
   },
+  roles: (request: import('@shared/role-tools').RoleAction) => ipcRenderer.invoke(IPC_TEAM.ROLES, request),
   team: {
     /** 人员列表（按人员昵称或职业关键字过滤；含禁用成员；渲染→主，invoke） */
     list: (params?: { keyword?: string }) => ipcRenderer.invoke(IPC_TEAM.LIST, params),

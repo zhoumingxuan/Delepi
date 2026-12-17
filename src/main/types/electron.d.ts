@@ -6,6 +6,7 @@
 
 /** 通过 contextBridge 暴露给渲染进程的 API */
 export interface ElectronAPI {
+  roles: import('@shared/role-tools').RoleApi;
   chat: {
     send: (params: import('./ipc').ChatSendParams) => Promise<import('./ipc').ChatSendResult>;
     abort: (conversationId: string) => void;

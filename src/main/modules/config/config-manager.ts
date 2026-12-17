@@ -64,6 +64,8 @@ export class ConfigManager {
     const rows = listSettings();
     const saved: Partial<AppSettings> = {};
     for (const [key, value] of Object.entries(rows)) {
+      // 环境选择已下线，旧配置保留在库中，运行时沿用内置默认值。
+      if (key === 'useBuiltinPython' || key === 'customPythonPath') continue;
       if (key in DEFAULT_APP_SETTINGS) {
         (saved as Record<string, unknown>)[key] = value;
       }

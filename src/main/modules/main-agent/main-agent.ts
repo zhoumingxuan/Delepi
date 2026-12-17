@@ -35,6 +35,7 @@ import type { ExecutionTarget } from '../../../shared/project-ssh';
 import { buildMainSystemPrompt, buildMainTools, MAIN_TOOLS, MAIN_SEND_EMAIL_TOOL_NAME } from './prompt';
 import {
   executeMemoryTool,
+  MAIN_MEMORY_DELETE_TOOL_NAME,
   MAIN_MEMORY_QUERY_TOOL_NAME,
   MAIN_MEMORY_RECORD_TOOL_NAME,
 } from './memory-tools';
@@ -1548,7 +1549,8 @@ export async function runMainAgent(
         };
       } else if (
         toolCall.function.name === MAIN_MEMORY_RECORD_TOOL_NAME ||
-        toolCall.function.name === MAIN_MEMORY_QUERY_TOOL_NAME
+        toolCall.function.name === MAIN_MEMORY_QUERY_TOOL_NAME ||
+        toolCall.function.name === MAIN_MEMORY_DELETE_TOOL_NAME
       ) {
        
         const memoryToolResult = executeMemoryTool(toolCall.function.name, toolCall.function.arguments);

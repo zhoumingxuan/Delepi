@@ -1,12 +1,4 @@
 import { getDb } from '../sqlite-adapter';
-import { TEAM_MEMBER_ROLE_TYPE_LABELS, type TeamMemberRoleType } from '../../constants';
-
-/** role_type（int 枚举）→ 中文角色文字；NULL 或枚举外取值输出空串 */
-function toRoleLabel(roleType: number | null): string {
-  if (roleType === null) return '';
-  return TEAM_MEMBER_ROLE_TYPE_LABELS[roleType as TeamMemberRoleType] ?? '';
-}
-
 const PROFESSION_FALLBACK_TEXT = '（未知，默认根据识别的【专业领域】，自适应切换）';
 
 /** 可委派成员清单（仅启用成员，status 为 NULL 视同启用） */
@@ -19,20 +11,20 @@ export function listEnabledTeamMembers(): Array<{
 }> {
   const db = getDb();
   const rows = db.prepare(`
-    SELECT nickname, role_type, profession, duty, is_multi_task_parallel
+    SELECT nickname, (SELECT name FROM team_roles WHERE id = role_type) AS role_label, profession, duty, is_multi_task_parallel
     FROM team_members
     WHERE status = 1 OR status IS NULL
     ORDER BY created_at ASC, nickname ASC
   `).all() as Array<{
     nickname: string | null;
-    role_type: number | null;
+    role_label: string | null;
     profession: string | null;
     duty: string | null;
     is_multi_task_parallel: number | null;
   }>;
   return rows.map((row) => ({
     '人员昵称': row.nickname,
-    '角色类型': toRoleLabel(row.role_type),
+    '角色类型': row.role_label ?? '',
     '职业': row.profession && row.profession.trim().length > 0 ? row.profession : PROFESSION_FALLBACK_TEXT,
     '职责': row.duty,
     '是否支持多任务并行': row.is_multi_task_parallel === 1,
@@ -41,7 +33,6 @@ export function listEnabledTeamMembers(): Array<{
 
 // ============================================================
 // 人员管理（team_members + team_member_skills 读写）
-// 本段为新增：上方既有 listEnabledTeamMembers()/toRoleLabel()/PROFESSION_FALLBACK_TEXT 零改动。
 // - 昵称唯一：应用层事务内 SELECT 查重（表本身无主键/无索引/无 UNIQUE，禁止新增任何约束）
 // - 多语句写入：全部包在 db.transaction 内，保证人员行与技能标签行的原子性
 // - updated_at：SQLite 不自动更新，修改时显式写 datetime('now','localtime')
@@ -58,11 +49,6 @@ const MAX_TEAM_MEMBER_SKILL_TAG_LENGTH = 64;
 /** 单个人员可绑定的基础技能标签数量上限 */
 const MAX_TEAM_MEMBER_SKILL_TAG_COUNT = 20;
 
-/** 合法角色类型集合（键集与 TEAM_MEMBER_ROLE_TYPE_LABELS 同源，不复制字面量） */
-const TEAM_MEMBER_ROLE_TYPE_SET: ReadonlySet<number> = new Set<number>(
-  Object.keys(TEAM_MEMBER_ROLE_TYPE_LABELS).map((key) => Number(key)),
-);
-
 /** 数据库句柄类型（取自 getDb 返回值，避免额外 import better-sqlite3） */
 type SqliteDatabase = ReturnType<typeof getDb>;
 
@@ -71,6 +57,7 @@ interface TeamMemberRow {
   row_id: number;
   nickname: string | null;
   role_type: number | null;
+  role_label: string | null;
   profession: string | null;
   duty: string | null;
   is_multi_task_parallel: number | null;
@@ -127,11 +114,10 @@ function normalizeNickname(value: unknown): string {
   return nickname;
 }
 
-/** 角色类型校验（仅允许 TEAM_MEMBER_ROLE_TYPE_LABELS 的键） */
 function normalizeRoleType(value: unknown): number {
   const roleType = typeof value === 'number' ? value : Number(value);
-  if (!Number.isInteger(roleType) || !TEAM_MEMBER_ROLE_TYPE_SET.has(roleType)) {
-    throw new Error('角色类型取值非法：仅支持 1=执行者、2=审核者、3=研究者、4=实验员、5=设计师');
+  if (!Number.isInteger(roleType) || !getDb().prepare('SELECT 1 FROM team_roles WHERE id = ?').get(roleType)) {
+    throw new Error('角色已不存在，请重新选择');
   }
   return roleType;
 }
@@ -214,7 +200,7 @@ function toTeamMemberListItem(row: TeamMemberRow, skillTags: string[]): TeamMemb
     rowId: row.row_id,
     nickname: typeof row.nickname === 'string' ? row.nickname : '',
     roleType: row.role_type,
-    roleLabel: toRoleLabel(row.role_type),
+    roleLabel: row.role_label ?? '',
     profession: typeof row.profession === 'string' ? row.profession : '',
     duty: typeof row.duty === 'string' ? row.duty : '',
     isMultiTaskParallel: row.is_multi_task_parallel === 1,
@@ -243,7 +229,7 @@ export function listTeamMembers(keyword?: string): TeamMemberListItem[] {
     : [];
 
   const rows = db.prepare(`
-    SELECT rowid AS row_id, nickname, role_type, profession, duty, is_multi_task_parallel, status, created_at, updated_at
+    SELECT rowid AS row_id, nickname, role_type, (SELECT name FROM team_roles WHERE id = role_type) AS role_label, profession, duty, is_multi_task_parallel, status, created_at, updated_at
     FROM team_members
     ${whereSql}
     ORDER BY created_at ASC, rowid ASC
@@ -283,7 +269,7 @@ export function getTeamMemberByNickname(nickname: string): TeamMemberListItem | 
     return null;
   }
   const row = db.prepare(`
-    SELECT rowid AS row_id, nickname, role_type, profession, duty, is_multi_task_parallel, status, created_at, updated_at
+    SELECT rowid AS row_id, nickname, role_type, (SELECT name FROM team_roles WHERE id = role_type) AS role_label, profession, duty, is_multi_task_parallel, status, created_at, updated_at
     FROM team_members
     WHERE nickname = ?
     ORDER BY rowid ASC

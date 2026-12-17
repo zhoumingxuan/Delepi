@@ -31,6 +31,7 @@ import {
 } from 'antd';
 
 import { PlusOutlined } from '@ant-design/icons';
+import type { TeamRole } from '@shared/role-tools';
 
 /** 人员列表项（字段与主进程 TeamMemberListItem 一一对应） */
 interface TeamMemberListItem {
@@ -84,15 +85,6 @@ interface TeamApi {
   listMemberSkills: (nickname: string) => Promise<{ skills: MemberRoleSkillItem[] }>;
 }
 
-/** 角色类型选项（文案与主进程 TEAM_MEMBER_ROLE_TYPE_LABELS 同源：1=执行者/2=审核者/3=研究者/4=实验员/5=设计师） */
-const ROLE_TYPE_OPTIONS: Array<{ value: number; label: string }> = [
-  { value: 1, label: '执行者' },
-  { value: 2, label: '审核者' },
-  { value: 3, label: '研究者' },
-  { value: 4, label: '实验员' },
-  { value: 5, label: '设计师' },
-];
-
 /** 单个人员可绑定的基础技能标签数量上限（与主进程 MAX_TEAM_MEMBER_SKILL_TAG_COUNT 一致） */
 const MAX_SKILL_TAG_COUNT = 20;
 
@@ -106,7 +98,8 @@ function toReadableError(error: unknown, fallback: string): string {
   return stripped || fallback;
 }
 
-export function TeamManagementTab(): ReactElement {
+export function TeamManagementTab({ active }: { active: boolean }): ReactElement {
+  const [roles, setRoles] = useState<TeamRole[]>([]);
   const { token } = theme.useToken();
   const { message: antdMessage, modal: antdModal } = AntApp.useApp();
   const [query, setQuery] = useState('');
@@ -178,10 +171,15 @@ export function TeamManagementTab(): ReactElement {
     void loadSkillTags();
   }, [loadSkillTags]);
 
-  // 挂载即拉取人员列表（无关键字过滤，一次性取全量）
   useEffect(() => {
+    if (!active) return;
     void loadMembers();
-  }, [loadMembers]);
+    let current = true;
+    window.electronAPI.roles({ action: 'list' }).then(result => {
+      if (current) setRoles(result.roles);
+    }).catch(error => { if (current) antdMessage.error(toReadableError(error, '加载角色失败')); });
+    return () => { current = false; };
+  }, [active, loadMembers, antdMessage]);
 
   const resetForm = useCallback(() => {
     setEditingNickname(null);
@@ -475,7 +473,12 @@ export function TeamManagementTab(): ReactElement {
             <Select
               value={formRoleType}
               onChange={(value: number) => setFormRoleType(value)}
-              options={ROLE_TYPE_OPTIONS}
+              aria-label="角色类型"
+              options={roles.map(role => ({ value: role.id, label: role.name, count: role.toolCount }))}
+              optionRender={({ data }) => <Flex justify="space-between" gap={8}>
+                <span>{data.label}</span>
+                {!!data.count && <Typography.Text type="secondary">{data.count} 个 MCP 工具</Typography.Text>}
+              </Flex>}
               style={{ width: '100%' }}
             />
           </Flex>

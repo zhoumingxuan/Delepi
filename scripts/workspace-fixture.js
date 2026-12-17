@@ -141,6 +141,7 @@ window.electronAPI={
   saveProfile:async p=>{profiles.push({id:'3',name:p.name});return profileList()},
   deleteProfile:async p=>{profiles.splice(profiles.findIndex(x=>x.id===p.id),1);if(active===p.id)active='';return profileList()}
  },
+ roles:async()=>({roles:[{id:1,name:'执行者',members:[member.nickname],builtin:true,toolCount:0}],selected:1,tools:[]}),
  team:{list:async()=>({members:[member]}),listSkillTags:async()=>({tags:['核对金额']}),listMemberSkills:async()=>({skills:[]}),
    update:async p=>{events.push({member:p});Object.assign(member,p);return {member}}},
  executor:{onRecordSignal:fn=>{window.signal=fn;return ()=>{}},getTaskRecord:async p=>records[p.delegateCallId],
