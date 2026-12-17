@@ -48,6 +48,8 @@ import {
 import type { AppSettings, ModelProfile, CustomSkillTag } from '@shared/types/config';
 import { EMPTY_MODEL_SLOT_VALUES, MODEL_SLOT_CONFIG_KEYS, PROTOCOL_CONFIG_KEYS, resolveModelProtocolValue } from '@shared/constants';
 import { PythonEnvTab } from './PythonEnvTab';
+import { ModelProfileBar, type ModelSection } from './ModelProfileBar';
+import { useModelFieldSave } from '../hooks/useModelFieldSave';
 import { TeamManagementTab } from './TeamManagementTab';
 import { MemoryManagementTab } from './MemoryManagementTab';
 import { OtherSettingsTab } from './OtherSettingsTab';
@@ -279,7 +281,7 @@ function ApiKeyPassword(props: ComponentProps<typeof Input.Password>) {
 }
 
 /** 方案下拉内的「新建方案」入口值（选中即弹新建弹窗，不参与切换） */
-const PROFILE_CREATE_OPTION_VALUE = '__create_profile__';
+
 
 /** 三块模型配置的空态表单值（13 个可空键取空值；协议两键清空为 undefined = 无方案空态，方案存在时归一为 'cc'） */
 const EMPTY_SLOT_FORM_VALUES: Record<string, unknown> = {
@@ -362,9 +364,7 @@ export const ConfigDrawer = memo(function ConfigDrawer({
 
   const calcDrawerWidth = useCallback(() => {
     const w = window.innerWidth;
-    if (w >= 1200) return Math.min(700, Math.round(w * 0.38));
-    if (w >= 900) return Math.round(w * 0.45);
-    return Math.max(320, Math.round(w * 0.8));
+    return Math.min(w, Math.max(660, Math.min(840, Math.round(w * 0.56))));
   }, []);
 
   const [drawerWidth, setDrawerWidth] = useState(calcDrawerWidth);
@@ -415,7 +415,10 @@ export const ConfigDrawer = memo(function ConfigDrawer({
   const [profileCreateModalOpen, setProfileCreateModalOpen] = useState(false);
   const [profileCreateNameInput, setProfileCreateNameInput] = useState('');
   const [profileActionLoading, setProfileActionLoading] = useState(false);
-  const profilesApiMissingRef = useRef(false);
+  const [section, setSection] = useState<ModelSection>('main');
+  const [listing, setListing] = useState(true);
+  const [listFailed, setListFailed] = useState(false);
+  const listVersion = useRef(0);
 
   /**
    * 该对话已落库的方案绑定 id（唯一来源 = config:profiles-list 直读 conversations.model_profile_id 的
@@ -475,12 +478,7 @@ export const ConfigDrawer = memo(function ConfigDrawer({
     || !displayConfig.visionLlmApiKey
     || !displayConfig.visionLlmModel;
 
-  /** 清空三块模型配置（规格3 的第一步；协议两键清为 undefined → 下拉显示「未选择」） */
-  const clearModelSlots = useCallback(() => {
-    form.setFieldsValue(EMPTY_SLOT_FORM_VALUES);
-  }, [form]);
-
-  /** 以「空态 + 目标方案槽位值」重放表单（resetFields 清 touched 后重放，避免旧方案编辑残留） */
+  /** 切换后统一刷新三组字段，防止沿用上一方案的表单值。 */
   const replayModelSlots = useCallback((values: Partial<AppSettings> | null) => {
     form.resetFields();
     form.setFieldsValue(EMPTY_SLOT_FORM_VALUES);
@@ -489,61 +487,38 @@ export const ConfigDrawer = memo(function ConfigDrawer({
     }
   }, [form]);
 
-  const handleSave = useCallback(
-    async (key: keyof AppSettings) => {
-      try {
-        const value = form.getFieldValue(key);
-        // 同值跳过：比较基准为合成显示值（= 当前选中方案的槽位值），消除失焦/焦点
-        // 交互类噪声写库（如 ApiKeyPassword 点眼睛经 rAF 聚焦再失焦产生的同值 onBlur）。
-        if (value === displayConfig[key]) return;
-        // 写入目标随数据携带：第 4 参 = 保存发起时的「当前选中方案」（displayProfileId），
-        // 主进程按载荷定位写入、不读到达时刻可变状态——迟到的保存写回发起时上下文方案；
-        // 无方案（''）时主进程直接拒绝写入（ERR_NO_MODEL_PROFILE）
-        await onSave(key, value, conversationId, displayProfileId);
-      } catch (err) {
-        antdMessage.error('保存失败');
-      }
-    },
-    [form, onSave, antdMessage, displayConfig, conversationId, displayProfileId],
-  );
+  const { save: handleSave, saving, pending } = useModelFieldSave({
+    form, profileId: selectedProfile?.id ?? '', conversationId, onSave, setProfiles, displayConfig,
+  });
+  const busy = configLoading || profileActionLoading || listing;
+  const fieldsDisabled = busy || noProfile || listFailed;
 
   const loadProfiles = useCallback(async () => {
-    if (!profilesApi) {
-      if (!profilesApiMissingRef.current) {
-        profilesApiMissingRef.current = true;
-      }
-      return;
-    }
+    const version = ++listVersion.current;
+    setListing(true);
     try {
-      // 带 conversationId → 主进程额外返回该会话的绑定视图（只读，不写库）
-      const result = await profilesApi.listProfiles(
-        conversationId ? { conversationId } : undefined,
-      );
-      setProfiles(result?.profiles ?? []);
-      setActiveProfileId(result?.activeProfileId ?? '');
-      if (result) {
-        // 绑定态只认权威字段（主进程直读 conversations.model_profile_id 的原值）
-        setConversationBoundProfileId(conversationId ? result.conversationBoundProfileId : '');
-      }
-      // 返回本次拉取结果：供删除/切换刷新链在 await 后直接取「最新列表+绑定视图」定位新上下文方案
+      await pending.current;
+      if (!profilesApi) throw new Error();
+      const result = await profilesApi.listProfiles(conversationId ? { conversationId } : undefined);
+      if (version !== listVersion.current) return null;
+      setProfiles(result.profiles ?? []);
+      setActiveProfileId(result.activeProfileId ?? '');
+      setConversationBoundProfileId(conversationId ? result.conversationBoundProfileId ?? '' : '');
+      setListFailed(false);
       return result;
     } catch {
-      antdMessage.error('加载配置方案失败');
+      if (version === listVersion.current) setListFailed(true);
       return null;
+    } finally {
+      if (version === listVersion.current) setListing(false);
     }
-  }, [profilesApi, antdMessage, conversationId]);
+  }, [profilesApi, conversationId, pending]);
 
-  // 抽屉打开时拉取一次方案列表（activeProfileId 以主进程为权威；对话切换后重新拉取绑定视图）
   useEffect(() => {
-    if (open) {
-      void loadProfiles();
-    }
+    if (open) void loadProfiles();
+    return () => { listVersion.current++; };
   }, [open, loadProfiles]);
 
-// 打开配置抽屉时，以最新显示配置全量刷新表单。
-  // antd Form initialValues 仅在首次挂载时生效一次，且 Drawer 未配置 destroyOnClose（Form store 跨打开保留），
-// 若不显式 setFieldsValue，打开配置页后表单将显示过期/残留值。
-  // 填充源 = 合成显示值 displayConfig（槽位键只取当前选中方案，见其定义处的说明）。
   const latestConfigRef = useRef(displayConfig);
   latestConfigRef.current = displayConfig;
   useEffect(() => {
@@ -596,63 +571,31 @@ export const ConfigDrawer = memo(function ConfigDrawer({
    */
   const handleSwitchProfile = useCallback(
     async (id: string) => {
-      if (!profilesApi || !id) return;
+      if (!profilesApi || !id || profileActionLoading || id === selectedProfile?.id) return;
       setProfileActionLoading(true);
-      // ① 先清空（发起切换的第一动作）
-      clearModelSlots();
-      let filled: Partial<AppSettings> | null = null;
       try {
-        // ② 读取：带 conversationId → 主进程只改该会话绑定并落库；列表态 → 设定全局选中方案
-        const result = await profilesApi.switchProfile(
-          conversationId ? { id, conversationId } : { id },
-        );
-        setActiveProfileId(result?.activeProfileId ?? '');
-        if (conversationId && result && typeof result.conversationProfileId === 'string') {
-          // 绑定已由主进程落库并校验（changes>0）：立即用返回值作为界面选中态，
-          // 不再等下一次 listProfiles——否则切换成功后界面仍停留在切换前的「无方案」判定
-          setConversationBoundProfileId(result.conversationProfileId);
-        }
-        if (!conversationId) {
-          // 列表态：选中方案写的是全局 15 键，刷新全局 config 后再以最新方案记录回填
-          await onReload();
-        }
-        const freshList = await loadProfiles();
-        if (conversationId) {
-          // ③ 填写：只认主进程返回的目标方案槽位值；无返回值 = 读取失败/为空 → 保持空态
-          filled = result?.resolvedSettings ? { ...result.resolvedSettings } : null;
-        } else {
-          const freshProfile = (freshList?.profiles ?? []).find((item) => item.id === id);
-          filled = freshProfile ? pickSlotValues(freshProfile) : null;
-        }
-        if (filled) {
-          form.setFieldsValue(filled);
-        }
-        antdMessage.success(
-          conversationId
-            ? `已切换到方案「${result?.profileName ?? ''}」，并绑定到当前对话`
-            : `已切换到方案「${result?.profileName ?? ''}」`,
-        );
-        // ④ 刷新绑定视图后重放（resetFields 清 touched → 空态 → 目标方案值）
-        replayModelSlots(filled);
-        // ⑤ 通知外层：绑定已变 → 重新拉取 config:conversation-readiness（发送前置与关闭守卫同刻复活）
-        if (conversationId && onProfileBindingChanged) {
-          onProfileBindingChanged();
-        }
-      } catch (err) {
-        // 切换失败：三块配置保持空态（已在①清空），并重新拉取真实绑定，避免界面停留在错误状态
-        antdMessage.error(
-          err instanceof Error ? err.message : '切换方案失败：三块模型配置已清空，请重试',
-        );
-        await loadProfiles();
-        replayModelSlots(null);
+        await pending.current;
+        await profilesApi.switchProfile(conversationId ? { id, conversationId } : { id });
+        if (!conversationId) await onReload();
+        setSection('main');
+      } catch {
+        antdMessage.error('切换失败，请核对当前方案');
       } finally {
+        // 即使切换失败也重新读取真实绑定，不能用空表单覆盖原方案。
+        const list = await loadProfiles();
+        if (list) {
+          const selected = conversationId ? list.conversationBoundProfileId : list.activeProfileId;
+          const profile = list.profiles.find(item => item.id === selected);
+          replayModelSlots(profile ? pickSlotValues(profile) : null);
+        }
+        onProfileBindingChanged?.();
         setProfileActionLoading(false);
       }
     },
-    [profilesApi, form, antdMessage, onReload, loadProfiles, conversationId, clearModelSlots, replayModelSlots, onProfileBindingChanged],
+    [profilesApi, profileActionLoading, selectedProfile, pending, conversationId, onReload, antdMessage,
+      loadProfiles, replayModelSlots, onProfileBindingChanged],
   );
 
-  // 新建方案名重名实时校验：弹窗内即时提示 + 提交时 handler 内同步拦截，双保险防 profiles-save 同名覆盖
   const profileCreateNameTrimmed = profileCreateNameInput.trim();
   const profileCreateNameDuplicate =
     profileCreateNameTrimmed !== '' &&
@@ -679,6 +622,7 @@ export const ConfigDrawer = memo(function ConfigDrawer({
     }
     setProfileActionLoading(true);
     try {
+      await pending.current;
       const result = await profilesApi.saveProfile({ name, blank: true });
       let newProfiles = result?.profiles ?? [];
       let target = newProfiles.find((item) => item.name === name);
@@ -703,6 +647,7 @@ export const ConfigDrawer = memo(function ConfigDrawer({
         setConversationBoundProfileId(switchResult.conversationProfileId);
       }
       // 先清空再只填新方案自身槽位值（不合并默认值：空白方案即空态）
+      setSection('main');
       replayModelSlots(pickSlotValues(target));
       setProfileCreateModalOpen(false);
       setProfileCreateNameInput('');
@@ -736,15 +681,10 @@ export const ConfigDrawer = memo(function ConfigDrawer({
       const isActive = id === activeProfileId;
       // 会话上下文补充提示：删除目标是当前对话绑定的方案时，预告删除后本对话将进入无方案状态
       // 方案（修复#1 后 isActive 按全局激活判断，会话态删除绑定非激活方案不再误入「激活转移」文案分支）
-      const isSessionBound = conversationId ? conversationBoundProfileId === id : false;
-      const sessionBoundHint = isSessionBound
-        ? '该方案是当前对话绑定的方案，删除后本对话进入「无方案」状态（下拉无可选项、三块模型配置全部为空）。'
-        : '';
       antdModal.confirm({
-        title: '删除配置方案',
-        content: isActive
-          ? `确定删除当前选中的方案「${target?.name ?? ''}」？删除后「当前方案」置空（不会自动选中其他方案），需重新选择方案才能继续对话。${sessionBoundHint}`
-          : `确定删除方案「${target?.name ?? ''}」？${sessionBoundHint}`,
+        title: '删除方案「' + target?.name + '」？',
+        content: '已绑定的对话需要重新选择方案。历史消息和文件将保留。' +
+          (isActive ? '全局默认方案也将清空。' : ''),
         okText: '删除',
         okButtonProps: { danger: true },
         cancelText: '取消',
@@ -753,6 +693,7 @@ export const ConfigDrawer = memo(function ConfigDrawer({
           // 防删除期间连点触发并发操作（对齐 handleSwitchProfile/handleCreateProfile 的 true/finally 复位范式）
           setProfileActionLoading(true);
           try {
+            await pending.current;
             const result = await profilesApi.deleteProfile({ id });
             const nextProfiles = result?.profiles ?? [];
             const nextActiveId = result?.activeProfileId ?? '';
@@ -796,6 +737,7 @@ export const ConfigDrawer = memo(function ConfigDrawer({
     if (!profilesApi || !displayProfileId) return;
     setProfileActionLoading(true);
     try {
+      await pending.current;
       const result = await profilesApi.exportProfile(
         conversationId ? { profileId: displayProfileId, conversationId } : { profileId: displayProfileId },
       );
@@ -1114,12 +1056,16 @@ export const ConfigDrawer = memo(function ConfigDrawer({
 
   return (
     <Drawer
-      title="配置"
+      title="设置"
       placement="right"
-      closable={false}
+      closable={!profileActionLoading}
       width={drawerWidth}
       open={open}
-      onClose={onClose}
+      onClose={() => {
+        if (profileActionLoading) return;
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        void pending.current.then(onClose);
+      }}
       styles={{
         body: {
           padding: `${token.paddingMD}px ${token.paddingLG}px`,
@@ -1135,127 +1081,25 @@ export const ConfigDrawer = memo(function ConfigDrawer({
           items={[
             {
               key: "model",
-              label: "模型配置",
+              label: "模型方案",
               children: (
                 <>
-                  {/* 配置方案栏：单行主操作（选择/新建/导出/导入/删除）+ 当前方案状态 + 无方案空态 */}
-                  <div
-                    style={{
-                      borderLeft: `3px solid ${token.colorInfo}`,
-                      background: token.colorBgContainer,
-                      border: `1px solid ${token.colorBorderSecondary}`,
-                      borderRadius: token.borderRadius,
-                      padding: 16,
-                      marginBottom: 24,
-                    }}
-                  >
-                    <Flex align="center" gap={token.paddingXS} wrap="wrap" style={{ marginBottom: token.paddingSM }}>
-                      <ProfileOutlined />
-                      <Typography.Text strong style={{ fontSize: 14 }}>
-                        模型配置方案
-                      </Typography.Text>
-                      {noProfile
-                        ? <Tag>无方案</Tag>
-                        : <Tag color="processing">{selectedProfile?.name ?? ''}</Tag>}
-                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                        {conversationId ? '当前对话使用的方案' : '未打开对话：以下为全局默认方案'}
-                      </Typography.Text>
-                    </Flex>
-
-                    <Flex gap={token.paddingXS} align="middle" wrap="wrap">
-                      <Select
-                        style={{ minWidth: 220, flex: 1 }}
-                        placeholder={
-                          profiles.length === 0
-                            ? "暂无方案：选择「＋ 新建方案…」创建"
-                            : "选择方案（当前对话立即切换）"
-                        }
-                        value={displayProfileId || undefined}
-                        onChange={(value: string) => {
-                          if (value === PROFILE_CREATE_OPTION_VALUE) {
-                            setProfileCreateNameInput("");
-                            setProfileCreateModalOpen(true);
-                            return;
-                          }
-                          void handleSwitchProfile(value);
-                        }}
-                        loading={profileActionLoading}
-                        disabled={configLoading}
-                        options={[
-                          ...profiles.map((item) => ({ value: item.id, label: item.name })),
-                          { value: PROFILE_CREATE_OPTION_VALUE, label: "＋ 新建方案…" },
-                        ]}
-                      />
-                      <Tooltip title="导出当前已选择的方案">
-                        <span>
-                          <Button
-                            icon={<DownloadOutlined />}
-                            disabled={configLoading || profileActionLoading || !displayProfileId}
-                            onClick={() => handleExportProfile()}
-                          >
-                            导出
-                          </Button>
-                        </span>
-                      </Tooltip>
-                      <Tooltip title="从文件导入方案（追加为新方案：缺失的模型槽位保持空态不补位，且不改变当前方案）">
-                        <span>
-                          <Button
-                            icon={<UploadOutlined />}
-                            disabled={configLoading || profileActionLoading}
-                            onClick={() => handleImportProfile()}
-                          >
-                            导入
-                          </Button>
-                        </span>
-                      </Tooltip>
-                      <Tooltip title="删除当前已选择的方案">
-                        <span>
-                          <Button
-                            danger
-                            icon={<DeleteOutlined />}
-                            disabled={configLoading || profileActionLoading || !displayProfileId}
-                            onClick={() => handleDeleteProfile(displayProfileId)}
-                          >
-                            删除
-                          </Button>
-                        </span>
-                      </Tooltip>
-                    </Flex>
-
-                    {noProfile ? (
-                      <Alert
-                        type="info"
-                        showIcon
-                        style={{ marginTop: token.paddingSM }}
-                        message={
-                          profiles.length === 0
-                            ? "系统中还没有任何模型配置方案"
-                            : (conversationId ? "当前对话尚未选择模型配置方案" : "当前未选中模型配置方案")
-                        }
-                        description={
-                          profiles.length === 0
-                            ? "请选择「＋ 新建方案…」创建并填写三块模型配置；未创建方案前无法对话。"
-                            : `已有 ${profiles.length} 个方案可选：请在上方下拉中选择一个${conversationId ? "（选中即绑定到本对话）" : ""}。`
-                        }
-                      />
-                    ) : (
-                      <Typography.Paragraph
-                        type="secondary"
-                        style={{ fontSize: 12, margin: `${token.paddingSM}px 0 0` }}
-                      >
-                        切换即在当前对话生效（先清空三块配置，再填入新方案值）；字段改动自动保存到当前方案。
-                      </Typography.Paragraph>
-                    )}
-                  </div>
+                  <ModelProfileBar profiles={profiles} selected={selectedProfile} bound={!!conversationId}
+                    busy={busy} saving={saving} failed={listFailed} section={section} onSection={setSection}
+                    onRetry={loadProfiles} onSelect={handleSwitchProfile}
+                    onCreate={() => { setProfileCreateNameInput(''); setProfileCreateModalOpen(true); }}
+                    onImport={handleImportProfile} onExport={handleExportProfile} onDelete={handleDeleteProfile} />
 
                   <Form
                     form={form}
                     layout="vertical"
                     initialValues={displayConfig}
-                    disabled={configLoading || noProfile}
+                    disabled={fieldsDisabled}
+                    className="model-fields"
+                    style={{ display: noProfile || listFailed ? 'none' : undefined }}
                   >
                     {/* 主智能体配置 */}
-                    <div
+                    <div hidden={section !== 'main'}
                       style={{
                         borderLeft: `3px solid ${token.colorPrimary}`,
                         background: token.colorBgContainer,
@@ -1265,20 +1109,6 @@ export const ConfigDrawer = memo(function ConfigDrawer({
                         marginBottom: 24,
                       }}
                     >
-                      <Typography.Title
-                        level={5}
-                        style={{
-                          fontSize: 14,
-                          fontWeight: 500,
-                          color: token.colorText,
-                          marginTop: 0,
-                          marginBottom: token.paddingMD,
-                        }}
-                      >
-                        <Flex align="center" gap={token.paddingXS}>
-                          <ApiOutlined /> 主智能体（对话与回答）
-                        </Flex>
-                      </Typography.Title>
 
                       <Form.Item
                         label={
@@ -1366,12 +1196,12 @@ export const ConfigDrawer = memo(function ConfigDrawer({
                         }
                       >
                         <Switch
-                          disabled={!config.visionEnabled}
+                          disabled={fieldsDisabled || !config.visionEnabled}
                           onChange={(value) => {
                             // 同值跳过（基准=合成显示值）；第 4 参=保存发起时
                             // 的上下文方案身份（displayProfileId），主进程按载荷定位写入，无需切换窗口拦截
-                            if (value === displayConfig.mainModelMultimodal) return;
-                            onSave("mainModelMultimodal", value, conversationId, displayProfileId);
+
+                            handleSave("mainModelMultimodal", value);
                           }}
                         />
                       </Form.Item>
@@ -1394,8 +1224,8 @@ export const ConfigDrawer = memo(function ConfigDrawer({
                           onChange={(value) => {
                             // 同值跳过（基准=合成显示值）；第 4 参=保存发起时
                             // 的上下文方案身份（displayProfileId），主进程按载荷定位写入，无需切换窗口拦截
-                            if (value === displayConfig.mainThinkingLevel) return;
-                            onSave("mainThinkingLevel", value, conversationId, displayProfileId);
+
+                            handleSave("mainThinkingLevel", value);
                           }}
                           style={{ maxWidth: 220 }}
                         />
@@ -1418,7 +1248,7 @@ export const ConfigDrawer = memo(function ConfigDrawer({
                           options={MODEL_PROTOCOL_OPTIONS}
                           placeholder="选择 API 协议"
                           onChange={(value) => {
-                            onSave("mainModelProtocol", value, conversationId, displayProfileId);
+                            handleSave("mainModelProtocol", value);
                           }}
                           style={{ maxWidth: 220 }}
                         />
@@ -1426,7 +1256,7 @@ export const ConfigDrawer = memo(function ConfigDrawer({
                     </div>
 
                     {/* 子智能体配置 */}
-                    <div
+                    <div hidden={section !== 'executor'}
                       style={{
                         borderLeft: `3px solid ${token.colorWarning}`,
                         background: token.colorBgContainer,
@@ -1436,20 +1266,6 @@ export const ConfigDrawer = memo(function ConfigDrawer({
                         marginBottom: 24,
                       }}
                     >
-                      <Typography.Title
-                        level={5}
-                        style={{
-                          fontSize: 14,
-                          fontWeight: 500,
-                          color: token.colorText,
-                          marginTop: 0,
-                          marginBottom: token.paddingMD,
-                        }}
-                      >
-                        <Flex align="center" gap={token.paddingXS}>
-                          <ThunderboltOutlined /> 子智能体（执行任务）
-                        </Flex>
-                      </Typography.Title>
 
                       <Form.Item
                         label={
@@ -1535,8 +1351,8 @@ export const ConfigDrawer = memo(function ConfigDrawer({
                           onChange={(value) => {
                             // 同值跳过（基准=合成显示值）；第 4 参=保存发起时
                             // 的上下文方案身份（displayProfileId），主进程按载荷定位写入，无需切换窗口拦截
-                            if (value === displayConfig.executorThinkingLevel) return;
-                            onSave("executorThinkingLevel", value, conversationId, displayProfileId);
+
+                            handleSave("executorThinkingLevel", value);
                           }}
                           style={{ maxWidth: 220 }}
                         />
@@ -1560,8 +1376,8 @@ export const ConfigDrawer = memo(function ConfigDrawer({
                           onChange={(value) => {
                             // 同值跳过（基准=合成显示值）；第 4 参=保存发起时
                             // 的上下文方案身份（displayProfileId），主进程按载荷定位写入，无需切换窗口拦截
-                            if (value === displayConfig.executorContextCompressionThreshold) return;
-                            onSave("executorContextCompressionThreshold", value, conversationId, displayProfileId);
+
+                            handleSave("executorContextCompressionThreshold", value);
                           }}
                           style={{ maxWidth: 220 }}
                         />
@@ -1584,7 +1400,7 @@ export const ConfigDrawer = memo(function ConfigDrawer({
                           options={MODEL_PROTOCOL_OPTIONS}
                           placeholder="选择 API 协议"
                           onChange={(value) => {
-                            onSave("executorModelProtocol", value, conversationId, displayProfileId);
+                            handleSave("executorModelProtocol", value);
                           }}
                           style={{ maxWidth: 220 }}
                         />
@@ -1592,7 +1408,7 @@ export const ConfigDrawer = memo(function ConfigDrawer({
                     </div>
 
                     {/* 视觉识别配置 */}
-                    <div
+                    <div hidden={section !== 'vision'}
                       style={{
                         borderLeft: `3px solid ${token.colorSuccess}`,
                         background: token.colorBgContainer,
@@ -1602,20 +1418,6 @@ export const ConfigDrawer = memo(function ConfigDrawer({
                         marginBottom: 24,
                       }}
                     >
-                      <Typography.Title
-                        level={5}
-                        style={{
-                          fontSize: 14,
-                          fontWeight: 500,
-                          color: token.colorText,
-                          marginTop: 0,
-                          marginBottom: token.paddingMD,
-                        }}
-                      >
-                        <Flex align="center" gap={token.paddingXS}>
-                          <EyeOutlined /> 视觉识别
-                        </Flex>
-                      </Typography.Title>
 
                       <Form.Item
                         label={
@@ -1625,7 +1427,7 @@ export const ConfigDrawer = memo(function ConfigDrawer({
                               fontSize: 13,
                             }}
                           >
-                            启用视觉识别
+                            启用视觉识别（全局）
                           </span>
                         }
                         name="visionEnabled"
@@ -1640,13 +1442,13 @@ export const ConfigDrawer = memo(function ConfigDrawer({
                           onChange={(value) => {
                             // 同值跳过（visionEnabled 为非方案键，恒取全局；无方案身份，第 4 参
                             // 传 displayProfileId 亦不入档——主进程对非方案键走全局设置写入）
-                            if (value === displayConfig.visionEnabled) return;
+
                             if (value) {
                               antdMessage.info(
                                 "开启视觉识别需配置模型 API，否则视觉识别会报错",
                               );
                             }
-                            onSave("visionEnabled", value, conversationId);
+                            handleSave("visionEnabled", value);
                           }}
                         />
                       </Form.Item>
@@ -1665,7 +1467,7 @@ export const ConfigDrawer = memo(function ConfigDrawer({
                         name="visionLlmBaseUrl"
                       >
                         <Input
-                          disabled={configLoading || !config.visionEnabled}
+                          disabled={fieldsDisabled || !config.visionEnabled}
                           placeholder="https://api.example.com/v1"
                           onBlur={() => handleSave("visionLlmBaseUrl")}
                         />
@@ -1685,7 +1487,7 @@ export const ConfigDrawer = memo(function ConfigDrawer({
                         name="visionLlmApiKey"
                       >
                         <ApiKeyPassword
-                          disabled={configLoading || !config.visionEnabled}
+                          disabled={fieldsDisabled || !config.visionEnabled}
                           placeholder="在模型服务商官网申请，如 sk-..."
                           onBlur={() => handleSave("visionLlmApiKey")}
                         />
@@ -1705,7 +1507,7 @@ export const ConfigDrawer = memo(function ConfigDrawer({
                         name="visionLlmModel"
                       >
                         <AutoComplete
-                          disabled={configLoading || !config.visionEnabled}
+                          disabled={fieldsDisabled || !config.visionEnabled}
                           options={modelNamePresetOptions}
                           filterOption={(input, option) =>
                             String(
@@ -1737,7 +1539,7 @@ export const ConfigDrawer = memo(function ConfigDrawer({
             },
             {
               key: "team",
-              label: "人员管理",
+              label: "人员与技能",
               children: <TeamManagementTab />,
             },
             {
@@ -1762,17 +1564,17 @@ export const ConfigDrawer = memo(function ConfigDrawer({
           okText="创建并切换"
           cancelText="取消"
           confirmLoading={profileActionLoading}
-          okButtonProps={{ disabled: profileCreateNameDuplicate }}
+          okButtonProps={{ disabled: !profileCreateNameTrimmed || profileCreateNameDuplicate }}
         >
           <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
-            将创建一个空白方案（三组模型配置从零填写，思考档位与多模态开关为空态），创建后立即设为当前方案；新方案需填写接口地址、密钥与模型名称后方可对话。
+            {conversationId ? '创建空白方案并绑定到当前对话。' : '创建空白方案并设为全局默认。'}
           </Typography.Paragraph>
           <Input
             placeholder="方案名称，如：DeepSeek-生产 / GLM-测试"
             value={profileCreateNameInput}
             onChange={(e) => setProfileCreateNameInput(e.target.value)}
-            onPressEnter={() => {
-              if (!profileCreateNameDuplicate) {
+            onPressEnter={event => {
+              if (!event.nativeEvent.isComposing && !profileActionLoading && !profileCreateNameDuplicate) {
                 void handleCreateProfile();
               }
             }}

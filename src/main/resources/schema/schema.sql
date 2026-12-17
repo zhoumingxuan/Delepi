@@ -72,6 +72,12 @@ CREATE TABLE IF NOT EXISTS settings (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS model_profiles (
+    id TEXT PRIMARY KEY NOT NULL,
+    position INTEGER NOT NULL CHECK (position >= 0),
+    value_json TEXT NOT NULL CHECK (json_valid(value_json) AND json_type(value_json) = 'object' AND json_extract(value_json, '$.id') IS id)
+);
+
 -- ============================================================================
 -- 6. 团队成员表（团队协作：成员基础画像；无主键、无索引、无约束，仅时间列带本地时区默认值）
 -- role_type int 枚举：1=执行者、2=审核者、3=研究者、4=实验员、5=设计师（仅注释说明，不落 CHECK 约束）
@@ -106,7 +112,7 @@ CREATE TABLE IF NOT EXISTS team_member_skills (
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS memories (
     id INTEGER PRIMARY KEY,
-    type TEXT NOT NULL CHECK (type IN ('知识', '沉淀经验')),
+    type TEXT NOT NULL,
     title TEXT NOT NULL,
     content TEXT NOT NULL,
     applicable_scenes TEXT NOT NULL,

@@ -96,6 +96,7 @@ export interface ElectronAPI {
     }) => Promise<import('@shared/types/executor-record').ExecutorTaskRecordQueryResult>;
   };
   python: {
+    checkProjectSsh: (target: import('@shared/project-ssh').SshTarget) => Promise<import('@shared/project-ssh').SshStatus>;
     /** 下载/安装 Python */
     download: () => Promise<void>;
     /** 选择自定义 Python 解释器路径 */

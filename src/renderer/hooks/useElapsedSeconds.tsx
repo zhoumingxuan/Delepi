@@ -180,8 +180,26 @@ export function ExecutionElapsedTime({
   const elapsedSeconds = useElapsedSeconds({ active, finishedAt, startedAt });
 
   return (
-    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+    <Typography.Text type="secondary" style={{ fontSize: 12, whiteSpace: 'nowrap', flexShrink: 0 }}>
       {formatElapsedTime(elapsedSeconds)}
     </Typography.Text>
   );
+}
+
+
+export function TaskTime({ active, startedAt, finishedAt, recordedAt }: {
+  active: boolean; startedAt?: string; finishedAt?: string; recordedAt?: string;
+}) {
+  const valid = (v?: string): v is string => !!v && Number.isFinite(Date.parse(v));
+  const start = valid(startedAt) ? startedAt : active && valid(recordedAt) ? recordedAt : undefined;
+  if (start && (active || (valid(finishedAt) && Date.parse(finishedAt) >= Date.parse(start)))) {
+    return <span className="task-time" title={'开始于 ' + new Date(start).toLocaleString()}>
+      <ExecutionElapsedTime active={active} startedAt={start} finishedAt={finishedAt} />
+    </span>;
+  }
+  const stamp = valid(finishedAt) ? finishedAt : valid(startedAt) ? startedAt : recordedAt;
+  if (!valid(stamp)) return null;
+  return <time className="task-time" dateTime={stamp} title={new Date(stamp).toLocaleString()}>
+    {valid(finishedAt) ? '结束于' : valid(startedAt) ? '开始于' : '记录于'} {new Date(stamp).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
+  </time>;
 }

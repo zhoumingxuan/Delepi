@@ -1,427 +1,187 @@
-/**
- * Sidebar 侧边栏组件
- * 
- *
- *  样式基础：
- * - 使用 antd theme.useToken() 引用 token
- * - 删除对 var(--color-accent) 的依赖
- */
-
-import { memo, useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
-import type { MenuProps } from 'antd';
+import { memo, useMemo, useState } from 'react';
+import { App, Button, Dropdown, Input, Modal, Tag, Select } from 'antd';
 import {
-  Button,
-  Dropdown,
-  Flex,
-  Input,
-  Modal,
-  Tag,
-  Typography,
-  theme,
-} from 'antd';
-import {
-  PlusOutlined,
-  MessageOutlined,
-  MoreOutlined,
-  DeleteOutlined,
-  EditOutlined,
-  ClearOutlined,
+  FolderOutlined, FolderAddOutlined, ClearOutlined, DatabaseOutlined, DeleteOutlined, EditOutlined, HddOutlined,
+  MessageOutlined, MoreOutlined, PlusOutlined, SearchOutlined, SettingOutlined, TeamOutlined,
 } from '@ant-design/icons';
-import { Conversations } from '@ant-design/x';
+import type { ConversationListItem } from '../hooks/useChat';
 
-const { Text } = Typography;
+import { ProjectEditor, type ProjectDetails } from './ProjectEditor';
+import type { useProjects } from '../hooks/useProjects';
 
-export interface SidebarConversation {
-  id: string;
-  title: string;
-  isRunning?: boolean;
-  createdAt: string;
-  updatedAt?: string;
-/** 会话标签（ChatShell 映射不透传时由 Sidebar 内部自治拉取兜底） */
-  tags?: string[];
-}
+const logo = new URL('../../../resources/icon.png', import.meta.url).href;
+export type SidebarConversation = ConversationListItem;
+export type SettingsTab = 'model' | 'python' | 'other' | 'team' | 'memory';
 
 interface SidebarProps {
+  workspace: ReturnType<typeof useProjects>;
   conversations: SidebarConversation[];
   activeConversationId: string | null;
-  hoveredConversationId: string | null;
   onNewChat: () => void;
   onSwitchConversation: (id: string) => void;
   onRemoveConversation: (id: string) => void;
-  onHoverConversation: (id: string | null) => void;
-  /** 清理对话（会话批量清理）弹窗入口 */
+  onRename: (id: string, title: string) => Promise<boolean>;
+  onRemoveTag: (id: string, tag: string) => Promise<boolean>;
   onCleanupClick: () => void;
+  onSearch: () => void;
+  onSettings: (tab: SettingsTab) => void;
 }
 
-/**
- * 按日期分组
- */
-function conversationGroupByDate(isoDate: string): string {
-  const input = new Date(isoDate);
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const startOfInput = new Date(input.getFullYear(), input.getMonth(), input.getDate());
-  const diffDays = Math.floor(
-    (startOfToday.getTime() - startOfInput.getTime()) / (24 * 60 * 60 * 1000),
-  );
+const groupNames = ['今天', '昨天', '近 7 天', '近 30 天', '更早', '时间未知'];
 
-  if (diffDays <= 0) return '今天';
-  if (diffDays === 1) return '昨天';
-  if (diffDays <= 7) return '7天前';
-  if (diffDays <= 30) return '30天前';
-  return '更早';
+function dayNumber(date: Date) {
+  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000;
 }
 
-const GROUP_PRIORITY: Record<string, number> = {
-  '今天': 0,
-  '昨天': 1,
-  '7天前': 2,
-  '30天前': 3,
-  '更早': 4,
-};
+function groupIndex(date: Date, today: number) {
+  const days = today - dayNumber(date);
+  if (!Number.isFinite(days)) return 5;
+  return days <= 0 ? 0 : days === 1 ? 1 : days < 7 ? 2 : days < 30 ? 3 : 4;
+}
 
 export const Sidebar = memo(function Sidebar({
-  conversations,
-  activeConversationId,
-  hoveredConversationId,
-  onNewChat,
-  onSwitchConversation,
-  onRemoveConversation,
-  onHoverConversation,
-  onCleanupClick,
-}: SidebarProps): ReactElement {
-  const { token } = theme.useToken();
+  conversations, activeConversationId, onNewChat, onSwitchConversation, onRemoveConversation,
+  onRename, onRemoveTag, onCleanupClick, onSearch, onSettings, workspace,
+}: SidebarProps) {
+  const { modal, message } = App.useApp();
+  const [renameId, setRenameId] = useState('');
+  const [title, setTitle] = useState('');
+  const [runningOnly, setRunningOnly] = useState(false);
+  const { projects, filter, setFilter, update, assign, remove } = workspace;
+  const project = projects.find(p => p.id === filter);
+  const [editor, setEditor] = useState<ProjectDetails | null>(null);
+  const [limit, setLimit] = useState(50);
+  const owner = useMemo(() => new Map(projects.flatMap(p => p.ids.map(id => [id, p.id] as const))), [projects]);
+  const filtered = useMemo(() => !filter ? conversations :
+    conversations.filter(c => (owner.get(c.id) ?? 'none') === filter), [conversations, owner, filter]);
+  const running = filtered.filter(c => c.isRunning).length;
+  const { groups, more } = useMemo(() => {
+    const today = dayNumber(new Date());
+    const result = groupNames.map(() => [] as SidebarConversation[]);
+    let count = 0;
+    for (const item of filtered) {
+      if (runningOnly && !item.isRunning) continue;
+      if (++count > limit && item.id !== activeConversationId) continue;
+      result[groupIndex(new Date(item.updatedAt || item.createdAt), today)].push(item);
+    }
+    return { groups: result, more: count > limit };
+  }, [filtered, runningOnly, activeConversationId, limit]);
 
-  // ============================================================
-  // 重命名 + 标签（内部自治实现——ChatShell 未透传相关 props，
-  // 无法新增 props 接线，故直接消费 preload 暴露的 conversations API；
-  // electron.d.ts 类型墙用局部断言，同款方式）
-  // ============================================================
-
-  const convExtApi = (window.electronAPI?.conversations ?? {}) as Partial<{
-    list: () => Promise<Array<SidebarConversation & { tags?: string[] }>>;
-    rename: (params: { id: string; title: string }) =>
-      Promise<(SidebarConversation & { tags?: string[] }) | null>;
-    removeTag: (params: { id: string; tag: string }) =>
-      Promise<(SidebarConversation & { tags?: string[] }) | null>;
-  }>;
-
-  /** 会话 → 标签（内部自治数据源：conv:list 聚合返回） */
-  const [tagsById, setTagsById] = useState<Record<string, string[]>>({});
-  /** 重命名乐观覆盖层：props title 落地前本地即时生效 */
-  const [titleOverrides, setTitleOverrides] = useState<Record<string, string>>({});
-  /** 重命名弹窗状态 */
-  const [renameTarget, setRenameTarget] = useState<{ id: string; title: string } | null>(null);
-  const [renameValue, setRenameValue] = useState('');
-
-  /** 会话 id 集合签名（避免 conversations 引用变化触发重复拉取） */
-  const conversationIdsKey = useMemo(
-    () => conversations.map((conversation) => conversation.id).join(','),
-    [conversations],
-  );
-
-  // 拉取全量标签（mount + 会话集合变化时；乐观更新先行，此处校正）
-  useEffect(() => {
-    let cancelled = false;
-    const loadTags = async () => {
-      if (!convExtApi.list) return;
-      try {
-        const list = await convExtApi.list();
-        if (cancelled || !Array.isArray(list)) return;
-        const next: Record<string, string[]> = {};
-        for (const item of list) {
-          next[item.id] = item.tags ?? [];
-        }
-        setTagsById(next);
-      } catch (err) {
-        console.error('[Sidebar] 加载会话标签失败:', err);
-      }
-    };
-    void loadTags();
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conversationIdsKey]);
-
-  // 乐观覆盖清除：props title 已与覆盖值一致（conv:updated 推送落地）时移除覆盖
-  useEffect(() => {
-    setTitleOverrides((prev) => {
-      const keys = Object.keys(prev);
-      if (keys.length === 0) return prev;
-      const next = { ...prev };
-      let changed = false;
-      for (const conversation of conversations) {
-        if (next[conversation.id] !== undefined && conversation.title === next[conversation.id]) {
-          delete next[conversation.id];
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
-  }, [conversations]);
-
-  /** 重命名提交：乐观覆盖 + conv:rename（主进程安全关闭在途标题生成） */
-  const submitRename = useCallback(
-    async (id: string, rawTitle: string) => {
-      const title = rawTitle.trim();
-      setRenameTarget(null);
-      if (!title || !convExtApi.rename) return;
-      setTitleOverrides((prev) => ({ ...prev, [id]: title }));
-      try {
-        await convExtApi.rename({ id, title });
-      } catch (err) {
-        console.error('[Sidebar] 重命名失败:', err);
-        setTitleOverrides((prev) => {
-          const next = { ...prev };
-          delete next[id];
-          return next;
-        });
-      }
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
-  );
-
-  /** 移除标签：乐观移除 + conv:tag-remove */
-  const handleRemoveTag = useCallback(
-    async (id: string, tag: string) => {
-      if (!convExtApi.removeTag) return;
-      setTagsById((prev) => ({
-        ...prev,
-        [id]: (prev[id] ?? []).filter((item) => item !== tag),
-      }));
-      try {
-        const updated = await convExtApi.removeTag({ id, tag });
-        if (updated?.tags) {
-          setTagsById((prev) => ({ ...prev, [id]: updated.tags ?? [] }));
-        }
-      } catch (err) {
-        console.error('[Sidebar] 移除标签失败:', err);
-      }
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
-  );
-
-
-  const sortedConversations = useMemo(() => {
-    return [...conversations].sort((a, b) => {
-      const groupA = conversationGroupByDate(a.updatedAt || a.createdAt);
-      const groupB = conversationGroupByDate(b.updatedAt || b.createdAt);
-      const priA = GROUP_PRIORITY[groupA] ?? 99;
-      const priB = GROUP_PRIORITY[groupB] ?? 99;
-      return priA - priB;
-    });
-  }, [conversations]);
+  const rename = async () => {
+    if (!title.trim() || !renameId) return;
+    if (await onRename(renameId, title.trim())) setRenameId('');
+    else message.error('未能重命名对话');
+  };
 
   return (
-    <Flex
-      vertical
-      gap={12}
-      style={{
-        width: '100%',
-        height: '100%',
-        padding: 16,
-        background: token.colorBgLayout,
-      }}
-    >
-      <Button
-        type="primary"
-        icon={<PlusOutlined />}
-        block
-        onClick={onNewChat}
-        style={{ flexShrink: 0 }}
-      >
-        新建对话
-      </Button>
-
-      <Button
-        block
-        icon={<ClearOutlined />}
-        onClick={onCleanupClick}
-        style={{ flexShrink: 0 }}
-      >
-        清理对话
-      </Button>
-
-      {!sortedConversations.length ? (
-        <Flex
-          vertical
-          align="center"
-          justify="center"
-          style={{
-            flex: 1,
-            minHeight: 0,
-            borderRadius: token.borderRadiusLG,
-            background: token.colorBgContainer,
-            border: `1px dashed ${token.colorBorderSecondary}`,
-          }}
-        >
-          <Flex vertical align="center" gap={8}>
-            <MessageOutlined
-              style={{ fontSize: 32, color: token.colorTextQuaternary }}
-            />
-            <Text type="secondary" style={{ fontSize: 13 }}>
-              暂无会话
-            </Text>
-            <Text
-              type="secondary"
-              style={{ fontSize: 12, color: token.colorTextQuaternary }}
-            >
-              点击上方按钮新建
-            </Text>
-          </Flex>
-        </Flex>
-      ) : (
-        <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
-          <Conversations
-            style={{ width: '100%' }}
-            activeKey={activeConversationId ?? undefined}
-            items={sortedConversations.map((conversation) => {
-              const showAction =
-                hoveredConversationId === conversation.id ||
-                activeConversationId === conversation.id;
-
-// 重命名 / 标签管理 / 删除（既有删除项保持不动）
-              const menuItems: MenuProps['items'] = [
-                {
-                  key: 'rename',
-                  label: '重命名',
-                  icon: <EditOutlined />,
-                },
-                { type: 'divider' },
-                {
-                  key: 'delete',
-                  label: '删除',
-                  icon: <DeleteOutlined />,
-                  danger: true,
-                },
-              ];
-
-              // 展示态：乐观覆盖优先（重命名即时生效），标签合并内部自治数据
-              const displayTitle = titleOverrides[conversation.id] ?? conversation.title;
-              const displayTags = tagsById[conversation.id] ?? conversation.tags ?? [];
-
-              return {
-                key: conversation.id,
-                group: conversationGroupByDate(conversation.updatedAt || conversation.createdAt),
-                onMouseEnter: () => onHoverConversation(conversation.id),
-                onMouseLeave: () =>
-                  onHoverConversation(
-                    hoveredConversationId === conversation.id ? null : hoveredConversationId,
-                  ),
-                label: (
-                  <Flex vertical gap={2} style={{ width: '100%', minWidth: 0 }}>
-                  <Flex
-                    align="center"
-                    justify="space-between"
-                    gap={8}
-                    style={{ width: '100%' }}
-                  >
-                    <Typography.Text ellipsis style={{ flex: 1, minWidth: 0 }}>
-                      {displayTitle}
-                    </Typography.Text>
-                    <Dropdown
-                      trigger={['click']}
-                      menu={{
-                        items: menuItems,
-                        onClick: (info) => {
-                          info.domEvent.preventDefault();
-                          info.domEvent.stopPropagation();
-                          if (info.key === 'delete') {
-                            onRemoveConversation(conversation.id);
-                          } else if (info.key === 'rename') {
-                            setRenameValue(displayTitle);
-                            setRenameTarget({ id: conversation.id, title: displayTitle });
-                          }
-                        },
-                      }}
-                    >
-                      <Button
-                        type="text"
-                        size="small"
-                        icon={<MoreOutlined />}
-                        style={{
-                          opacity: showAction ? 1 : 0,
-                          pointerEvents: showAction ? 'auto' : 'none',
-                          transition: 'opacity 0.15s',
-                        }}
-                        onClick={(event) => {
-                          event.preventDefault();
-                          event.stopPropagation();
-                        }}
-                      />
-                    </Dropdown>
-                  </Flex>
-                  {displayTags.length > 0 ? (
-                    <Flex gap={4} wrap="wrap" style={{ width: '100%' }}>
-                      {displayTags.map((tag) => (
-                        <Tag
-                          key={tag}
-                          closable
-                          onClose={(event) => {
-                            event?.preventDefault?.();
-                            void handleRemoveTag(conversation.id, tag);
-                          }}
-                          style={{ marginInlineEnd: 0, fontSize: 12, lineHeight: '18px' }}
-                        >
-                          {tag}
-                        </Tag>
-                      ))}
-                    </Flex>
-                  ) : null}
-                  </Flex>
-                ),
-              };
+    <aside className="workspace-sidebar" aria-label="对话导航">
+      <div className="brand"><img src={logo} alt="" />Delepi</div>
+      <div className="nav-actions">
+        <Button type="primary" block aria-label="新建对话" icon={<PlusOutlined />} onClick={onNewChat} title={project ? '在「' + project.name + '」中新建对话' : '新建对话'}>新建对话</Button>
+        <button className="nav-item" onClick={onSearch}>
+          <SearchOutlined />快速查找<kbd>{/Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</kbd>
+        </button>
+      </div>
+      <div className="project-filter">
+        <FolderOutlined />
+        <Select aria-label="筛选项目" value={filter} variant="borderless"
+          onChange={id => { setFilter(id); setRunningOnly(false); setLimit(50); }}
+          options={[{ value: '', label: '全部项目' }, { value: 'none', label: '未归类' },
+            ...projects.map(p => ({ value: p.id, label: p.name }))]} />
+        {project && <Dropdown trigger={['click']} menu={{
+          items: [{ key: 'edit', label: '编辑项目' }, { key: 'delete', label: '删除项目', danger: true }],
+          onClick: ({ key }) => {
+            if (key === 'edit') setEditor(project);
+            else modal.confirm({ title: '删除「' + project.name + '」？', content: '保留所有对话和本地文件。',
+              okText: '删除项目', okButtonProps: { danger: true }, onOk: () => remove(project.id) });
+          },
+        }}><Button type="text" size="small" icon={<MoreOutlined />} aria-label="项目管理" /></Dropdown>}
+        <Button type="text" size="small" icon={<FolderAddOutlined />} title="新建项目" aria-label="新建项目"
+          onClick={() => setEditor({ id: '', name: '', path: '' })} />
+      </div>
+      {workspace.unavailable && <div role="alert">无法读取项目，已显示全部对话</div>}
+      <div className="history-heading">
+        <span>历史对话</span>
+        <button aria-pressed={runningOnly} onClick={() => setRunningOnly(v => !v)}
+          title={runningOnly ? '显示全部对话' : '只看执行中的对话'}>
+          <i className="state-dot" />执行中 {running}
+        </button>
+        <Button size="small" type="text" icon={<ClearOutlined />} title="清理对话"
+          aria-label="清理对话" onClick={onCleanupClick} />
+      </div>
+      <nav className="history-list" aria-label="历史对话">
+        {!groups.some(g => g.length) && (
+          <div className="history-empty">{runningOnly ? '暂无执行中的对话' : '暂无历史对话'}</div>
+        )}
+        {groups.map((items, index) => items.length > 0 && (
+          <section key={groupNames[index]}>
+            <h3>{groupNames[index]}</h3>
+            {items.map(item => {
+              const name = item.title?.trim() || '未命名对话';
+              return (
+                <div key={item.id} className="conversation-row" data-active={activeConversationId === item.id}>
+                  <button className="conversation-open" title={name}
+                    aria-current={activeConversationId === item.id ? 'page' : undefined}
+                    onClick={() => onSwitchConversation(item.id)}>
+                    {item.isRunning ? <i className="state-dot active" aria-label="执行中" /> : <MessageOutlined />}
+                    <span>{name}</span>
+                  </button>
+                  <Dropdown trigger={['click']} menu={{
+                    items: [
+                      { key: 'rename', label: '重命名', icon: <EditOutlined /> },
+                      { key: 'move', disabled: !projects.length, label: '归入项目', icon: <FolderOutlined />, children: [
+                        ...projects.map(p => ({ key: p.id, label: p.name, disabled: owner.get(item.id) === p.id })),
+                        { key: 'none', label: '移出项目', disabled: !owner.has(item.id) },
+                      ] },
+                      { key: 'delete', label: '删除对话', icon: <DeleteOutlined />, danger: true, disabled: item.isRunning },
+                    ],
+                    onClick: ({ key }) => {
+                      if (key === 'rename') {
+                        setTitle(name);
+                        setRenameId(item.id);
+                      } else if (key !== 'delete') {
+                        assign(item.id, key === 'none' ? '' : key);
+                      } else {
+                        modal.confirm({
+                          title: '删除对话？', content: name, okText: '删除', cancelText: '取消',
+                          okButtonProps: { danger: true }, onOk: () => onRemoveConversation(item.id),
+                        });
+                      }
+                    },
+                  }}>
+                    <Button type="text" size="small" className="row-menu" aria-label={name + '的更多操作'} icon={<MoreOutlined />} />
+                  </Dropdown>
+                  {!!item.tags?.length && <div className="conversation-tags">
+                    {item.tags.map(tag => <Tag key={tag} closable onClose={event => {
+                      event.preventDefault();
+                      void onRemoveTag(item.id, tag).then(ok => { if (!ok) message.error('未能移除标签'); });
+                    }}>{tag}</Tag>)}
+                  </div>}
+                </div>
+              );
             })}
-            groupable
-            styles={{
-              root: {
-                width: '100%',
-                padding: 0,
-              },
-              item: {
-                width: '100%',
-                boxSizing: 'border-box',
-                borderRadius: token.borderRadius,
-              },
-            }}
-            onActiveChange={(value) => {
-              onSwitchConversation(String(value));
-            }}
-          />
-        </div>
-      )}
-
-      {/* 重命名弹窗（乐观覆盖 + conv:rename，主进程安全关闭在途标题生成） */}
-      <Modal
-        title="重命名对话"
-        open={renameTarget !== null}
-        okText="确定"
-        cancelText="取消"
-        okButtonProps={{ disabled: !renameValue.trim() }}
-        onOk={() => {
-          if (renameTarget) {
-            void submitRename(renameTarget.id, renameValue);
+          </section>
+        ))}
+        {more && <Button block type="text" onClick={() => setLimit(v => v + 50)}>显示更多对话</Button>}
+      </nav>
+      <div className="sidebar-footer">
+        <button className="nav-item" onClick={() => onSettings('team')}><TeamOutlined />人员与技能</button>
+        <button className="nav-item" onClick={() => onSettings('memory')}><DatabaseOutlined />记忆管理</button>
+        <button className="nav-item" onClick={() => onSettings('model')}><SettingOutlined />设置</button>
+        <div className="local-note" title="对话记录保存在本机。执行时仍会调用配置的模型服务。"><HddOutlined />对话保存在本机</div>
+      </div>
+      {editor && <ProjectEditor initial={editor} onCancel={() => setEditor(null)}
+        onSave={value => {
+          if (update(value.id, value.name, value.path, value.ssh)) {
+            setEditor(null);
+            setRunningOnly(false);
           }
-        }}
-        onCancel={() => setRenameTarget(null)}
-        destroyOnClose
-      >
-        <Input
-          value={renameValue}
-          autoFocus
-          maxLength={28}
-          placeholder="输入新的对话标题"
-          onChange={(event) => setRenameValue(event.target.value)}
-          onPressEnter={() => {
-            if (renameTarget && renameValue.trim()) {
-              void submitRename(renameTarget.id, renameValue);
-            }
-          }}
-        />
+        }} />}
+      <Modal title="重命名对话" open={Boolean(renameId)} okText="保存" cancelText="取消"
+        okButtonProps={{ disabled: !title.trim() }} onOk={rename} onCancel={() => setRenameId('')} destroyOnHidden>
+        <Input value={title} autoFocus maxLength={28} onChange={event => setTitle(event.target.value)}
+          onPressEnter={event => { if (!event.nativeEvent.isComposing) void rename(); }} />
       </Modal>
-    </Flex>
+    </aside>
   );
 });

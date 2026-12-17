@@ -21,12 +21,16 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { App as AntApp, Flex, theme } from 'antd';
+import { App as AntApp } from 'antd';
 import { ChatArea } from './ChatArea';
-import { ChatHeader } from './ChatHeader';
+import { ChatHeader, QuickOpen, type Panel } from './ChatHeader';
+import { FileViewer } from './FileViewer';
+import { WorkspaceInspector } from './WorkspaceInspector';
+import { useProjects } from '../hooks/useProjects';
+import '../styles/workspace.css';
 import { ConfigDrawer } from './ConfigDrawer';
 import { Sidebar } from './Sidebar';
-import { SenderBox } from './SenderBox';
+import { SenderBox, type DraftActions } from './SenderBox';
 import { useChat } from '../hooks/useChat';
 import {
   useExecutorTaskRecords,
@@ -35,7 +39,7 @@ import {
 import { ExecutorRecordDrawer } from './ExecutorRecordDrawer';
 import { useFileUpload } from '../hooks/useFileUpload';
 import { useSettings } from '../hooks/useSettings';
-import type { SidebarConversation } from './Sidebar';
+
 import type { ConfigMissingItem, ConversationModelReadiness, ModelProfile } from '@shared/types/config';
 import type { ConversationCleanupOptions } from '@shared/types/conversation-cleanup';
 import { ConfigCheckModal } from './ConfigCheckModal';
@@ -81,8 +85,8 @@ type NewConversationProfileChoice =
   | { kind: 'profile'; profileId: string };
 
 export function ChatShell() {
-  const screens = useMemo(() => ({ lg: true }), []); // 适配原 Grid.useBreakpoint 简化为桌面端
-  const { token } = theme.useToken();
+  const workspace = useProjects();
+  const { assign, filter, forget } = workspace;
   const { message: messageApi } = AntApp.useApp();
 
   const {
@@ -93,7 +97,9 @@ export function ChatShell() {
     isStreaming,
     sendMessage,
     abortChat,
-    createConversation,
+    createConversation: createChat,
+    renameConversation,
+    removeConversationTag,
     prepareNewConversation,
     deleteConversation,
     cleanupConversations,
@@ -116,6 +122,12 @@ export function ChatShell() {
 
   // 当前会话错误统一走顶部 message：error 写入即提示一次并清空，
   // 与 chat:error 事件通道（useChat 已抑制其 setError）不会重复双弹
+  const createConversation = useCallback(async (profileId?: string) => {
+    const result = await createChat(profileId);
+    if (result && filter && filter !== 'none') assign(result.id, filter);
+    return result;
+  }, [createChat, assign, filter]);
+
   const shownErrorRef = useRef<string | null>(null);
   useEffect(() => {
     if (!error || !conversationId) {
@@ -132,6 +144,7 @@ export function ChatShell() {
 
   // executor 任务记录显示侧数据 hook（订阅 executor:record-signal + 增量拉取；
   //   挂载点与任务卡徽标分支统一受 EXECUTOR_RECORD_PANEL_ENABLED 纯显示开关控制）
+  const taskDrafts = useRef(new Map<string, string>());
   const executorRecords = useExecutorTaskRecords({ conversationId });
 
   const { config, loading: configLoading, saveConfig, saveAllConfig, reloadConfig } =
@@ -184,15 +197,14 @@ export function ChatShell() {
   const handleSendRef = useRef<((senderTextOrQueued?: string | { text: string; conversationId: string | null }) => Promise<void>) | null>(null);
 
   const [inputValue, setInputValue] = useState('');
+  const draftActions = useRef<DraftActions>(null);
 // 草稿会话级隔离：按会话 ID 缓存未发送草稿（键 null = 无会话列表态）
   const draftsRef = useRef<Map<string | null, string>>(new Map());
   // 草稿保存/恢复的切换边界判定基准（上一会话 ID）
   const prevDraftConversationIdRef = useRef<string | null>(conversationId);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [hoveredConversationId, setHoveredConversationId] = useState<string | null>(null);
-
-const [configDrawerActiveTab, setConfigDrawerActiveTab] = useState<'model' | 'python' | 'other' | 'team' | 'memory'>('model');
+  const [configDrawerActiveTab, setConfigDrawerActiveTab] = useState<'model' | 'python' | 'other' | 'team' | 'memory'>('model');
 const [showConfigCheckModal, setShowConfigCheckModal] = useState(false);
 const [configCheckMissingItems, setConfigCheckMissingItems] = useState<ConfigMissingItem[]>([]);
 const [cleanupOpen, setCleanupOpen] = useState(false);
@@ -232,36 +244,17 @@ const { check } = useConfigReadiness({ config });
     },
     [conversationReadinessApi],
   );
+  const [bindingVersion, setBindingVersion] = useState(0);
   useEffect(() => {
     let cancelled = false;
-    void (async () => {
-      const readiness = await fetchConversationReadiness(conversationId);
-      if (!cancelled) {
-        setConversationReadiness(readiness);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [conversationId, config, fetchConversationReadiness]);
-  /**
-   * 方案绑定发生变更（切换 / 新建并切换 / 删除后置空）后重新拉取就绪视图。
-   * 绑定是会话级写入，不改变全局 config、也不改变 conversationId，因此上面那个 effect 不会重跑；
-   * 缺了这一步，切换成功后 conversationReadiness 仍停在旧判定（无方案），
-   * 抽屉会被关闭守卫永久锁死、界面也继续显示「未选择方案」。
-   */
-  const refreshConversationReadiness = useCallback(async () => {
-    const readiness = await fetchConversationReadiness(conversationId);
-    setConversationReadiness(readiness);
-  }, [conversationId, fetchConversationReadiness]);
-  const handleProfileBindingChanged = useCallback(() => {
-    void refreshConversationReadiness();
-  }, [refreshConversationReadiness]);
+    void fetchConversationReadiness(conversationId).then(readiness => {
+      if (!cancelled) setConversationReadiness(readiness);
+    });
+    return () => { cancelled = true; };
+  }, [conversationId, config, bindingVersion, fetchConversationReadiness]);
+  useLayoutEffect(() => setConversationReadiness(null), [conversationId]);
+  const handleProfileBindingChanged = useCallback(() => setBindingVersion(v => v + 1), []);
 
-  /**
-   * 配置抽屉关闭守卫口径：无会话上下文或就绪视图尚未取回时不阻断界面操作；
-   * 发送侧守卫始终以 handleSend 内的权威解析结果判定，绝不依赖该缓存值。
-   */
   const conversationModelReady =
     conversationId === null || conversationReadiness === null
       ? true
@@ -270,18 +263,6 @@ const { check } = useConfigReadiness({ config });
   const messageListRef = useRef<HTMLDivElement | null>(null);
 
   // 适配 Sidebar 组件的 conversations 数据结构
-  const sidebarConversations: SidebarConversation[] = useMemo(
-    () =>
-      conversations.map((conv) => ({
-        id: conv.id,
-        title: conv.title,
-        isRunning: conv.isRunning,
-        createdAt: conv.createdAt,
-        updatedAt: conv.updatedAt,
-      })),
-    [conversations],
-  );
-
   const activeConversation = useMemo(
     () => conversations.find((c) => c.id === conversationId) ?? null,
     [conversations, conversationId],
@@ -398,13 +379,7 @@ const { check } = useConfigReadiness({ config });
   //   流式期间 ChatHeader/Sidebar/SenderBox/ConfigDrawer/ConfigCheckModal
 //   的 memo 不被内联新引用击穿；依赖见各行）
   // ============================================================
-  const handleMenuClick = useCallback(() => setSidebarOpen((v) => !v), []);
-  const handleSettingsClick = useCallback(() => setSettingsOpen(true), []);
-  // ConfigDrawer onClose；依赖 configConfigured——流式期间该值稳定，引用稳定
-  const handleCloseConfigDrawer = useCallback(() => {
-    if (!conversationModelReady) return;
-    setSettingsOpen(false);
-  }, [conversationModelReady]);
+  const handleCloseConfigDrawer = useCallback(() => setSettingsOpen(false), []);
   const handleConfigDrawerTabChange = useCallback(
     (tab: string) => setConfigDrawerActiveTab(tab as 'model' | 'python' | 'other' | 'team' | 'memory'),
     [],
@@ -723,6 +698,7 @@ const { check } = useConfigReadiness({ config });
     async (options: ConversationCleanupOptions) => {
       try {
         const result = await cleanupConversations(options);
+        forget(result.deletedIds);
         for (const id of result.deletedIds) {
           draftsRef.current.delete(id); // 清理命中的会话同步清理其草稿
         }
@@ -750,138 +726,116 @@ const { check } = useConfigReadiness({ config });
         messageApi.error(err instanceof Error ? err.message : '清理失败，请重试');
       }
     },
-    [cleanupConversations, messageApi],
+    [cleanupConversations, messageApi, forget],
   );
 
-  const handleHoverConversation = useCallback((id: string | null) => {
-    setHoveredConversationId(id);
-  }, []);
-
-// 标题副标题
-  const headerTitle = activeConversation?.title ?? 'Delepi';
-  const headerSubtitle = configLoading
-    ? ''
-    : activeConversationRunning || isStreaming
-      ? '正在回复'
-      : '';
-
-  // ============================================================
-  // 初始化配置面板弹出
-  // configLoading 完成后，若未配置则自动打开设置面板
-  // 
-  // ============================================================
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const [quick, setQuick] = useState(false);
+  const [narrow, setNarrow] = useState(() => window.innerWidth < 1180);
   useEffect(() => {
-    if (!configLoading && !configConfigured) {
-      setSettingsOpen(true);
+    const resize = () => setNarrow(window.innerWidth < 1180);
+    window.addEventListener('resize', resize);
+    return () => window.removeEventListener('resize', resize);
+  }, []);
+  useLayoutEffect(() => setPanel(null), [conversationId]);
+  const { activeTaskView, openTask, closePanel, activeDelegateCallId } = executorRecords;
+  const recordOpen = EXECUTOR_RECORD_PANEL_ENABLED && !!activeTaskView && activeTaskView.conversationId === conversationId;
+  const collapsed = !sidebarOpen || (narrow && (!!panel || recordOpen));
+  const toggleSidebar = useCallback(() => {
+    if (collapsed && narrow) {
+      setPanel(null);
+      closePanel();
     }
-  }, [configLoading, configConfigured]);
+    setSidebarOpen(collapsed);
+  }, [collapsed, narrow, closePanel]);
+  const togglePanel = (next: Panel) => {
+    closePanel();
+    setPanel(prev => prev === next ? null : next);
+  };
+  const executorPanel = useMemo(() => ({
+    onOpenPanel: (id: string) => { setPanel(null); openTask(id); },
+    activeDelegateCallId,
+  }), [activeDelegateCallId, openTask]);
+  const openSearch = useCallback(() => setQuick(true), []);
+  const openCleanup = useCallback(() => setCleanupOpen(true), []);
+  const project = conversationId ? workspace.projects.find(p => p.ids.includes(conversationId))
+    : workspace.projects.find(p => p.id === workspace.filter);
+  const welcome = !messageLoading && !messages.length && !showCancel &&
+    !(EXECUTOR_RECORD_PANEL_ENABLED && executorRecords.executorTaskMessages.length);
+
+  const initialConfigChecked = useRef(false);
+  useEffect(() => {
+    if (configLoading || initialConfigChecked.current) return;
+    initialConfigChecked.current = true;
+    if (!configConfigured && !config.modelProfiles?.length) setSettingsOpen(true);
+  }, [configLoading, configConfigured, config.modelProfiles]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.repeat || e.altKey ||
+        document.querySelector('[role="dialog"], .ant-image-preview-wrap, .ant-popover:not(.ant-popover-hidden)')) return;
+      if (e.key === 'Escape' && (panel || recordOpen)) {
+        setPanel(null);
+        closePanel();
+        return;
+      }
+      if (!e.ctrlKey && !e.metaKey) return;
+      const key = e.key.toLowerCase();
+      if (key === 'b' && !e.shiftKey) toggleSidebar();
+      else if ((key === 'k' && !e.shiftKey) || (key === 'p' && e.shiftKey)) openSearch();
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [toggleSidebar, openSearch, panel, recordOpen, closePanel]);
 
   return (
-    <div
-      style={{
-        height: '100dvh',
-        display: 'flex',
-        overflow: 'hidden',
-        background: token.colorBgLayout,
-      }}
-    >
-      {screens.lg && sidebarOpen ? (
-        <div
-          style={{
-            width: 280,
-            height: '100dvh',
-            minHeight: 0,
-            display: 'flex',
-            borderRight: `1px solid ${token.colorBorderSecondary}`,
-            background: token.colorBgLayout,
-            flexShrink: 0,
-          }}
-        >
-          <Sidebar
-            conversations={sidebarConversations}
-            activeConversationId={conversationId}
-            hoveredConversationId={hoveredConversationId}
-            onNewChat={handleNewChat}
-            onSwitchConversation={handleSwitchConversation}
-            onRemoveConversation={handleRemoveConversation}
-            onHoverConversation={handleHoverConversation}
-            onCleanupClick={() => setCleanupOpen(true)}
-          />
-        </div>
-      ) : null}
-
-      <div
-        style={{
-          flex: 1,
-          minWidth: 0,
-          minHeight: 0,
-          height: '100dvh',
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'hidden',
-          background: token.colorBgContainer,
-        }}
-      >
-        <ChatHeader
-          title={headerTitle}
-          subtitle={headerSubtitle || undefined}
-          isRunning={activeConversationRunning}
-          showMenuButton={!sidebarOpen}
-          onMenuClick={handleMenuClick}
-          onSettingsClick={handleSettingsClick}
-        />
-
-        <Flex
-          vertical
-          style={{
-            flex: 1,
-            minHeight: 0,
-            background: token.colorBgContainer,
-            overflow: 'hidden',
-            display: 'flex',
-            flexDirection: 'column',
-          }}
-        >
-          <ChatArea
-            messages={messages}
-            /**
-              * 数据源为 executor 任务记录虚拟消息；
-              * 受 EXECUTOR_RECORD_PANEL_ENABLED 控制——置 false 即整体停用（回滚开关）
-             */
-            executorTaskMessages={
-              EXECUTOR_RECORD_PANEL_ENABLED ? executorRecords.executorTaskMessages : undefined
-            }
-            executorPanel={{
-              onOpenPanel: executorRecords.openTask,
-              activeDelegateCallId: executorRecords.activeDelegateCallId,
-            }}
-            conversationId={conversationId}
-            messageListRef={messageListRef}
-            stickToBottomRef={stickToBottomRef}
-            scrollSettleTick={scrollSettleTick}
-            showScrollToBottom={showScrollToBottom}
-            onShowScrollToBottomChange={setShowScrollToBottom}
-            isStreaming={isStreaming}
-            messageLoading={messageLoading}
-          />
-          <SenderBox
-            value={inputValue}
-            onChange={setInputValue}
-            onSend={handleSend}
-            onCancel={handleAbort}
-            loading={isStreaming}
-            showCancel={showCancel}
-            /** ：提交被拦截反馈（组件内 300ms 节流后回调） */
-            onBlocked={handleSendBlocked}
-            canSend={canSend}
-            pendingFiles={pendingFiles}
-            onAddFiles={addPendingFiles}
-            onRemoveFile={removePendingFile}
-          />
-        </Flex>
+    <FileViewer conversationId={conversationId} onQuote={(file, excerpt) => {
+      const duplicate = file.uploaded && (pendingFiles.some(item =>
+        item.file.name === file.name && item.uploadedFile?.storageKey !== file.target) ||
+        messages.some(m => m.attachments?.some(a => a.name === file.name && a.storageKey !== file.target)));
+      const source = duplicate ? file.name + ' · ' + file.target : file.name;
+      draftActions.current?.append('「' + source + '」' + excerpt + '\n');
+    }}>
+    <div className="workspace">
+      <div hidden={collapsed} className="sidebar-slot">
+        <Sidebar conversations={conversations} workspace={workspace} activeConversationId={conversationId}
+          onNewChat={handleNewChat} onSearch={openSearch} onSettings={handleGoToConfig}
+          onSwitchConversation={handleSwitchConversation} onRemoveConversation={handleRemoveConversation}
+          onRename={renameConversation} onRemoveTag={removeConversationTag} onCleanupClick={openCleanup} />
       </div>
+      <main className="workspace-main">
+        <ChatHeader title={activeConversation?.title || '新对话'} project={project?.name ?? ''}
+          isRunning={showCancel} collapsed={collapsed} panel={recordOpen ? 'tasks' : panel}
+          model={conversationReadiness?.profileName || (conversationModelReady && configConfigured ? '模型方案' : '配置模型')}
+          onMenuClick={toggleSidebar} onPanel={togglePanel} onSearch={openSearch} onNewChat={handleNewChat}
+          onSettingsClick={() => handleGoToConfig('model')} />
+        {!welcome && <ChatArea key={conversationId} messages={messages}
+          executorTaskMessages={EXECUTOR_RECORD_PANEL_ENABLED ? executorRecords.executorTaskMessages : undefined}
+          executorPanel={executorPanel} conversationId={conversationId} messageListRef={messageListRef}
+          stickToBottomRef={stickToBottomRef} scrollSettleTick={scrollSettleTick}
+          showScrollToBottom={showScrollToBottom} onShowScrollToBottomChange={setShowScrollToBottom}
+          isStreaming={isStreaming} messageLoading={messageLoading} />}
+        <SenderBox ref={draftActions} welcome={welcome} projectPath={project?.path ?? ''} projectSsh={project?.ssh} conversationId={conversationId}
+          value={inputValue} onChange={setInputValue} onSend={handleSend} onCancel={handleAbort}
+          showCancel={showCancel} onBlocked={handleSendBlocked} canSend={canSend}
+          pendingFiles={pendingFiles} onAddFiles={addPendingFiles} onRemoveFile={removePendingFile} />
+      </main>
+      {panel && !recordOpen && <WorkspaceInspector key={panel} panel={panel}
+        conversationId={conversationId} messages={messages} taskViews={executorRecords.taskViews}
+        onOpen={executorPanel.onOpenPanel} onClose={() => setPanel(null)} />}
+      {quick && <QuickOpen conversations={conversations} projects={workspace.projects}
+        onSelect={id => { workspace.setFilter(''); handleSwitchConversation(id); }} onClose={() => setQuick(false)}
+        commands={[
+          { label: '新建对话', run: handleNewChat },
+          { label: '会话任务', run: () => { closePanel(); setPanel('tasks'); } },
+          { label: '会话文件与交付目录', run: () => { closePanel(); setPanel('files'); } },
+          { label: '人员与技能', run: () => handleGoToConfig('team') },
+          { label: '记忆管理', run: () => handleGoToConfig('memory') },
+          { label: '设置', run: () => handleGoToConfig('model') },
+        ]} />}
 
-      <ConfigDrawer
+      <ConfigDrawer key={conversationId}
         open={settingsOpen}
         onClose={handleCloseConfigDrawer}
         config={config}
@@ -921,9 +875,10 @@ const { check } = useConfigReadiness({ config });
 
       {/* 任务执行记录 dock 右栏（固定布局列，非 Drawer/Modal；
           单点显示开关 EXECUTOR_RECORD_PANEL_ENABLED 控制，默认 true） */}
-      {EXECUTOR_RECORD_PANEL_ENABLED && executorRecords.activeTaskView ? (
+      {recordOpen && executorRecords.activeTaskView ? (
         <ExecutorRecordDrawer
           taskView={executorRecords.activeTaskView}
+          drafts={taskDrafts.current}
           onClose={executorRecords.closePanel}
           onStopTask={executorRecords.stopTask}
           onSendTaskMessage={executorRecords.sendTaskMessage}
@@ -931,5 +886,6 @@ const { check } = useConfigReadiness({ config });
       ) : null}
 
     </div>
+    </FileViewer>
   );
 }

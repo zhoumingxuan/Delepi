@@ -21,6 +21,7 @@ export interface ToolSummary {
 
 /** 内置工具中文显示名（只读；键为工具注册名，值为界面展示名） */
 export const BUILTIN_TOOL_DISPLAY_NAMES: Readonly<Record<string, string>> = {
+  delegate_executor: '委派任务',
   read_file: '文件读取',
   fs_search: '文件系统搜索',
   fs_list: '目录列表',
@@ -44,4 +45,15 @@ export function resolveToolDisplayName(
   const matchedTool = toolSummaries?.find((tool) => tool.name === toolName);
   const displayName = matchedTool?.displayName?.trim();
   return displayName || BUILTIN_TOOL_DISPLAY_NAMES[toolName] || toolName;
+}
+
+
+export function pickTaskTitleFromArguments(rawArguments: string): string | null {
+  try {
+    const args = JSON.parse(rawArguments);
+    for (const candidate of [args?.task_name, args?.taskname, args?.taskName]) {
+      if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+    }
+  } catch { /* 流式参数可能尚不完整 */ }
+  return null;
 }

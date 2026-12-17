@@ -20,9 +20,9 @@ import { RichMarkdown } from './RichMarkdown';
 import { ThinkingBlock } from './ThinkingBlock';
 // executor 进度切分（增量缓存版，cacheKey=callId 级）：thinking/progress 拆分与最新进度行提取
 import { splitLoadingToolContentCached } from '../lib/executor-thinking';
-import { ExecutionElapsedTime } from '../hooks/useElapsedSeconds';
+import { TaskTime } from '../hooks/useElapsedSeconds';
 // 工具显示名解析（与 ChatMessageContent 主路径 / ToolCallGroupCard 统计路径同一来源）
-import { resolveToolDisplayName } from '../lib/tool-display-names';
+import { resolveToolDisplayName, pickTaskTitleFromArguments } from '../lib/tool-display-names';
 
 
 function isJsonString(value: string): boolean {
@@ -96,31 +96,22 @@ function LoadingToolContent({ result, cacheKey }: { result: string; cacheKey: st
 }
 
 export const ToolCallCard = memo(function ToolCallCard({
-  toolCall,
+  toolCall, recordedAt,
 }: {
+  recordedAt?: string;
   toolCall: ToolCallInfo;
 }) {
   const { name, status, result, startedAt, finishedAt, createdAt, isError } = toolCall;
-  const displayName = resolveToolDisplayName(name);
   const loading = status === 'loading';
   const delegated = toolCall.isDelegatedExecutor === true || toolCall.name === 'delegate_executor';
 
-  const shouldShowElapsed = loading || Boolean(startedAt);
-  const titleContent = shouldShowElapsed ? (
-    <Flex align="center" gap={8}>
+  const displayName = delegated ? pickTaskTitleFromArguments(toolCall.arguments) || '委派任务' : resolveToolDisplayName(name);
+  const titleContent = (
+    <Flex align="center" gap={8} wrap>
       <span>{displayName}</span>
-      <ExecutionElapsedTime
-        active={loading}
-        startedAt={startedAt ?? createdAt ?? new Date().toISOString()}
-        finishedAt={loading ? undefined : finishedAt}
-      />
+      {(delegated || loading || startedAt) && <TaskTime active={loading}
+        startedAt={startedAt} finishedAt={finishedAt} recordedAt={createdAt ?? recordedAt} />}
     </Flex>
-  ) : delegated ? (
-    <Flex align="center" gap={8}>
-      <span>{displayName}</span>
-    </Flex>
-  ) : (
-    <span>{displayName}</span>
   );
 
   if (loading && result) {
@@ -165,7 +156,7 @@ export const ToolCallCard = memo(function ToolCallCard({
             content: displayContent ? (
               <RichMarkdown content={displayContent} />
             ) : null,
-            status: loading ? 'loading' : isError ? 'error' : 'success',
+            status: loading ? 'loading' : isError || status === 'error' ? 'error' : 'success',
             collapsible: !loading,
           },
         ]}

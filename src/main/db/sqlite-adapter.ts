@@ -1,6 +1,6 @@
 /**
  * SQLite 数据库适配器
- * 9 张表 DDL：conversations / messages / context_compressions / settings / conversation_tags / team_members / team_member_skills / memories / memory_relations
+ * 10 张表 DDL：conversations / messages / context_compressions / settings / conversation_tags / team_members / team_member_skills / memories / memory_relations
  * conversations 含列 model_profile_id（会话级模型方案绑定），
  * 存量库就地 ALTER TABLE ADD COLUMN 补建 + 存量行回填空串；不 DROP、不重建、不动既有列。
  * 值守模式的指令邮件一律不落库（不创建值守状态/已处理两张表；存量库中的
@@ -10,6 +10,7 @@
  */
 
 import Database from 'better-sqlite3';
+import { migrateModelProfiles } from './model-profiles';
 import fs from 'fs';
 import path from 'path';
 import { app } from 'electron';
@@ -31,7 +32,7 @@ function resolveDbPath(): string {
 const SCHEMA_SQL = `-- ============================================================================
 -- SQLite 数据库 Schema
 -- 自动生成，请勿手动编辑
--- 包含 9 张表和 8 条索引，全部使用 IF NOT EXISTS
+-- 包含 10 张表和 8 条索引，全部使用 IF NOT EXISTS
 -- ============================================================================
 
 -- PRAGMA 配置（仅在新数据库创建时执行）
@@ -99,6 +100,12 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value_json TEXT NOT NULL CHECK (json_valid(value_json)),
     updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS model_profiles (
+    id TEXT PRIMARY KEY NOT NULL,
+    position INTEGER NOT NULL CHECK (position >= 0),
+    value_json TEXT NOT NULL CHECK (json_valid(value_json) AND json_type(value_json) = 'object' AND json_extract(value_json, '$.id') IS id)
 );
 
 -- ============================================================================
@@ -632,7 +639,7 @@ export function getDb(): Database.Database {
     } else {
       console.log(`[SQLite] Database file existed but tables missing, re-initialized at: ${dbPath}`);
     }
-    console.log(`[SQLite] Tables: conversations, messages, context_compressions, settings, conversation_tags, team_members, team_member_skills, memories, memory_relations`);
+    console.log(`[SQLite] Tables: conversations, messages, context_compressions, settings, model_profiles, conversation_tags, team_members, team_member_skills, memories, memory_relations`);
   } else {
     console.log(`[SQLite] Database already exists, skipping DDL/PRAGMA: ${dbPath}`);
 
@@ -679,6 +686,17 @@ export function getDb(): Database.Database {
   if (tableExists(dbInstance, 'memories')) {
     ensureMemoriesColumns(dbInstance);
     migrateMemoriesTypeColumnEnumCheck(dbInstance);
+  }
+
+  try {
+    migrateModelProfiles(dbInstance);
+  } catch (error) {
+    // 保留可读的旧配置。原键存在时仓储层拒绝覆盖，避免丢失无法识别的方案。
+    if (!dbInstance.prepare("SELECT 1 FROM settings WHERE key='modelProfiles'").get()) {
+      closeDb();
+      throw error;
+    }
+    console.error('[SQLite] 模型方案未迁移，原记录已保留，方案只读');
   }
 
   syncOrcaWhaleSkillTagsOnce(dbInstance);

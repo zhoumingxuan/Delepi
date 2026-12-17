@@ -212,6 +212,8 @@ const electronAPI = {
     }) => ipcRenderer.invoke(IPC_EXECUTOR.SEND_TASK_MESSAGE, params),
   },
   python: {
+    checkProjectSsh: (target: import('@shared/project-ssh').SshTarget) =>
+      ipcRenderer.invoke(IPC_PYTHON.CHECK_PROJECT_SSH, target),
     download: () => ipcRenderer.invoke(IPC_PYTHON.DOWNLOAD),
     selectCustom: () => ipcRenderer.invoke(IPC_PYTHON.SELECT_CUSTOM),
   },

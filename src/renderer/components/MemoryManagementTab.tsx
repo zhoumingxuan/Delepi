@@ -21,14 +21,12 @@ import type { ReactElement } from 'react';
 import {
   App as AntApp,
   Button,
-  Col,
   DatePicker,
   Empty,
   Flex,
   Form,
   Input,
   Modal,
-  Row,
   Select,
   Space,
   Spin,
@@ -46,6 +44,7 @@ import {
   PlusOutlined,
   ReloadOutlined,
   SearchOutlined,
+  FilterOutlined,
 } from '@ant-design/icons';
 import { memoryApi } from '../lib/memory-api';
 import type {
@@ -55,7 +54,14 @@ import type {
 } from '@shared/types/memory';
 
 /** 记忆类型标签统一配色（类型已放开为任意字符串，不再按取值区分颜色） */
-const MEMORY_TYPE_TAG_COLOR = 'geekblue';
+const MEMORY_TYPE_TAG_COLOR = 'blue';
+
+function memoryDate(value: string) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return value || '—';
+  return date.toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: false });
+}
 
 /** 默认每页条数 */
 const DEFAULT_PAGE_SIZE = 20;
@@ -249,7 +255,10 @@ export function MemoryManagementTab(): ReactElement {
   /** 重置筛选时递增，用于清空非受控 RangePicker 的内部值 */
   const [filterResetKey, setFilterResetKey] = useState(0);
 
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const requestId = useRef(0);
   const loadMemories = useCallback(async () => {
+    const request = ++requestId.current;
     setLoading(true);
     setLoadError('');
     try {
@@ -261,6 +270,7 @@ export function MemoryManagementTab(): ReactElement {
         page,
         pageSize,
       });
+      if (request !== requestId.current) return;
       if (!result.ok) {
         setLoadError(result.message || '记忆列表加载失败');
         setRecords([]);
@@ -275,11 +285,12 @@ export function MemoryManagementTab(): ReactElement {
       setRecords(result.records);
       setTotal(result.total);
     } catch (error) {
+      if (request !== requestId.current) return;
       setLoadError(toReadableError(error, '记忆列表加载失败'));
       setRecords([]);
       setTotal(0);
     } finally {
-      setLoading(false);
+      if (request === requestId.current) setLoading(false);
     }
   }, [typeFilter, keyword, timeRange, page, pageSize]);
 
@@ -490,7 +501,7 @@ export function MemoryManagementTab(): ReactElement {
               </div>
             ))}
             <Typography.Text type="secondary" style={{ fontSize: 12, marginTop: 8 }}>
-              同批记录之间未建立关联（记忆ID为本批新分配，提交前不可知）；需要互相关联时请分两次提交。
+              {result.records.length > 1 && '同批记忆未相互关联。'}
             </Typography.Text>
           </Flex>
         ),
@@ -506,97 +517,33 @@ export function MemoryManagementTab(): ReactElement {
   const columns = useMemo<MemoryTableColumns>(
     () => [
       {
-        title: '记忆ID',
-        dataIndex: 'id',
-        key: 'id',
-        width: '8%',
-        align: 'center',
-        render: (value: number) => (
-          <Typography.Text code style={{ whiteSpace: 'nowrap' }}>
-            #{value}
-          </Typography.Text>
-        ),
-      },
-      {
-        title: '记忆类型',
-        dataIndex: 'type',
-        key: 'type',
-        width: '10%',
-        render: (value: string) => (
-          <Tag color={MEMORY_TYPE_TAG_COLOR}>{value}</Tag>
-        ),
-      },
-      {
-        title: '适用场景',
-        dataIndex: 'applicable_scenes',
-        key: 'applicable_scenes',
-        width: '12%',
-        ellipsis: true,
-        render: (value: string) => value || '—',
-      },
-      {
-        title: '记忆标题',
-        dataIndex: 'title',
-        key: 'title',
-        width: '14%',
-        ellipsis: true,
-        render: (value: string, record: MemoryRecordView) => (
-          <Typography.Link
-            ellipsis
-            style={{ display: 'block', maxWidth: '100%' }}
-            onClick={() => openDetail(record)}
-          >
-            {value || '（无标题）'}
-          </Typography.Link>
-        ),
-      },
-      {
-        title: '内容摘要',
-        dataIndex: 'content',
-        key: 'content',
-        width: '13%',
-        ellipsis: true,
-        render: (value: string) => summarizeContent(value),
-      },
-      {
-        title: '关联记忆',
-        dataIndex: 'related_memories',
-        key: 'related_memories',
-        width: '11%',
-        align: 'center',
-        render: (value: MemoryRelatedItem[]) => {
-          const missingCount = value.filter((item) => !item.title).length;
-          return (
-            <Tooltip
-              title={
-                missingCount > 0
-                  ? `${value.length} 条关联记忆，其中 ${missingCount} 条已失效`
-                  : `${value.length} 条关联记忆`
-              }
-            >
-              <Tag
-                color={missingCount > 0 ? 'red' : value.length > 0 ? 'blue' : 'default'}
-                style={{ marginInlineEnd: 0, whiteSpace: 'nowrap' }}
-              >
-                {value.length}
-                {missingCount > 0 ? `（${missingCount} 失效）` : ''}
-              </Tag>
-            </Tooltip>
-          );
+        title: '记忆',
+        key: 'summary',
+        render: (_: unknown, record: MemoryRecordView) => {
+          const related = record.related_memories ?? [];
+          const missing = related.filter(item => !item.title).length;
+          return <div className="memory-summary">
+            <Flex align="center" wrap gap={8}>
+              <Typography.Link onClick={e => { e.stopPropagation(); openDetail(record); }}>
+                {record.title || '无标题'}
+              </Typography.Link>
+              <Tag bordered={false}>{record.type}</Tag>
+            </Flex>
+            <p>{summarizeContent(record.content)}</p>
+            {record.applicable_scenes && <div className="memory-scope" title={record.applicable_scenes}>适用于 {record.applicable_scenes}</div>}
+            <Flex align="center" wrap gap={10}>
+              <small>#{record.id}</small><small title={record.created_at}>{memoryDate(record.created_at)}</small>
+              {!!related.length && <small>关联 {related.length} 条</small>}
+              {!!missing && <Typography.Text type="danger">{missing} 条关联失效</Typography.Text>}
+            </Flex>
+          </div>;
         },
-      },
-      {
-        title: '创建时间',
-        dataIndex: 'created_at',
-        key: 'created_at',
-        width: '10%',
-        render: (value: string) => value || '—',
       },
       {
         title: '操作',
         key: 'actions',
         fixed: 'right',
-        width: '9%',
+        width: 78,
         render: (_value: unknown, record: MemoryRecordView) => (
           <Space size={0}>
             <Tooltip title="详情">
@@ -632,80 +579,47 @@ export function MemoryManagementTab(): ReactElement {
   );
 
   return (
-    <Flex vertical gap={12}>
-      <Flex justify="space-between" align="center" wrap gap={12}>
-        <div>
-          <Typography.Title level={5} style={{ marginTop: 0, marginBottom: 0, fontSize: 16, fontWeight: 500 }}>
-            记忆管理
-          </Typography.Title>
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            编排者记忆库：记忆类型为自由文本；默认按「录入时间」从新到旧排列。
-          </Typography.Text>
-        </div>
-        <Flex gap={8} wrap>
-          <Button icon={<ReloadOutlined />} onClick={() => setReloadTick((tick) => tick + 1)}>
-            刷新
-          </Button>
-          <Button type="primary" icon={<PlusOutlined />} onClick={openRecordModal}>
-            手动录入记忆
-          </Button>
-        </Flex>
+    <Flex vertical gap={12} className="memory-library">
+      <Flex align="center" gap={8}>
+        <Input allowClear prefix={<SearchOutlined />} placeholder="搜索记忆标题" value={keywordInput}
+          onChange={e => {
+            setKeywordInput(e.target.value);
+            if (!e.target.value.trim()) handleKeywordSearch('');
+          }}
+          onPressEnter={e => { if (!e.nativeEvent.isComposing) handleKeywordSearch(keywordInput); }}
+          onBlur={() => { if (keywordInput.trim() !== keyword) handleKeywordSearch(keywordInput); }} />
+        <Button icon={<FilterOutlined />} aria-expanded={filtersOpen} onClick={() => setFiltersOpen(v => !v)}>
+          筛选{(typeFilter || timeRange) && ' · ' + (Number(!!typeFilter) + Number(!!timeRange))}
+        </Button>
+        <Button aria-label="刷新记忆" title="刷新" icon={<ReloadOutlined />} onClick={() => setReloadTick(tick => tick + 1)} />
+        <Button type="primary" icon={<PlusOutlined />} onClick={openRecordModal}>手动录入记忆</Button>
       </Flex>
-
-      <Row gutter={[8, 8]}>
-        <Col xs={24} sm={12}>
-          <Input.Search
-            allowClear
-            placeholder="筛选记忆类型（文本精确匹配）"
-            style={{ width: '100%' }}
-            value={typeInput}
-            onChange={(event) => {
-              const nextValue = event.target.value;
-              setTypeInput(nextValue);
-              if (nextValue.trim() === '') {
-                handleTypeFilterChange('');
-              }
+      <div hidden={!filtersOpen}>
+        <Flex gap={8} align="center" wrap>
+          <Input placeholder="记忆类型（精确匹配）" allowClear value={typeInput} style={{ width: 188 }}
+            onChange={e => {
+              setTypeInput(e.target.value);
+              if (!e.target.value.trim()) handleTypeFilterChange('');
             }}
-            onSearch={handleTypeFilterChange}
-            enterButton={<SearchOutlined />}
-          />
-        </Col>
-        <Col xs={24} sm={12}>
-          <Input.Search
-            allowClear
-            placeholder="搜索记忆标题"
-            style={{ width: '100%' }}
-            value={keywordInput}
-            onChange={(event) => setKeywordInput(event.target.value)}
-            onSearch={handleKeywordSearch}
-            enterButton={<SearchOutlined />}
-          />
-        </Col>
-        <Col xs={24}>
-          <Flex align="center" gap={8}>
-            <DatePicker.RangePicker
-              key={filterResetKey}
-              showTime
-              format="YYYY-MM-DD HH:mm:ss"
-              placeholder={['创建时间起', '创建时间止']}
-              onChange={handleTimeRangeChange}
-              style={{ flex: '1 1 0%' }}
-            />
-            <Button type="text" icon={<ReloadOutlined />} onClick={handleResetFilters}>
-              重置
-            </Button>
-          </Flex>
-        </Col>
-      </Row>
-
+            onBlur={() => { if (typeInput.trim() !== typeFilter) handleTypeFilterChange(typeInput); }}
+            onPressEnter={e => { if (!e.nativeEvent.isComposing) handleTypeFilterChange(typeInput); }} />
+          <DatePicker.RangePicker key={filterResetKey} showTime format="YYYY-MM-DD HH:mm:ss"
+            placeholder={['创建时间起', '创建时间止']} onChange={handleTimeRangeChange} style={{ flex: '1 0 317px' }} />
+          <Button type="text" onClick={handleResetFilters}>重置</Button>
+        </Flex>
+      </div>
+      <Flex justify="space-between" align="center">
+        <Typography.Text type="secondary">主智能体 · 全部对话共享</Typography.Text>
+        <Typography.Text type="secondary">{hasActiveFilters ? '匹配 ' : '共 '}{total} 条记忆</Typography.Text>
+      </Flex>
       <Table<MemoryRecordView>
+        showHeader={false}
         rowKey="id"
         size="small"
         columns={columns}
         dataSource={records}
         loading={{ spinning: loading, delay: 200 }}
         tableLayout="fixed"
-        scroll={{ x: '200%' }}
         onRow={(record) => ({
           onClick: () => openDetail(record),
           style: { cursor: 'pointer' },
@@ -716,7 +630,7 @@ export function MemoryManagementTab(): ReactElement {
           total,
           showSizeChanger: true,
           pageSizeOptions: [10, 20, 50],
-          showTotal: (count) => `共 ${count} 条`,
+          hideOnSinglePage: total <= DEFAULT_PAGE_SIZE && pageSize === DEFAULT_PAGE_SIZE,
           onChange: (nextPage, nextPageSize) => {
             if (nextPageSize !== pageSize) {
               setPageSize(nextPageSize);
@@ -775,7 +689,7 @@ export function MemoryManagementTab(): ReactElement {
           <Flex vertical gap={12}>
             <Space wrap size={[16, 8]}>
               <Typography.Text type="secondary">创建时间</Typography.Text>
-              <Typography.Text>{detail.created_at || '—'}</Typography.Text>
+              <Typography.Text>{memoryDate(detail.created_at)}</Typography.Text>
             </Space>
 
             <div>
@@ -803,9 +717,8 @@ export function MemoryManagementTab(): ReactElement {
                 style={{
                   whiteSpace: 'pre-wrap',
                   wordBreak: 'break-word',
-                  fontFamily: "'Cascadia Mono', Consolas, 'Courier New', monospace",
-                  fontSize: 13,
-                  lineHeight: 1.6,
+                  fontSize: 14,
+                  lineHeight: 1.8,
                   background: token.colorBgLayout,
                   border: `1px solid ${token.colorBorderSecondary}`,
                   borderRadius: token.borderRadius,

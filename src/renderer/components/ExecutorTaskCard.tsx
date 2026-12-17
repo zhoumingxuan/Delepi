@@ -3,12 +3,12 @@
  *
  * 布局（运行中卡片内容区）：
  * - 标题行：任务名（无显式文字样式，继承 ThoughtChain item title 默认值——与完成态
- *   ChatMessageContent 任务名观感一致；仅保留单行省略号溢出保护）+ 既有 ExecutionElapsedTime 计时；
+ *   ChatMessageContent 任务名观感一致；仅保留单行省略号溢出保护）+ 既有 TaskTime 计时；
  * - 思考行：最新一行思考（13px/20px colorTextSecondary，单行省略号；抽为 React.memo
  *   子组件 ThinkingLine：props 全原始值、无 key 无动画——值未变零重渲染零 DOM 变更，
  *   值变化仅原地更新文本节点；无思考时占位"执行子智能体正在执行…"）；
  * - 图标按钮：ProfileOutlined 24×24（Button text small），位于标题行 titleContent 的
- *   Flex 内、ExecutionElapsedTime 之后（marginLeft:auto 贴右、flexShrink:0、Flex
+ *   Flex 内、TaskTime 之后（marginLeft:auto 贴右、flexShrink:0、Flex
  *   align=center 垂直居中），点击打开右侧栏；三态：
  *   默认 colorTextTertiary / 悬停 colorText+colorFillTertiary / 激活（右栏正展示该任务）
  *   colorPrimary+colorPrimaryBg；aria-label="查看任务执行记录"。
@@ -23,7 +23,7 @@ import { ArrowRightOutlined } from '@ant-design/icons';
 import { Button, theme } from 'antd';
 import { memo } from 'react';
 import type { ReactElement } from 'react';
-import { ExecutionElapsedTime } from '../hooks/useElapsedSeconds';
+import { TaskTime } from '../hooks/useElapsedSeconds';
 import type { ExecutorTaskBadge } from '../lib/executor-record-messages';
 
 interface ThinkingLineProps {
@@ -76,7 +76,8 @@ export function ExecutorTaskCard(options: {
 
   const running = badge.status === 'running';
   const hasThinkingLine = Boolean(badge.latestThinkingLine);
-  const lineText = badge.latestThinkingLine || '执行子智能体正在执行…';
+  const lineText = badge.latestThinkingLine || (running ? '执行中' :
+    badge.status === 'completed' ? '已完成' : badge.status === 'aborted' ? '已停止' : '执行失败');
   const lineColor = hasThinkingLine
     ? running
       ? token.colorTextSecondary
@@ -87,6 +88,7 @@ export function ExecutorTaskCard(options: {
   const titleContent = (
     <Flex align="center" gap={8} style={{ minWidth: 0 }}>
       <span
+        title={badge.taskName}
         style={{
           overflow: 'hidden',
           whiteSpace: 'nowrap',
@@ -95,10 +97,10 @@ export function ExecutorTaskCard(options: {
       >
         {badge.taskName || '子智能体任务'}
       </span>
-      <ExecutionElapsedTime
+      <TaskTime
         active={running}
         startedAt={badge.startedAt}
-        finishedAt={running ? undefined : badge.finishedAt ?? badge.startedAt}
+        finishedAt={running ? undefined : badge.finishedAt}
       />
       {badge.hasRecords ? (
         <Button
@@ -112,16 +114,15 @@ export function ExecutorTaskCard(options: {
             onOpenPanel(badge.delegateCallId);
           }}
           style={{
-            width: 24,
             height: 24,
-            minWidth: 24,
             flexShrink: 0,
             marginLeft: 'auto',
             padding: 0,
-            color: panelActive ? token.colorPrimary : token.colorTextTertiary,
+            fontSize: 12,
+            color: token.colorPrimary,
             background: panelActive ? token.colorPrimaryBg : 'transparent',
           }}
-        />
+        >执行记录</Button>
       ) : null}
     </Flex>
   );

@@ -18,28 +18,28 @@ import { UpdatePrompt } from './components/UpdatePrompt';
  * 本项目旧 CSS 变量 → antd v6 token 映射（详见 4.2 节）
  */
 const baseToken: ThemeConfig['token'] = {
-  colorPrimary: '#2563eb',
-  colorInfo: '#2563eb',
-  colorSuccess: '#16a34a',
-  colorBgLayout: '#f0f2f5',
-  colorBgContainer: '#fafbfc',
+  colorPrimary: '#166ade',
+  colorInfo: '#166ade',
+  colorSuccess: '#09836c',
+  colorBgLayout: '#f6f8fb',
+  colorBgContainer: '#ffffff',
   colorBgElevated: '#ffffff',
-  colorText: '#111827',
+  colorText: '#17233c',
   colorTextSecondary: '#6b7280',
   colorBorder: '#e5e7eb',
   colorBorderSecondary: '#e5e7eb',
-  borderRadius: 6,
-  borderRadiusLG: 8,
+  borderRadius: 8,
+  borderRadiusLG: 12,
   borderRadiusSM: 4,
   boxShadow: 'none',
-  boxShadowSecondary: 'none',
+  boxShadowSecondary: '0 8px 32px #1e32511a, 0 0 0 1px #162d530b',
   boxShadowTertiary: 'none',
-  controlHeight: 40,
+  controlHeight: 36,
   controlHeightLG: 44,
-  fontSize: 15,
+  fontSize: 14,
   fontSizeLG: 16,
   lineWidth: 1,
-  fontFamily: "'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif",
+  fontFamily: "'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Micro Hei', sans-serif",
 };
 
 export default function App() {
@@ -51,7 +51,7 @@ export default function App() {
         token: baseToken,
         components: {
           Button: {
-            contentFontSize: 15,
+            contentFontSize: 14,
             primaryShadow: 'none',
           },
         },

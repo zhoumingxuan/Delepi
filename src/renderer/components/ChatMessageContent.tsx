@@ -19,10 +19,14 @@
  *   且 status !== 'loading' 时直接返回 null，避免渲染空 bubble
  */
 
-import { Button, Flex, Image, Space, Spin, Typography } from 'antd';
+import { Button, Flex, Space, Spin, Typography } from 'antd';
 import { ThoughtChain } from '@ant-design/x';
 import { FileOutlined } from '@ant-design/icons';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { isDelegatedExecutorToolCall, isMemoryAction } from '../lib/task-output';
+import { DelegatedResult, MemoryAction } from './TaskOutput';
+import { useFileViewer } from './FileViewer';
+import { PreviewImage } from './PreviewImage';
 import { RichMarkdown } from './RichMarkdown';
 import { ThinkingBlock } from './ThinkingBlock';
 import type { ToolCallInfo } from './ToolCallCard';
@@ -34,13 +38,13 @@ import type { AssistantMessageSegment } from '../lib/message-filter';
 // 工具显示名解析与 ToolSummary 类型统一由 lib/tool-display-names 提供（ToolCallCard 兜底路径 /
 // ToolCallGroupCard 统计路径与本组件主路径同一来源；独立模块避免 ToolCallCard ↔ ChatMessageContent 循环依赖）。
 import type { ToolSummary } from '../lib/tool-display-names';
-import { resolveToolDisplayName } from '../lib/tool-display-names';
+import { resolveToolDisplayName, pickTaskTitleFromArguments } from '../lib/tool-display-names';
 export type { ToolSummary } from '../lib/tool-display-names';
-export { resolveToolDisplayName } from '../lib/tool-display-names';
+export { resolveToolDisplayName, pickTaskTitleFromArguments } from '../lib/tool-display-names';
 // executor 进度切分（增量缓存版，cacheKey=callId 级）：thinking/progress 拆分与最新进度行提取
 import { latestToolProgressTextCached, splitLoadingToolContentCached } from '../lib/executor-thinking';
 import { isEmptyAssistantBubble } from '../lib/message-filter';
-import { ExecutionElapsedTime } from '../hooks/useElapsedSeconds';
+import { TaskTime } from '../hooks/useElapsedSeconds';
 // executor 任务虚拟消息徽标分发（任务卡=最新一行思考+图标按钮）；
 //   EXECUTOR_RECORD_PANEL_ENABLED 纯显示开关（useExecutorTaskRecords 顶部，默认 true）——
 //   置 false 即短路回既有渲染（单点回滚）
@@ -52,14 +56,6 @@ const USER_TEXT_COLLAPSE_THRESHOLD = 600;
 
 /** 完成态工具结果展开区滚动高度上限（px）：与 ThinkingBlock 展开上限同族，避免展开大 JSON 无限撑高消息流 */
 const TOOL_RESULT_EXPANDED_MAX_HEIGHT_PX = 320;
-
-/**
- * 图片附件 previewUrl 缺失时的占位符
- * 使用 1x1 透明 PNG (data URI) 兜底,antd Image.fallback 会替换显示
- * 不再用 attachment.storageKey 兜底(storageKey 不是合法 URL,会触发 404)
- */
-const FALLBACK_IMAGE_PLACEHOLDER =
-  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 
 function isJsonString(value: string): boolean {
   try {
@@ -93,7 +89,7 @@ function getUrlFileName(urlText: string): string {
   }
 }
 
-function collectStructuredFileUrls(value: unknown): {
+export function collectStructuredFileUrls(value: unknown): {
   imageUrls: string[];
   fileUrls: string[];
 } {
@@ -214,46 +210,6 @@ function renderLoadingToolContent(
   );
 }
 
-function parseToolArguments(
-  rawArguments: string,
-): Record<string, unknown> | null {
-  if (!rawArguments) {
-    return null;
-  }
-
-  try {
-    const parsed = JSON.parse(rawArguments) as unknown;
-
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return null;
-    }
-
-    return parsed as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-}
-
-export function pickTaskTitleFromArguments(rawArguments: string): string | null {
-  const parsedArguments = parseToolArguments(rawArguments);
-
-  if (!parsedArguments) {
-    return null;
-  }
-
-  const candidateKeys = ['taskname', 'task_name'] as const;
-
-  for (const key of candidateKeys) {
-    const value = parsedArguments[key];
-
-    if (typeof value === 'string' && value.trim()) {
-      return value.trim();
-    }
-  }
-
-  return null;
-}
-
 function resolveTaskDisplayTitle(options: {
   toolName: string;
   rawArguments: string;
@@ -267,9 +223,7 @@ function resolveTaskDisplayTitle(options: {
   return taskTitle || toolDisplayName;
 }
 
-export function isDelegatedExecutorToolCall(toolCall: ToolCallInfo): boolean {
-  return toolCall.isDelegatedExecutor === true || toolCall.name === 'delegate_executor';
-}
+export { isDelegatedExecutorToolCall } from '../lib/task-output';
 
 function buildLegacySegments(
   thinking: string,
@@ -333,25 +287,14 @@ function renderToolResultSegment(
     rawArguments: toolCall.arguments,
     toolSummaries,
   });
-  const shouldShowElapsed = loading || Boolean(toolCall.startedAt);
   const delegated = isDelegatedExecutorToolCall(toolCall);
-  const titleContent = shouldShowElapsed ? (
-    <Flex align="center" gap={8}>
+  const titleContent = (
+    <Flex align="center" gap={8} wrap>
       <span>{title}</span>
-      <ExecutionElapsedTime
-        active={loading}
-        startedAt={toolCall.startedAt ?? createdAt}
-        finishedAt={loading ? undefined : toolCall.finishedAt ?? createdAt}
-      />
+      {(delegated || loading || toolCall.startedAt) && <TaskTime active={loading}
+        startedAt={toolCall.startedAt} finishedAt={toolCall.finishedAt} recordedAt={createdAt} />}
     </Flex>
-  ) : delegated ? (
-    <Flex align="center" gap={8}>
-      <span>{title}</span>
-    </Flex>
-  ) : (
-    title
   );
-// thinking/进度仅执行中（loading 分支）渲染；完成态仅渲染 Result
   const thinkingText = options?.thinkingText?.trim() || '';
 // 运行中（loading）不把 toolCall.result（=末项子工具结果 JSON）作为渲染输入，
 //   使用 options.content（=message.content=快照 payload.result：思考全量/最新进度文本）——
@@ -394,7 +337,7 @@ function renderToolResultSegment(
             key: messageId,
             title: titleContent,
             content: renderedContent,
-            status: toolCall.isError ? 'error' : loading ? 'loading' : 'success',
+            status: toolCall.isError || toolCall.status === 'error' ? 'error' : loading ? 'loading' : 'success',
             collapsible: !loading,
           },
         ]}
@@ -422,105 +365,30 @@ function renderUserAttachmentSummary(attachments: ChatAttachment[]): string {
   return `已发送 ${attachments.length} 个附件`;
 }
 
-/**
- * 辅助函数：渲染附件区域（Image.PreviewGroup + FileOutlined 文件条）
- * 
- *
- * 实现要点：
- * - 图片：antd Image.PreviewGroup，单图 320px，多图 152px（square）
- * - 文件：Flex + FileOutlined + 文件名 + size 文件条
- * - 点击图片：Image.PreviewGroup 触发预览
- * - 点击文件：走 IPC_FILE.OPEN，主进程 shell.openPath 用系统默认应用打开
- *
- * src 解析：
- * - 优先用 attachment.previewUrl（ChatAttachment & { previewUrl?: string } 扩展字段）
- * - fallback 到 attachment.storageKey（实际不会渲染,仅作 preview 兜底）
- */
-function renderUserAttachments(attachments: ChatAttachment[]) {
-  if (!attachments.length) {
-    return null;
-  }
-
-  const imageCount = attachments.filter((attachment) =>
-    isImageContentType(attachment.contentType),
-  ).length;
-  const imageSize = imageCount <= 1 ? 320 : 152;
-
-  return (
-    <Image.PreviewGroup>
-      <Flex wrap gap={8} justify="flex-end">
-        {attachments.map((attachment) =>
-          isImageContentType(attachment.contentType) ? (
-            <Image
-              key={attachment.id || attachment.storageKey}
-              // previewUrl 缺失时不渲染 Image 显示占位图
-//   previewUrl 缺失时显示占位气泡（storageKey 不是合法 src，直接兜底会触发 404；
-//   占位图使用户直观看到预览失效，而非看到损坏图）
-              src={
-                (attachment as ChatAttachment & { previewUrl?: string }).previewUrl ||
-                FALLBACK_IMAGE_PLACEHOLDER
-              }
-              alt={attachment.name}
-              loading="lazy"
-              width={imageSize}
-              height={imageSize}
-              fallback={FALLBACK_IMAGE_PLACEHOLDER}
-              style={{
-                display: 'block',
-                objectFit: 'cover',
-                borderRadius: 16,
-                overflow: 'hidden',
-              }}
-              preview={false}
-            />
-          ) : (
-            <Flex
-              key={attachment.id || attachment.storageKey}
-              align="center"
-              gap={8}
-              onClick={() => {
-// 点击历史文件触发 IPC_FILE.OPEN 走 shell.openPath
-                if (window.electronAPI?.file?.open) {
-                  void window.electronAPI.file.open(attachment.storageKey).catch((err: unknown) => {
-                    // eslint-disable-next-line no-console
-                    console.warn('[ChatMessageContent] open file failed:', err);
-                  });
-                }
-              }}
-              style={{
-                maxWidth: 240,
-                padding: '8px 10px',
-                border: '1px solid rgba(0, 0, 0, 0.08)',
-                borderRadius: 16,
-                background: '#fff',
-                cursor: 'pointer',
-              }}
-            >
-              <FileOutlined />
-              <Typography.Text ellipsis style={{ minWidth: 0, flex: 1 }}>
-                {attachment.name}
-              </Typography.Text>
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                {formatFileSize(attachment.size)}
-              </Typography.Text>
-            </Flex>
-          ),
-        )}
-      </Flex>
-    </Image.PreviewGroup>
-  );
+function UserAttachments({ attachments }: { attachments: ChatAttachment[] }) {
+  const view = useFileViewer();
+  const imageSize = attachments.filter(a => isImageContentType(a.contentType)).length <= 1 ? 300 : 144;
+  return <Flex wrap gap={8} justify="flex-end">
+    {attachments.map(a => {
+      const key = a.id || a.storageKey;
+      const src = (a as ChatAttachment & { previewUrl?: string }).previewUrl;
+      return isImageContentType(a.contentType) && src ?
+        <PreviewImage key={key} src={src} alt={a.name} size={imageSize} /> :
+        <button key={key} className="file-chip" title={a.name}
+          onClick={() => view({ target: a.storageKey, name: a.name, size: a.size, uploaded: true })}>
+          <FileOutlined /><span>{a.name}</span><small>{formatFileSize(a.size)}</small>
+        </button>;
+    })}
+  </Flex>;
 }
 
-/**
- * 辅助函数：格式化文件大小(B/KB/MB)
- */
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** 用户文本气泡（: 使用 #171717 背景 + 白字） */
+/** 用户文本气泡 */
 function UserTextBubble({ text }: { text: string }) {
   const [expanded, setExpanded] = useState(false);
   const shouldCollapse = text.length > USER_TEXT_COLLAPSE_THRESHOLD;
@@ -535,9 +403,9 @@ function UserTextBubble({ text }: { text: string }) {
         alignSelf: 'flex-end',
         maxWidth: '100%',
         padding: '10px 14px',
-        borderRadius: 22,
-        background: '#171717',
-        color: '#fff',
+        borderRadius: 14,
+        background: '#edf3ff',
+        color: '#1c335a',
       }}
     >
       <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
@@ -551,7 +419,6 @@ function UserTextBubble({ text }: { text: string }) {
           style={{
             height: 'auto',
             padding: '8px 0 0',
-            color: '#fff',
           }}
         >
           {expanded ? '收起' : '更多'}
@@ -689,7 +556,7 @@ export const ChatMessageContent = memo(function ChatMessageContent({
     const text = message.content || '';
 
     // 渲染附件区域(Image.PreviewGroup + FileOutlined 文件条)
-    const attachmentContent = renderUserAttachments(attachments);
+    const attachmentContent = attachments.length ? <UserAttachments attachments={attachments} /> : null;
 
 // 情况 1：仅附件无文本 → 仅显示附件
     if (!text && attachments.length > 0) {
@@ -751,6 +618,10 @@ export const ChatMessageContent = memo(function ChatMessageContent({
     }
     // 优先使用 ThoughtChain 渲染（更丰富的展示：执行耗时 + 思考/进度分离）
     // 若结构化字段缺失则退回 ToolCallCard 兜底
+    if (isMemoryAction(toolInfo.name)) return <MemoryAction call={toolInfo} />;
+    if (isDelegatedExecutorToolCall(toolInfo) && toolInfo.status !== 'loading') {
+      return <DelegatedResult call={toolInfo} recordedAt={message.createdAt} aborted={message.status === 'abort'} />;
+    }
     if (toolInfo.startedAt || toolInfo.finishedAt) {
       return renderToolResultSegment(
         message.id,
@@ -761,7 +632,7 @@ export const ChatMessageContent = memo(function ChatMessageContent({
         { includeStructuredFilePreview: true, thinkingText: message.thinking, progressText: message.progress, content: message.content },
       );
     }
-    return <ToolCallCard toolCall={toolInfo} />;
+    return <ToolCallCard toolCall={toolInfo} recordedAt={message.createdAt} />;
   }
 
   // 助理消息

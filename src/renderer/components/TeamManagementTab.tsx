@@ -3,7 +3,7 @@
  *
  * 功能：
  * - 成员表格：人员昵称 / 角色类型 / 职业 / 职责 / 多任务并行 / 启用状态 / 基础技能标签 / 沉淀技能 / 操作
- * - 关键字过滤：按「人员昵称」或「职业」模糊匹配（主进程参数化 LIKE，服务端过滤）
+ * - 关键字过滤：在已加载的昵称、角色、职业、职责和技能标签中检索
  * - 新增/编辑弹框：antd Modal 承载表单，昵称、角色类型（中文单选）、职业、职责、
  *   多任务并行开关、启用状态开关、基础技能标签多选（选项=主进程固定返回的内置基础技能集合）
  * - 删除：Modal 二次确认，主进程在事务内同时清理 team_members 与 team_member_skills
@@ -19,7 +19,6 @@ import type { ReactElement } from 'react';
 import {
   App as AntApp,
   Button,
-  Divider,
   Flex,
   Input,
   Modal,
@@ -30,7 +29,7 @@ import {
   Typography,
   theme,
 } from 'antd';
-import type { TableProps } from 'antd';
+
 import { PlusOutlined } from '@ant-design/icons';
 
 /** 人员列表项（字段与主进程 TeamMemberListItem 一一对应） */
@@ -98,51 +97,6 @@ const ROLE_TYPE_OPTIONS: Array<{ value: number; label: string }> = [
 const MAX_SKILL_TAG_COUNT = 20;
 
 /** 表格本体最小高度（px）：表头 + 数据区的保底高度，0/1 行数据时表格本体仍是一块完整区域，而不是一条「表头 + 一行」 */
-const TABLE_MIN_HEIGHT = 320;
-
-/** 数据区最大高度（px）：数据行超过该高度时在数据区内部纵向滚动、表头常驻（antd 6.6.1 scroll.y 走固定表头形态） */
-const TABLE_BODY_MAX_HEIGHT = 400;
-
-/** 表格专属根类名：高度自适应样式只挂在该前缀之下，不触碰任何全局 .ant-* 规则（样式在本文件内注入，不新增 css 文件） */
-const TABLE_ROOT_CLASS_NAME = 'team-management-table';
-
-/**
- * 表格高度自适应样式（作用域化，前缀 = 表格专属 rootClassName）：
- * - 固定表头分支下 rc-table 只把 styles.content 用在非固定表头的 .ant-table-content 上，
- *   styles.body.wrapper 又落在 tbody（min-height 对 table-row-group 不生效），因此只能以作用域 CSS 下发；
- * - 容器 flex 纵向：表头定高、数据区 flex:1 撑满 → 表格本体总高 = max(最小高度, 表头高 + 数据行高)；
- * - 数据区仍保留 scroll.y 的 max-height → 内容超过最大高度才在数据区内部滚动，表头不随滚；
- * - 最小高度按内容盒计算（content-box），收边的 1px 线不占用最小高度，表头 + 数据区净高恒不低于最小高度；
- * - 白色表面 + 底部闭合线：最小高度区间内呈现为一块有底色的完整表格区域，不与抽屉底色融为一体。
- */
-function buildTeamTableCss(colorBgElevated: string, colorBorderSecondary: string): string {
-  return `
-.${TABLE_ROOT_CLASS_NAME} .ant-table {
-  background: ${colorBgElevated};
-}
-.${TABLE_ROOT_CLASS_NAME} .ant-table-container {
-  display: flex;
-  flex-direction: column;
-  box-sizing: content-box;
-  min-height: ${TABLE_MIN_HEIGHT}px;
-  border-bottom: 1px solid ${colorBorderSecondary};
-}
-.${TABLE_ROOT_CLASS_NAME} .ant-table-body {
-  flex: 1 1 auto;
-}
-.${TABLE_ROOT_CLASS_NAME} .ant-table-tbody .ant-table-placeholder .ant-table-cell {
-  border-bottom: 0;
-}
-.${TABLE_ROOT_CLASS_NAME} .ant-table-thead > tr > th {
-  white-space: nowrap;
-}
-`;
-}
-
-/**
- * 剥离 Electron 对主进程 handler 抛错的固定包装前缀：
- * 「Error invoking remote method 'team:create': Error: 人员昵称「x」已存在，请更换」→「人员昵称「x」已存在，请更换」
- */
 const IPC_ERROR_PREFIX_RE = /^(?:Error invoking remote method '[^']*':\s*)?(?:Error:\s*)*/;
 
 /** 把 IPC 异常转成可直接展示的中文文案 */
@@ -155,10 +109,9 @@ function toReadableError(error: unknown, fallback: string): string {
 export function TeamManagementTab(): ReactElement {
   const { token } = theme.useToken();
   const { message: antdMessage, modal: antdModal } = AntApp.useApp();
-  const teamTableCss = useMemo(
-    () => buildTeamTableCss(token.colorBgElevated, token.colorBorderSecondary),
-    [token.colorBgElevated, token.colorBorderSecondary],
-  );
+  const [query, setQuery] = useState('');
+  const [state, setState] = useState('all');
+  const [changing, setChanging] = useState('');
   const teamApi = useMemo(
     () => (window as unknown as { electronAPI?: { team?: TeamApi } }).electronAPI?.team,
     [],
@@ -312,6 +265,7 @@ export function TeamManagementTab(): ReactElement {
         return;
       }
       try {
+        setChanging(record.nickname);
         await teamApi.update({
           nickname: record.nickname,
           roleType: typeof record.roleType === 'number' ? record.roleType : 1,
@@ -326,6 +280,8 @@ export function TeamManagementTab(): ReactElement {
         await loadMembers();
       } catch (error) {
         antdMessage.error(`切换启用状态失败：${toReadableError(error, '未知错误')}`);
+      } finally {
+        setChanging('');
       }
     },
     [teamApi, antdMessage, loadMembers],
@@ -426,148 +382,55 @@ export function TeamManagementTab(): ReactElement {
     return merged.map((tag) => ({ value: tag, label: tag }));
   }, [skillTags, formSkillTags]);
 
-  const columns = useMemo<NonNullable<TableProps<TeamMemberListItem>['columns']>>(
-    () => [
-      {
-        title: '人员昵称',
-        dataIndex: 'nickname',
-        key: 'nickname',
-        width: 120,
-        ellipsis: true,
-        render: (value: string) => value || '—',
-      },
-      {
-        title: '角色类型',
-        dataIndex: 'roleLabel',
-        key: 'roleLabel',
-        width: 110,
-        align: 'center',
-        render: (value: string) => value || '—',
-      },
-      {
-        title: '职业',
-        dataIndex: 'profession',
-        key: 'profession',
-        width: 110,
-        ellipsis: true,
-        render: (value: string) => value || '—',
-      },
-      {
-        // 唯一不定宽列：其余 7 列按百分比分配后，本列自动吸收容器剩余宽度（长文本列优先给宽度）
-        title: '职责',
-        dataIndex: 'duty',
-        key: 'duty',
-        width: 260,
-        ellipsis: true,
-        render: (value: string) => value || '—',
-      },
-      {
-        title: '多任务并行',
-        dataIndex: 'isMultiTaskParallel',
-        key: 'isMultiTaskParallel',
-        width: 130,
-        align: 'center',
-        render: (value: boolean) => (value ? '是' : '否'),
-      },
-      {
-        // 状态展示与启停入口合并为同一处：列内 Switch 既表达启用状态，又就地完成切换
-        title: '启用状态',
-        dataIndex: 'enabled',
-        key: 'enabled',
-        width: 110,
-        align: 'center',
-        render: (value: boolean, record: TeamMemberListItem) => (
-          <Switch size="small" checked={value} onChange={() => void toggleMemberEnabled(record)} />
-        ),
-      },
-      {
-        title: '基础技能标签',
-        dataIndex: 'skillTags',
-        key: 'skillTags',
-        width: 170,
-        render: (tags: string[]) =>
-          Array.isArray(tags) && tags.length > 0 ? (
-            <Flex wrap gap={4}>
-              {tags.map((tag) => (
-                <Tag key={tag}>{tag}</Tag>
-              ))}
-            </Flex>
-          ) : (
-            '—'
-          ),
-      },
-      {
-        // 沉淀技能：只读入口，弹框展示该人员 roles/<昵称>/skills 下的技能名称与适用条件
-        title: '沉淀技能',
-        key: 'roleSkills',
-        width: 96,
-        align: 'center',
-        render: (_value: unknown, record: TeamMemberListItem) => (
-          <Button type="link" size="small" onClick={() => void openSkillPreview(record)}>
-            查看
-          </Button>
-        ),
-      },
-      {
-        title: '操作',
-        key: 'actions',
-        fixed: 'right',
-        width: 118,
-        render: (_value: unknown, record: TeamMemberListItem) => (
-          <Flex gap={4} wrap="nowrap">
-            <Button type="link" size="small" onClick={() => startEdit(record)}>
-              编辑
-            </Button>
-            <Button type="link" size="small" danger onClick={() => confirmDelete(record)}>
-              删除
-            </Button>
-          </Flex>
-        ),
-      },
-    ],
-    [startEdit, confirmDelete, toggleMemberEnabled, openSkillPreview],
-  );
+  const filtered = useMemo(() => members.filter(m =>
+    (state === 'all' || m.enabled === (state === 'enabled')) &&
+    [m.nickname, m.roleLabel, m.profession, m.duty, ...(m.skillTags ?? [])]
+      .join(' ').toLowerCase().includes(query.trim().toLowerCase())), [members, query, state]);
 
   return (
-    <div style={{ padding: 0 }}>
-      <Flex justify="space-between" align="center" gap={12}>
-        <Typography.Title
-          level={5}
-          style={{
-            marginTop: 0,
-            marginBottom: 0,
-            fontSize: 16,
-            fontWeight: 500,
-            color: token.colorText,
-          }}
-        >
-          人员管理
-        </Typography.Title>
-        <Flex gap={8} style={{ flexShrink: 0 }}>
-          <Button type="primary" icon={<PlusOutlined />} onClick={startCreate}>
-            新增人员
-          </Button>
-        </Flex>
+    <div className="members">
+      <Flex align="center" gap={10}>
+        <Input.Search allowClear placeholder="搜索人员、职责或技能" value={query}
+          onChange={e => setQuery(e.target.value)} />
+        <Select value={state} aria-label="启用状态" onChange={setState} style={{ width: 152 }}
+          options={[{ value: 'all', label: '全部人员' }, { value: 'enabled', label: '已启用' }, { value: 'disabled', label: '已停用' }]} />
+        <Button type="primary" icon={<PlusOutlined />} onClick={startCreate}>新增人员</Button>
       </Flex>
-
-      <Divider style={{ margin: '12px 0 16px' }} />
-
-      {/* 高度自适应样式：只以表格专属 rootClassName 为前缀，不写全局 .ant-* 规则 */}
-      <style>{teamTableCss}</style>
-
       <Table<TeamMemberListItem>
-        size="small"
-        rowKey="rowId"
-        loading={loading}
-        columns={columns}
-        dataSource={members}
-        pagination={false}
-        scroll={{ x: 1224, y: TABLE_BODY_MAX_HEIGHT }}
-        rootClassName={TABLE_ROOT_CLASS_NAME}
+        size="small" rowKey="rowId" loading={loading} showHeader={false}
+        columns={[
+          { key: 'member', render: (_, m) => <div className="member-summary">
+            <Flex align="center" wrap gap={8}>
+              <strong>{m.nickname}</strong><Tag>{m.roleLabel}</Tag>
+              {m.profession && <span>{m.profession}</span>}
+              <Typography.Text type="secondary">{m.isMultiTaskParallel ? '可并行' : '单任务'}</Typography.Text>
+            </Flex>
+            {m.duty && <Typography.Paragraph ellipsis={{ rows: 2, expandable: true, symbol: '展开' }}>{m.duty}</Typography.Paragraph>}
+            <Flex wrap gap={4}>{m.skillTags?.map(tag => <Tag key={tag}>{tag}</Tag>)}</Flex>
+            <Flex align="center" gap={8} wrap>
+              <Button size="small" type="link" onClick={() => void openSkillPreview(m)}>沉淀技能</Button>
+              <Button size="small" type="text" onClick={() => {
+                startEdit(m);
+                setEditingNickname(null);
+                setFormNickname('');
+                setFormEnabled(false);
+              }}>以此新建</Button>
+              <Button size="small" type="text" danger disabled={!!changing} onClick={() => confirmDelete(m)}>删除</Button>
+            </Flex>
+          </div> },
+          { key: 'actions', width: 100, render: (_, m) => <Flex vertical gap={12} align="center">
+            <Switch checkedChildren="启用" unCheckedChildren="停用" checked={m.enabled}
+              loading={changing === m.nickname} disabled={!!changing} aria-label={'启用 ' + m.nickname}
+              onChange={() => void toggleMemberEnabled(m)} />
+            <Button size="small" disabled={!!changing} onClick={() => startEdit(m)}>编辑</Button>
+          </Flex> },
+        ]}
+        dataSource={filtered}
+        pagination={{ pageSize: 12, hideOnSinglePage: true, showSizeChanger: false }}
         style={{ marginTop: 12 }}
         locale={{
           emptyText: (
-            <div style={{ padding: '56px 0' }}>暂无人员，请点击右上角「新增人员」添加</div>
+            <div style={{ padding: '56px 0' }}>{members.length ? '未找到匹配的人员' : '暂无人员'}</div>
           ),
         }}
       />
@@ -645,6 +508,10 @@ export function TeamManagementTab(): ReactElement {
           </Flex>
 
           <Flex gap={24} wrap="wrap">
+            <Flex align="center" gap={8}>
+              <Typography.Text type="secondary">启用人员</Typography.Text>
+              <Switch aria-label="启用人员" checked={formEnabled} onChange={setFormEnabled} />
+            </Flex>
             <Flex align="center" gap={8}>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                 是否支持多任务并行

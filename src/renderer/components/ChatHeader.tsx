@@ -1,136 +1,102 @@
-/**
- * ChatHeader 顶部栏组件
- *  */
+import { useState } from 'react';
+import { Button, Input, Modal } from 'antd';
+import {
+  ApartmentOutlined, DownOutlined, FolderOpenOutlined, MenuFoldOutlined,
+  MenuUnfoldOutlined, PlusOutlined, SearchOutlined, SettingOutlined,
+} from '@ant-design/icons';
+import type { SidebarConversation } from './Sidebar';
+import type { Project } from '../hooks/useProjects';
 
-import { memo, useState, type ReactElement } from 'react';
-import { Button, Input, Typography, theme } from 'antd';
-import { SettingOutlined, MenuOutlined, EditOutlined } from '@ant-design/icons';
+export type Panel = 'tasks' | 'files';
 
-const { Title } = Typography;
-
-/** 标题编辑入口配置（提供时标题旁显示编辑按钮，点击进入编辑态） */
-export interface ChatHeaderEditable {
-  /** 当前会话 ID（供提交侧定位会话） */
-  conversationId: string;
-  /** 提交重命名（由父层接线，如 useChat.renameConversation） */
-  onRename: (title: string) => void | Promise<void>;
-}
-
-interface ChatHeaderProps {
+interface HeaderProps {
   title: string;
-  subtitle?: string | undefined;
-  isRunning?: boolean | undefined;
-  showMenuButton?: boolean | undefined;
-  onMenuClick?: (() => void) | undefined;
-  onSettingsClick?: (() => void) | undefined;
-/** 可选编辑入口（未提供时保持现状渲染，零差异） */
-  editable?: ChatHeaderEditable | undefined;
+  project: string;
+  model: string;
+  isRunning: boolean;
+  collapsed: boolean;
+  panel: Panel | null;
+  onMenuClick: () => void;
+  onSettingsClick: () => void;
+  onSearch: () => void;
+  onNewChat: () => void;
+  onPanel: (panel: Panel) => void;
 }
 
-export const ChatHeader = memo(function ChatHeader({
-  title,
-  subtitle,
-  isRunning = false,
-  showMenuButton = false,
-  onMenuClick,
-  onSettingsClick,
-  editable,
-}: ChatHeaderProps): ReactElement {
-  const { token } = theme.useToken();
-
-// 标题编辑态（点击编辑图标进入；回车/失焦提交，Esc 取消）
-  const [editing, setEditing] = useState(false);
-  const [draftTitle, setDraftTitle] = useState('');
-
-  const startEditing = () => {
-    setDraftTitle(title);
-    setEditing(true);
-  };
-
-  const submitRename = () => {
-    const value = draftTitle.trim();
-    setEditing(false);
-    if (editable && value && value !== title) {
-      void editable.onRename(value);
-    }
-  };
-
-  return (
-    <div
-      style={{
-        display: 'flex',
-        flexShrink: 0,
-        alignItems: 'center',
-        gap: 12,
-        padding: '16px 24px',
-        borderBottom: `1px solid ${token.colorBorderSecondary}`,
-        background: token.colorBgContainer,
-        zIndex: 1,
-      }}
-    >
-      {showMenuButton ? (
-        <Button
-          type="text"
-          icon={<MenuOutlined />}
-          onClick={onMenuClick}
-        />
-      ) : null}
-
-      <div style={{ flex: 1, minWidth: 0 }}>
-        {editing ? (
-          <Input
-            size="small"
-            value={draftTitle}
-            autoFocus
-            onChange={(event) => setDraftTitle(event.target.value)}
-            onPressEnter={submitRename}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                setEditing(false);
-              }
-            }}
-            onBlur={submitRename}
-            style={{ maxWidth: 360, fontSize: 16 }}
-          />
-        ) : (
-          <Title
-            level={4}
-            ellipsis
-            style={{ margin: 0, fontSize: 20 }}
-          >
-            {title}
-          </Title>
-        )}
-        {subtitle ? (
-          <Typography.Text
-            type="secondary"
-            ellipsis
-            style={{ fontSize: 13, display: 'block' }}
-          >
-            {subtitle}
-          </Typography.Text>
-        ) : null}
-      </div>
-
-      {editable && !editing ? (
-        <Button
-          type="text"
-          size="small"
-          icon={<EditOutlined />}
-          onClick={startEditing}
-          title="重命名对话"
-        />
-      ) : null}
-
-      {onSettingsClick ? (
-        <Button
-          type="text"
-          icon={<SettingOutlined />}
-          onClick={onSettingsClick}
-        >
-          配置
-        </Button>
-      ) : null}
+export function ChatHeader(props: HeaderProps) {
+  const { collapsed, project, title, model, panel, onPanel } = props;
+  const toggle = collapsed ? '展开侧栏' : '收起侧栏';
+  return <header className="workspace-header">
+    <Button type="text" icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+      aria-label={toggle} title={toggle + ' (Ctrl+B)'} onClick={props.onMenuClick} />
+    {collapsed && <>
+      <Button type="text" icon={<PlusOutlined />} title="新建对话" aria-label="新建对话" onClick={props.onNewChat} />
+      <Button type="text" icon={<SearchOutlined />} title="快速查找" aria-label="快速查找" onClick={props.onSearch} />
+    </>}
+    <div className="workspace-title" title={[project, title].filter(Boolean).join(' / ')}>
+      {project && <span>{project} / </span>}{title}
     </div>
-  );
-});
+    {props.isRunning && <span className="run-state" role="status"><i className="state-dot active" />执行中</span>}
+    {model && <Button className="model-switch" type="text" title={'模型方案 · ' + model}
+      onClick={props.onSettingsClick}><span>{model}</span><DownOutlined /></Button>}
+    <div className="panel-actions">
+      <Button type="text" aria-pressed={panel === 'tasks'} icon={<ApartmentOutlined />}
+        onClick={() => onPanel('tasks')}>任务</Button>
+      <Button type="text" aria-pressed={panel === 'files'} icon={<FolderOpenOutlined />}
+        onClick={() => onPanel('files')}>文件</Button>
+      {collapsed && <Button type="text" icon={<SettingOutlined />} aria-label="设置" title="设置" onClick={props.onSettingsClick} />}
+    </div>
+  </header>;
+}
+
+interface QuickProps {
+  conversations: SidebarConversation[];
+  projects: Project[];
+  commands: { label: string; run: () => void }[];
+  onSelect: (id: string) => void;
+  onClose: () => void;
+}
+
+export function QuickOpen({ conversations, projects, commands, onSelect, onClose }: QuickProps) {
+  const [text, setText] = useState('');
+  const [index, setIndex] = useState(0);
+  const query = text.trim().toLocaleLowerCase();
+  const options = commands.filter(c => c.label.toLocaleLowerCase().includes(query))
+    .map(c => ({ ...c, id: c.label, info: '操作' }));
+  const owners = new Map(projects.flatMap(p => p.ids.map(id => [id, p.name] as const)));
+  for (const item of conversations) {
+    if (options.length >= 40) break;
+    const label = item.title?.trim() || '未命名对话';
+    const info = [owners.get(item.id), ...(item.tags ?? []), (item.updatedAt || item.createdAt)?.slice(0, 10)]
+      .filter(Boolean).join(' · ');
+    if ((label + ' ' + info).toLocaleLowerCase().includes(query)) {
+      options.push({ id: item.id, label, info, run: () => onSelect(item.id) });
+    }
+  }
+  const select = (i: number) => {
+    if (!options[i]) return;
+    onClose();
+    options[i].run();
+  };
+  return <Modal open onCancel={onClose} footer={null} closable={false} width={580} className="quick-open">
+    <Input autoFocus prefix={<SearchOutlined />} variant="borderless" value={text}
+      aria-label="快速查找" placeholder="搜索对话、项目、标签或操作" onChange={e => { setText(e.target.value); setIndex(0); }}
+      onKeyDown={e => {
+        if (e.nativeEvent.isComposing || !options.length) return;
+        if (e.key === 'Enter') select(index);
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          const next = (index + (e.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
+          setIndex(next);
+          document.getElementById('quick-' + next)?.scrollIntoView({ block: 'nearest' });
+        }
+      }} />
+    <div className="quick-list">
+      {options.length ? options.map((item, i) => <button key={item.id} id={'quick-' + i}
+        data-active={i === index} onClick={() => select(i)}>
+        <span>{item.label}</span><small>{item.info}</small>
+      </button>) : <div className="history-empty">未找到匹配项</div>}
+    </div>
+    <small>↑ ↓ 选择　 Enter 打开　 Esc 关闭</small>
+  </Modal>;
+}

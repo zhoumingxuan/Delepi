@@ -13,6 +13,7 @@ const { outputFiles } = await build({
     resolveDir: fileURLToPath(new URL('../src/main/modules/executor-agent/', import.meta.url)),
     contents: `
       export { runDelegatedTask, writeTaskLog } from './executor-agent';
+      export { buildMainSystemPrompt } from '../main-agent/prompt';
       export * from './executor-context-compression';
       export * from './executor-task-log';
       export { fixture } from 'fixture';
@@ -24,8 +25,14 @@ const { outputFiles } = await build({
     setup(builder) {
       builder.onResolve({ filter: /^(fixture|electron|@\/main\/tools\/.*|.*\/(db|openai-client|adapter-factory|role-skills|config-manager|main-agent-message-content))$/ },
         () => ({ path: 'fixture', namespace: 'stub' }));
+      builder.onResolve({ filter: /\/(memory-tools|watch-runtime-flag|skill-query)$/ },
+        () => ({ path: 'fixture', namespace: 'stub' }));
       builder.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: `
         export const fixture = {};
+        export const listActiveMemories = () => [], listEnabledTeamMembers = () => [];
+        export const isWatchRuntimeRunning = () => !!fixture.watch;
+        export const buildMainMemoryRecordTool = () => ({}), buildMainMemoryQueryTool = () => ({});
+        export const ACTIVE_MEMORY_LIMIT = 10, skillQuery = () => {}, toMemoryDisplayItem = item => item;
         export const app = { getPath: () => process.cwd() };
         export const configManager = { getSettings: () => ({visionEnabled:false}) };
         export const resolveMemberSkillsDir = () => fixture.dir;
@@ -43,7 +50,7 @@ const { outputFiles } = await build({
   }],
 });
 const {
-  fixture, runDelegatedTask, writeTaskLog, readTaskLogBlock, TASK_LOG_FILENAME,
+  fixture, buildMainSystemPrompt, runDelegatedTask, writeTaskLog, readTaskLogBlock, TASK_LOG_FILENAME,
   decideExecutorContextCompression: decide, createExecutorContextCompressionRunner: createRunner,
 } = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
 
@@ -179,6 +186,7 @@ test('执行器连续两次压缩，保留原任务、刷新日志、仅替换�
   };
   const result = await runDelegatedTask({
     conversationId: 'test', assistantConfig: { executorModel: model }, finalOutputDir: dir,
+    outputDir: path.join(dir, '交付 目录'),
     runtimeSettingsSnapshot: { executorContextCompressionThreshold: '64K', visionEnabled: false },
     toolContext: { runDir: dir, visionEnabled: false },
     rawArguments: JSON.stringify({ task_name:'验证', task_target:'核对进度', task_boundary:['仅测试'],
@@ -195,8 +203,25 @@ test('执行器连续两次压缩，保留原任务、刷新日志、仅替换�
   const final = turns.at(-1);
   assert.equal(final.length, 2);
   assert.equal(final[0], turns[0][0]);
+  assert.ok(final[0].content.includes(path.join(dir, '交付 目录')));
+  assert.match(final[0].content, /Unified Diff[\s\S]*\[查看变更\]\(file:\/\/\/[^)]*\.patch\)/);
+  assert.doesNotMatch(final[1].content, /Unified Diff/);
   assert.ok(final[1].content.startsWith(turns[0][1].content));
   assert.match(final[1].content, /摘要2[\s\S]*初次检查完成[\s\S]*更正检查结果/);
   assert.doesNotMatch(final[1].content, /摘要1|【上下文压缩指令】/);
   assert.equal(final[1].content.match(/^# 当前任务日志/gm).length, 1);
+});
+
+
+test('主智能体在专业和值守模式均从简报保留补丁链接', () => {
+  try {
+    for (const watch of [false, true]) {
+      fixture.watch = watch;
+      const systemPrompt = buildMainSystemPrompt();
+      assert.equal(systemPrompt.match(/差异补丁/g)?.length, 1);
+      assert.match(systemPrompt, /【权威简报】中已核验的 \.patch 或 \.diff 链接.*【最终回复】/);
+    }
+  } finally {
+    delete fixture.watch;
+  }
 });

@@ -1,0 +1,80 @@
+(() => {
+const date = (i=0) => new Date(Date.now()-i*86400000).toISOString()
+const list = ['排查 Linux 构建报错','项目周报格式调整','检查数据导入逻辑','项目周报格式调整','比较两版合同差异','梳理项目目录','汇总本月销售数据'].map((title,i)=>({id:'c'+i,title,createdAt:date(i),updatedAt:date(i),isRunning:i===2,tags:i===1?['办公']:undefined}))
+list.push({id:'old',title:'旧版会话',createdAt:'',isRunning:false})
+const now = date()
+const records = {}
+const listeners = {}
+window.streamUpdate=()=>{
+  listeners['chat:assistant-started']({conversationId:'c6',message:msg('last','assistant','正在汇总')})
+  for (let i=0;i<30;i++) listeners['chat:chunk']({conversationId:'c6',delta:'进度'+i+' '})
+}
+const events = window.calls = []
+const msg = (id,role,content,fields={})=>({id,role,content,createdAt:now,status:'success',...fields})
+const tool = (callId,name,result,params={},rest={})=>msg('t'+callId,'tool','',{toolCall:{callId,name,arguments:JSON.stringify(params),result:typeof result==='string'?result:JSON.stringify(result),status:'success',...rest}})
+const file = (name,key=name) => ({name,id:key,storageKey:'old/'+key,size:20549,contentType:'application/octet-stream'})
+const delegate = (id,text)=>tool(id,'delegate_executor',{current_task_execution_result:{
+  success:true,message:'处理完成',durationSeconds:72,data:{result:{权威简报内容:text}}
+}},{task_name:'检查格式与标题层级',member_nickname:'小林'},{startedAt:date(1),finishedAt:now})
+const base = [
+ msg('u','user','检查这两份文档的格式，整理出修改建议。',{attachments:[file('项目周报.docx','first.docx'),file('项目周报.docx','second.docx')]}),
+ delegate('a','第一份结果\n\n[修订版](/home/dev/report%20v2.docx)'),
+ msg('m','assistant','## 检查结果\n\n已完成标题和正文的格式检查。\n\n[修订版周报](/home/dev/report%20v2.docx)\n\n~~~bash\nls -l /home/dev\n~~~\n\n|标题|检查项|\n|---|---|\n|第一章|通过|')
+]
+const memory = {id:7,type:'财务核对规则',title:'金额确认',content:'数据按月核对',created_at:now,applicable_scenes:'结账',related_memories:[]}
+const data = {
+ c0:base,
+ c1:[delegate('b','报告甲'),delegate('c','报告乙'),tool('archive','delegate_executor','旧任务输出',{taskname:'旧版任务'}),tool('no-title','delegate_executor','')],
+ c2:[msg('u2','user','请检查两个模块')],
+ c3:[msg('ud','user','材料',{attachments:['原稿.docx','预览.pdf','test.py','video.webm'].map(n=>file(n))}),msg('d','assistant','~~~diff\n@@ -1 +1 @@\n-before\n+after\n~~~\n\n~~~txt\n[错误路径](/not-real.docx)\n~~~')],
+ c4:[tool('q','query_memories',{success:true,data:{记忆数量:1,记忆列表:[{记忆ID:7,记忆标题:'金额确认',记忆内容:'数据按月核对'}]}}),
+     tool('r','record_memories',{success:true,data:{count:1,memories:[memory]}}),
+     tool('d','delete_memories',{success:true,data:{deleted_count:0,missing_ids:[38]}})],
+ c5:[],old:[msg('l','user','历史内容仍在')]
+}
+const profiles = ['本地开发','日常办公'].map((name,i)=>({id:String(i+1),name,mainModelBaseUrl:'https://example.invalid',mainModelApiKey:'demo',mainModelName:'model'+i,executorModelName:'worker'+i,mainModelMultimodal:false,mainThinkingLevel:'',executorThinkingLevel:'',executorContextCompressionThreshold:'',visionLlmBaseUrl:'',visionLlmApiKey:'',visionLlmModel:''}))
+let active='1', created=0, binding={old:'',c0:'1'}
+const profileList = p=>({profiles,activeProfileId:active,conversationBoundProfileId:p?.conversationId ? (binding[p.conversationId]??'1') : ''})
+const member = {rowId:1,nickname:'小林',roleType:1,roleLabel:'执行者',profession:'审校员',duty:'校对文档',enabled:true,isMultiTaskParallel:true,skillTags:['核对金额']}
+let memories=[memory]
+window.testSignal=(id,status='running',name='模块'+id)=>{
+  const r=records[id]={found:true,taskName:name,status,entries:[{kind:'tool',seq:1,callId:'read'+id,name:'read_file',displayName:'读取文件',status:'completed',argsPreview:'{}',resultPreview:'文件已读取',startedAt:date(),finishedAt:date()}],latestSeq:(records[id]?.latestSeq??0)+1,reset:true}
+  window.signal({conversationId:'c2',delegateCallId:id,latestSeq:r.latestSeq,status:r.status})
+}
+window.electronAPI={
+ dialog:{showOpenDialog:async ({properties})=>({canceled:false,filePaths:[properties.includes('openDirectory')?'/home/test/project':'/home/test/demo.md']})},
+ on:(key,fn)=>{listeners[key]=fn;return ()=>{}},
+ conversations:{
+  getRestoreConversationId:async()=>null,list:async()=>structuredClone(list), createPrecheck:async()=>({needsProfileSelection:false,profiles}),
+  create:async()=>{const item={id:'z'+(++created),title:'新对话',createdAt:now};list.unshift(item);return item},
+  getMessages:async id=>{events.push({load:id});return id==='c6'?Array.from({length:10000},(_,i)=>msg('long'+i,'user','历史消息-'+i+'-正文')):data[id]??[]},
+  rename:async p=>({...list.find(c=>c.id===p.id),title:p.title}),delete:async id=>events.push({deleted:id})},
+ config:{
+  get:async()=>({...profiles[0],visionEnabled:true,modelProfiles:profiles,activeProfileId:active}),
+  listProfiles:async p=>structuredClone(profileList(p)),
+  switchProfile:async p=>{events.push({switch:p});if(window.failSwitch)throw Error('fail')
+    if(p.conversationId)binding[p.conversationId]=p.id;else active=p.id
+    return {activeProfileId:active,conversationProfileId:p.id,profileName:profiles.find(x=>x.id===p.id).name}},
+  getConversationReadiness:async p=>{const id=p?.conversationId?binding[p.conversationId]??'1':active;const profile=profiles.find(x=>x.id===id)
+    return {profileResolved:!!profile,profileName:profile?.name||'',profilesAvailable:profiles.length,missing:profile?[]:['baseUrl']}},
+  save:async p=>{events.push({save:p});if(window.failSave)throw Error('fail')
+    if(p.profileId)profiles.find(x=>x.id===p.profileId)[p.key]=p.value},
+  saveProfile:async p=>{profiles.push({id:'3',name:p.name});return profileList()},
+  deleteProfile:async p=>{profiles.splice(profiles.findIndex(x=>x.id===p.id),1);if(active===p.id)active='';return profileList()}
+ },
+ team:{list:async()=>({members:[member]}),listSkillTags:async()=>({tags:['核对金额']}),listMemberSkills:async()=>({skills:[]}),
+   update:async p=>{events.push({member:p});Object.assign(member,p);return {member}}},
+ executor:{onRecordSignal:fn=>{window.signal=fn;return ()=>{}},getTaskRecord:async p=>records[p.delegateCallId],
+   sendTaskMessage:async p=>{events.push({note:p});return {accepted:true}},stopTask:async p=>{events.push({stop:p});return {stopped:true}}},
+ file:{open:async target=>{events.push({open:target});if(target.endsWith('second.docx'))throw Error('missing')},
+   read:async p=>{const b=window.blobs[p.storageKey.slice(4)];return {data:Uint8Array.from(atob(b),x=>x.charCodeAt(0)).buffer,contentType:p.storageKey.endsWith('.webm')?'video/webm':'application/octet-stream'}},
+   upload:async f=>({file:{...f,id:'u1',storageKey:'folder/'+f.name}}),delete:async()=>{}},
+ chat:{send:async p=>events.push({send:p}),abort:async id=>events.push({abort:id})}
+}
+window.testData=data
+
+window.electronAPI.memory={
+ list:async p=>{events.push({memoryList:p});const rows=memories.filter(m=>(!p?.type||m.type===p.type)&&(!p?.keyword||m.title.includes(p.keyword)));return {ok:true,records:rows,total:rows.length}},
+ record:async p=>{events.push({memoryRecord:p});const m={...memory,...p.memories[0],id:9};memories.unshift(m);return {ok:true,records:[m]}}
+}
+})()

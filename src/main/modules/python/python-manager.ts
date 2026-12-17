@@ -253,7 +253,7 @@ export class PythonManager {
     return path.join(this.getPythonBaseDir(), PYTHON_DIR_NAME);
   }
 
-  private getPythonExePath(): string {
+  public getPythonExePath(): string {
     const pythonDir = this.getPythonDir();
     if (process.platform === 'win32') {
       return path.join(pythonDir, 'python.exe');

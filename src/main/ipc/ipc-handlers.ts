@@ -89,6 +89,7 @@ import {
   type NewConversationCreatePrecheck,
 } from '../modules/config/conversation-model-profile';
 import { pythonManager, type SystemPythonInfo } from '../modules/python';
+import { checkProjectSsh } from '../modules/python/project-ssh';
 
 import {
   getWatchStatus,
@@ -807,6 +808,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
       let targetId = ctxProfileId && s.modelProfiles.some((item) => item.id === ctxProfileId)
         ? ctxProfileId
         : '';
+      if (ctxProfileId && !targetId) throw new Error('原方案已删除，请重新选择方案');
       if (!targetId && ctxConversationId && getConversationById(ctxConversationId)) {
         const boundProfileId = getConversationModelProfileId(ctxConversationId);
         targetId = boundProfileId && s.modelProfiles.some((item) => item.id === boundProfileId)
@@ -1021,16 +1023,15 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     const profiles = settings.modelProfiles.filter((item) => item.id !== params.id);
     // 删除即删除：不转移激活态、不补选第一个方案、不把其他方案的槽位值写进全局运行时（零兜底）。
     // 被删方案若正是全局选中方案 → 选中态置空（activeProfileId=''），界面据此呈现「无方案」。
-    let activeProfileId = settings.activeProfileId;
-    if (activeProfileId === params.id) {
-      activeProfileId = '';
-      saveSetting('activeProfileId', activeProfileId);
-      configManager.setSetting('activeProfileId', activeProfileId);
-    }
-    saveSetting('modelProfiles', profiles);
+    const activeProfileId = settings.activeProfileId === params.id ? '' : settings.activeProfileId;
+    // 提交后再刷新内存，清理绑定失败时连同方案和默认选项一起回滚。
+    const clearedBindings = getDb().transaction(() => {
+      saveSetting('modelProfiles', profiles);
+      if (activeProfileId !== settings.activeProfileId) saveSetting('activeProfileId', activeProfileId);
+      return clearConversationModelProfileBindings(params.id);
+    })();
+    configManager.setSetting('activeProfileId', activeProfileId);
     configManager.setSetting('modelProfiles', profiles);
-    // 清空所有指向该方案的会话绑定：这些对话此后即「无方案」（三块配置为空、下拉无可选项）
-    const clearedBindings = clearConversationModelProfileBindings(params.id);
     if (clearedBindings > 0) {
       writeMainLog(
         'WARN',
@@ -2305,6 +2306,11 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   // ================================================================
   // Python 环境处理器
   // ================================================================
+
+  ipcMain.handle(IPC_PYTHON.CHECK_PROJECT_SSH, (event, target: unknown) => {
+    if (event.senderFrame !== mainWindow.webContents.mainFrame) return 'failed';
+    return checkProjectSsh(pythonManager.getPythonExePath(), target);
+  });
 
   ipcMain.handle(IPC_PYTHON.SELECT_CUSTOM, async (): Promise<SystemPythonInfo> => {
     return await pythonManager.selectCustomPythonPath();

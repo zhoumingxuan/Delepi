@@ -1,34 +1,18 @@
-/**
- * SenderBox 输入框组件
- * 
- *
- * 样式对齐：
- * - 外层 padding: 12px 24px 24px
- * - Sender borderRadius=token.borderRadiusLG, boxShadow 默认/拖拽态
- * - autoSize={minRows:1, maxRows:8}
- * - 附件预览 72x72 方形 + 删除按钮 absolute top:-4 right:-4 20x20 circle
- * - 发送按钮 circle，取消态用方形 span 图标
- */
-
 import type {
   ReactElement,
   DragEvent as ReactDragEvent,
   ClipboardEvent as ReactClipboardEvent,
 } from 'react';
-import { memo, useState, useCallback, useRef } from 'react';
-import { Button, Flex, Spin, Typography, Upload, theme } from 'antd';
-import {
-  PaperClipOutlined,
-  CloseOutlined,
-  FileOutlined,
-  ArrowUpOutlined,
-} from '@ant-design/icons';
-import { Sender } from '@ant-design/x';
-import type { UploadProps } from 'antd';
+import { memo, useState, useCallback, useEffect, useImperativeHandle, useRef } from 'react';
+import { Button, Input, Modal, Upload, type UploadProps } from 'antd';
+import { PaperClipOutlined, CloseOutlined, FileOutlined, ArrowUpOutlined, FolderOpenOutlined,
+  CodeOutlined, CoffeeOutlined, FileWordOutlined } from '@ant-design/icons';
+import { sshReference, type ProjectSsh } from '@shared/project-ssh';
+import { fileKind } from '../lib/workspace-files';
+import { useFileViewer } from './FileViewer';
+import { LocalPathInput } from './LocalPathInput';
+import { PreviewImage } from './PreviewImage';
 
-const { Text } = Typography;
-
-/** 待发送文件记录（仅做本地预览） */
 export interface PendingFile {
   localKey: string;
   file: File;
@@ -41,18 +25,27 @@ export interface PendingFile {
  * UploadPendingFile（useFileUpload）扩展字段的子集；旧调用方不传时按无状态渲染，向后兼容。
  */
 export interface PendingFileUploadState {
+  uploadedFile?: { storageKey: string } | undefined;
   /** 上传状态：saving=落盘物理窗口/ready=已落盘就绪/error=失败即报（缺省=调用方未接入，按既有无状态渲染） */
   uploadStatus?: 'saving' | 'ready' | 'error';
   /** 上传失败的错误信息（uploadStatus='error' 时经 title 提示） */
   uploadError?: string;
 }
 
+export interface DraftActions {
+  append: (text: string) => void;
+}
+
 interface SenderBoxProps {
+  ref?: React.Ref<DraftActions>;
   value?: string | undefined;
   onChange?: ((value: string) => void) | undefined;
   onSend?: ((text: string) => void) | undefined;
   onCancel?: (() => void) | undefined;
-  loading?: boolean | undefined;
+  welcome: boolean;
+  conversationId: string | null;
+  projectPath: string;
+  projectSsh?: ProjectSsh;
   showCancel?: boolean | undefined;
   /** ：提交被拦截时的反馈回调（组件内 300ms 节流，避免高频提示） */
   onBlocked?: ((reason: 'locked' | 'empty') => void) | undefined;
@@ -86,7 +79,7 @@ export const SenderBox = memo(function SenderBox({
   onChange,
   onSend,
   onCancel,
-  loading = false,
+  ref, welcome, conversationId, projectPath, projectSsh,
   showCancel = false,
   onBlocked,
   canSend = false,
@@ -94,7 +87,8 @@ export const SenderBox = memo(function SenderBox({
   onAddFiles,
   onRemoveFile,
 }: SenderBoxProps): ReactElement {
-  const { token } = theme.useToken();
+
+  const view = useFileViewer();
   const [dragActive, setDragActive] = useState(false);
   const dragDepthRef = useRef(0);
   // ：被拦截提示 300ms 节流——连按回车/连点按钮只反馈一次
@@ -155,10 +149,11 @@ export const SenderBox = memo(function SenderBox({
       const files = collectFilesFromDataTransfer(event.dataTransfer);
       dragDepthRef.current = 0;
       setDragActive(false);
-      if (!files.length || showCancel) return;
+      if (!files.length) return;
+      if (showCancel) return notifyBlocked('locked');
       onAddFiles?.(files);
     },
-    [onAddFiles, showCancel],
+    [onAddFiles, showCancel, notifyBlocked],
   );
 
   const handlePaste = useCallback(
@@ -166,9 +161,10 @@ export const SenderBox = memo(function SenderBox({
       const files = collectFilesFromDataTransfer(event.clipboardData);
       if (!files.length) return;
       event.preventDefault();
-      onAddFiles?.(files);
+      if (showCancel) notifyBlocked('locked');
+      else onAddFiles?.(files);
     },
-    [onAddFiles],
+    [onAddFiles, showCancel, notifyBlocked],
   );
 
   // ── Upload handler (+ button) ──────────────────────────────────
@@ -204,243 +200,143 @@ export const SenderBox = memo(function SenderBox({
   }, [onSend, showCancel, value, pendingFiles.length, notifyBlocked]);
 
   // ── Enter key ──────────────────────────────────────────────────
-  const handleKeyDown = useCallback(
-    (event: React.KeyboardEvent<Element>): false | void => {
-      if (
-        event.key === 'Enter' &&
-        !event.shiftKey &&
-        !event.nativeEvent.isComposing
-      ) {
-        if (!showCancel && (value.trim() || pendingFiles.length > 0)) {
-          event.preventDefault();
-          handleSubmit();
-          // ：返回 false 抑制 @ant-design/x Sender 内部 onInternalKeyDown 的
-          //   triggerSend 二次提交（TextArea.js:97 “eventRes === false 即跳过”）。
-          //   解冻 submitDisabled 后内部提交路径恢复可用，必须防止双发。
-          return false;
-        }
-        // ：锁定时反馈（原为静默吞回车）；空内容静默（与原行为一致）
-        if (showCancel) notifyBlocked('locked');
-      }
-    },
-    [handleSubmit, showCancel, value, pendingFiles.length, notifyBlocked],
-  );
+  const textRef = useRef<React.ComponentRef<typeof Input.TextArea>>(null);
+  const [path, setPath] = useState<string | null>(null);
+  const [tab, setTab] = useState(0);
+  useEffect(() => { setPath(null); setDragActive(false); dragDepthRef.current = 0; }, [conversationId]);
+  const insert = (text: string) => {
+    onChange?.(value + (value && !value.endsWith('\n') ? '\n' : '') + text);
+    setPath(null);
+    requestAnimationFrame(() => textRef.current?.focus({ cursor: 'end' }));
+  };
+  useImperativeHandle(ref, () => ({ append: insert }));
+  const sshText = projectSsh && sshReference(projectSsh);
+  const suggestions = suggestedDrafts(pendingFiles.map(f => f.file.name));
+  const saving = pendingFiles.some(f => f.uploadStatus === 'saving');
+  const sendable = canSend && (!!value.trim() || pendingFiles.some(f => f.uploadStatus === 'ready'));
+  const hint = showCancel ? '停止当前对话的执行' : saving ? '正在保存附件' :
+    sendable ? '发送 (Enter)' : '输入内容或添加可用附件后发送';
 
   return (
-    <div
-      style={{
-        flexShrink: 0,
-        padding: '8px 24px 24px',
-        background: 'transparent',
-      }}
-    >
-      <div
-        style={{ maxWidth: 820, margin: '0 auto' }}
-        onDragEnter={handleDragEnter}
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
-        onDrop={handleDrop}
-      >
-        <Sender
-          value={value}
-          onChange={(val) => onChange?.(val)}
-          onSubmit={handleSubmit}
-          onKeyDown={handleKeyDown}
-          onPaste={handlePaste}
-          loading={loading}
-          submitType="enter"
-          placeholder="输入消息"
-          autoSize={{ minRows: 1, maxRows: 8 }}
-          header={
-            pendingFiles.length ? (
-              <Flex wrap gap={8} style={{ paddingBottom: 8 }}>
-                {pendingFiles.map((item) =>
-                  item.isImage && item.previewUrl ? (
-                    <div
-                      key={item.localKey}
-                      // error 态 title 携带 uploadError，失败原因对用户可见
-                      title={item.uploadStatus === 'error' ? item.uploadError || '上传失败' : undefined}
-                      style={{
-                        position: 'relative',
-                        width: 72,
-                        height: 72,
-                      }}
-                    >
-                      <div
-                        style={{
-                          width: 72,
-                          height: 72,
-                          overflow: 'hidden',
-                          // error 态红色描边提示上传失败
-                          border: `1px solid ${item.uploadStatus === 'error' ? token.colorError : token.colorBorderSecondary}`,
-                          borderRadius: token.borderRadiusLG,
-                          background: token.colorFillAlter,
-                        }}
-                      >
-                        <img
-                          src={item.previewUrl}
-                          alt={item.file.name}
-                          style={{
-                            display: 'block',
-                            width: '100%',
-                            height: '100%',
-                            objectFit: 'cover',
-                            opacity: item.uploadStatus === 'error' ? 0.55 : 1,
-                          }}
-                        />
-                      </div>
-                      {item.uploadStatus === 'saving' && (
-                        // saving 态 Spin 遮罩，落盘窗口状态对用户可见
-                        <div
-                          style={{
-                            position: 'absolute',
-                            inset: 0,
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            background: 'rgba(0, 0, 0, 0.35)',
-                            borderRadius: token.borderRadiusLG,
-                          }}
-                        >
-                          <Spin size="small" />
-                        </div>
-                      )}
-                      <Button
-                        type="text"
-                        size="small"
-                        shape="circle"
-                        icon={<CloseOutlined />}
-                        onClick={() => onRemoveFile?.(item.localKey)}
-                        style={{
-                          position: 'absolute',
-                          top: 4,
-                          right: 4,
-                          width: 20,
-                          height: 20,
-                          minWidth: 20,
-                          padding: 0,
-                          background: 'rgba(0, 0, 0, 0.45)',
-                          color: '#fff',
-                        }}
-                      />
-                    </div>
-                  ) : (
-                    <Flex
-                      key={item.localKey}
-                      align="center"
-                      gap={8}
-                      // error 态 title 携带 uploadError，失败原因对用户可见
-                      title={item.uploadStatus === 'error' ? item.uploadError || '上传失败' : undefined}
-                      style={{
-                        maxWidth: 180,
-                        minWidth: 0,
-                        padding: '6px 10px',
-                        // error 态红色描边提示上传失败
-                        border: `1px solid ${item.uploadStatus === 'error' ? token.colorError : token.colorBorderSecondary}`,
-                        borderRadius: token.borderRadiusLG,
-                        background: token.colorBgContainer,
-                      }}
-                    >
-                      {item.uploadStatus === 'saving' ? <Spin size="small" /> : <FileOutlined />}
-                      <Text
-                        ellipsis
-                        style={{ flex: 1, minWidth: 0, maxWidth: 110 }}
-                      >
-                        {item.file.name}
-                      </Text>
-                      <Button
-                        type="text"
-                        size="small"
-                        icon={<CloseOutlined />}
-                        onClick={() => onRemoveFile?.(item.localKey)}
-                      />
-                    </Flex>
-                  ),
-                )}
-              </Flex>
-            ) : null
-          }
-          styles={{
-            root: {
-              background: token.colorBgContainer,
-              border: 'none',
-              borderRadius: token.borderRadiusLG,
-              boxShadow: dragActive
-                ? `0 0 0 2px ${token.colorPrimary}, 0 8px 24px rgba(15, 23, 42, 0.12), 0 2px 8px rgba(15, 23, 42, 0.08)`
-                : '0 8px 24px rgba(15, 23, 42, 0.12), 0 2px 8px rgba(15, 23, 42, 0.08)',
-            },
-            input: {
-              fontSize: token.fontSize,
-            },
-          }}
-          prefix={
+    <div className={welcome ? 'start-workspace' : 'reply-workspace'}>
+      <div className="compose-wrap">
+        {welcome && <div className="start-heading"><BrandWave /><h1>今天想完成什么？</h1></div>}
+        <div className="compose-box" data-dragging={dragActive}
+          onDragEnter={handleDragEnter} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
+          {!!pendingFiles.length && <div className="pending-files">
+            {pendingFiles.map(f => <div key={f.localKey} className="file-chip" title={f.uploadError || f.file.name}>
+              {f.isImage && f.previewUrl ? <PreviewImage src={f.previewUrl} alt={f.file.name} size={40} /> : <FileOutlined />}
+              <div>{f.uploadedFile && f.uploadStatus === 'ready' && !f.isImage && fileKind(f.file.name) !== 'other'
+                ? <button className="pending-preview" title={'预览 ' + f.file.name}
+                    onClick={() => view({ target: f.uploadedFile!.storageKey, name: f.file.name, size: f.file.size, uploaded: true })}>
+                    {f.file.name}
+                  </button>
+                : <span>{f.file.name}</span>}
+                {f.uploadStatus === 'saving' && <small>正在保存</small>}
+                {f.uploadStatus === 'error' && <small role="alert">保存失败</small>}
+              </div>
+              <Button type="text" size="small" aria-label={'移除 ' + f.file.name} icon={<CloseOutlined />}
+                onClick={() => onRemoveFile?.(f.localKey)} />
+            </div>)}
+          </div>}
+          <Input.TextArea ref={textRef} aria-label="任务内容" value={value} variant="borderless"
+            onChange={event => onChange?.(event.target.value)} onPaste={handlePaste}
+            placeholder={showCancel ? '可先写下下一条消息…' : welcome ? '描述任务，或拖入文件、粘贴截图…' : '继续对话…'}
+            autoSize={{ minRows: welcome ? 3 : 2, maxRows: 7 }}
+            onKeyDown={e => {
+              if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return;
+              e.preventDefault();
+              if (!e.repeat && (showCancel || sendable || saving)) handleSubmit();
+            }} />
+          <div className="compose-bar">
             <Upload {...uploadProps} disabled={showCancel}>
-              <Button
-                type="text"
-                icon={<PaperClipOutlined />}
-                disabled={showCancel}
-                title="添加附件"
-              />
+              <Button type="text" aria-label="添加文件" icon={<PaperClipOutlined />} disabled={showCancel}
+                title={showCancel ? '执行结束后可添加附件' : '添加文件，也可拖放或粘贴'}>添加文件</Button>
             </Upload>
-          }
-          suffix={(defaultActions) => (
-            <>
-              {/*
-                /* @ant-design/x v2.9.0 Sender submitDisabled 约束：
-                   Sender.js:179 的 submitDisabled 以
-                   useState(!innerValue) 初始化，唯一更新入口是 ActionButton.js:20-24
-                   action='onSend' 的 useEffect；自定义 ReactElement suffix 会经
-                   Sender.js:158-160 整体替换含 SendButton 的默认 actionNode，导致
-                   submitDisabled 冻结 true、内部 onSubmit 永不触发（回车仅剩
-                   TextArea.js:88-89 转发的应用级 onKeyDown 单一路径）。
-                处理：suffix 采用函数形式接收默认 actionNode，将其隐藏渲染于
-                   display:none 的 span（无布局副作用）——SendButton 保持挂载，
-                   submitDisabled 随 onSendDisabled=!innerValue 正常同步；
-                自定义按钮按目标会话级 showCancel/canSend 渲染与判定。
-              */}
-              <span style={{ display: 'none' }}>{defaultActions}</span>
-              <Button
-                type={showCancel ? 'default' : 'primary'}
-                shape="circle"
-                style={
-                  showCancel
-                    ? {
-                        background: token.colorFillSecondary,
-                        borderColor: token.colorBorderSecondary,
-                        color: token.colorText,
-                      }
-                    : undefined
-                }
-                icon={
-                  showCancel ? (
-                    <span
-                      style={{
-                        display: 'block',
-                        width: 10,
-                        height: 10,
-                        background: 'currentColor',
-                        borderRadius: 2,
-                      }}
-                    />
-                  ) : (
-                    <ArrowUpOutlined />
-                  )
-                }
-                onClick={() => {
-                  if (showCancel) {
-                    onCancel?.();
-                  } else {
-                    handleSubmit();
-                  }
-                }}
-                // ：disabled 联动目标会话级锁——锁定态保持可点击（点击后被拦并反馈），
-                //   非锁定态按 canSend 判定
-                disabled={showCancel ? false : !canSend}
-              />
-            </>
-          )}
-        />
+            <Button type="text" aria-label="插入路径" icon={<FolderOpenOutlined />} onClick={() => setPath(projectPath)}>插入路径</Button>
+            {sshText && !value.includes(sshText) &&
+              <Button className="insert-project" type="text" title={sshText}
+                onClick={() => insert(sshText)}>引用 SSH</Button>}
+            {!sshText && projectPath && !value.split('\n').includes(projectPath) &&
+              <Button className="insert-project" type="text" title={'插入 ' + projectPath}
+                onClick={() => insert(projectPath)}>引用项目目录</Button>}
+            <span className="compose-tip">{saving ? '正在保存附件' : 'Shift + Enter 换行'}</span>
+            <Button className="send-action" shape="circle" type="primary" danger={showCancel}
+              aria-label={showCancel ? '停止当前对话' : '发送'} title={hint}
+              disabled={!showCancel && !sendable} onClick={showCancel ? onCancel : handleSubmit}
+              icon={showCancel ? <span className="stop-square" /> : <ArrowUpOutlined />} />
+          </div>
+          {dragActive && <div className="drop-overlay">松开以添加文件</div>}
+        </div>
+        {welcome && (!suggestions || !value.trim()) && <section className="examples" aria-label="任务示例">
+          {!suggestions && <div className="example-tabs">
+            {examples.map(({ label, icon }, i) => <button key={label} aria-pressed={tab === i}
+              onClick={() => setTab(i)}>{icon}{label}</button>)}
+          </div>}
+          <div className="example-list">{(suggestions ?? examples[tab]!.items).map(([label, prompt]) =>
+            <button key={label} title={prompt} onClick={() => insert(prompt)}>{label}<ArrowUpOutlined /></button>)}</div>
+        </section>}
       </div>
+      <Modal title="插入本地路径" open={path !== null} okText="插入草稿" cancelText="取消" destroyOnHidden
+        onCancel={() => setPath(null)} onOk={() => { if (path?.trim()) insert(path.trim()); }}
+        okButtonProps={{ disabled: !path?.trim() }}>
+        <LocalPathInput value={path ?? ''} onChange={setPath}
+          onSubmit={() => { if (path?.trim()) insert(path.trim()); }} />
+      </Modal>
     </div>
   );
+});
+
+const examples = [
+  { label: '开发调试', icon: <CodeOutlined />, items: [
+    ['梳理项目结构', '请梳理项目结构、启动流程和主要模块的依赖关系，标明关键文件路径。'],
+    ['定位构建报错', '请根据构建日志定位第一个导致失败的错误，给出最小修复方案和验证命令。'],
+    ['审查代码变更', '请检查本次代码变更，按影响程度列出潜在回归和缺失的测试。'],
+  ] },
+  { label: 'Word 文档', icon: <FileWordOutlined />, items: [
+    ['统一文档格式', '请统一 Word 文档的标题层级、段落间距和编号，保留原文并另存为新文件。'],
+    ['比对文档版本', '请比对两份 Word 文档，按章节列出增删、含义变化及对应原文位置，标明需要人工确认的差异。'],
+    ['校对并修订', '请校对 Word 文档中的错别字、术语和引用，保留原件并生成修订版与修改清单。'],
+  ] },
+  { label: '日常办公', icon: <CoffeeOutlined />, items: [
+    ['整理会议纪要', '请根据材料整理会议纪要，列出决定、待办、负责人和截止时间，缺失的信息标为待确认。'],
+    ['核对表格数据', '请逐项核对表格中的金额、合计、重复项和缺失值，列出差异对应的工作表、单元格和计算口径。'],
+    ['核对合同条款', '请按条款整理合同中的义务、金额、期限与例外，标明原文位置和待确认项，区分原文与推断。'],
+  ] },
+] as const;
+
+// 仅根据可见文件名排列可编辑的草稿，不读取文件或自动发出消息。
+function suggestedDrafts(names: string[]): readonly (readonly [string, string])[] | undefined {
+  if (!names.length) return;
+  if (names.every(name => /\.(xlsx?|csv|tsv)$/i.test(name))) {
+    return [
+      ['生成报表', '请根据附件整理报表，标明期间、单位和数据来源，汇总数可追溯到明细。'],
+      examples[2].items[1],
+    ];
+  }
+  if (names.every(name => /\.(docx?|pdf)$/i.test(name))) {
+    return [
+      ['起草文书', '请依据附件起草文书，列出引用材料和待确认的信息，缺失的事实留空。'],
+      names.length === 2 ? examples[1].items[1] : examples[1].items[2],
+      examples[2].items[2],
+    ];
+  }
+  if (names.every(name => /\.(patch|diff)$/i.test(name))) return [examples[0].items[2]];
+  if (names.every(name => /\.log$/i.test(name))) return [examples[0].items[1]];
+}
+
+const BrandWave = memo(function BrandWave() {
+  return <svg className="brand-wave" viewBox="0 0 640 104" fill="none" aria-hidden="true">
+    <defs>
+      <linearGradient id="wave"><stop stopColor="#6191fc" stopOpacity="0" />
+        <stop offset=".3" stopColor="#4e83f5" /><stop offset=".55" stopColor="#3478ff" />
+        <stop offset=".72" stopColor="#0cbcae" /><stop offset="1" stopColor="#0cbcae" stopOpacity="0" /></linearGradient>
+      <linearGradient id="pi" x1="0" y1="0" x2="1" y2="1"><stop stopColor="#306cdc" />
+        <stop offset=".48" stopColor="#2371f8" /><stop offset="1" stopColor="#13cada" /></linearGradient>
+    </defs>
+    {Array.from({length: 22}, (_, i) => <path key={i} opacity=".25" stroke="url(#wave)" strokeWidth=".85"
+      d={`M0 ${48+i} C114 ${108-i*3} 153 ${-58+i*7} 249 ${48+i} S415 ${92-i*4} 467 ${47-i} S556 ${110-i*3} 640 54`} />)}
+    <path d="M292 39 Q296 29 309 29 H349 L345 40 H335 L331 63 Q330 72 342 66 L340 76 Q316 84 319 63 L323 40 H313 Q309 67 301 78 H287 Q298 62 301 40 Z"
+      fill="url(#pi)" stroke="white" strokeWidth="6" paintOrder="stroke" strokeLinejoin="round" />
+  </svg>;
 });

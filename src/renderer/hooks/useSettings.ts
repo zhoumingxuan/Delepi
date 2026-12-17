@@ -54,7 +54,7 @@ export function useSettings() {
     ) => {
       try {
         setError(null);
-        setConfig((prev) => ({ ...prev, [key]: value }));
+        if (profileId === undefined) setConfig((prev) => ({ ...prev, [key]: value }));
         if (window.electronAPI) {
           // electron.d.ts 的 save 参数类型为 ConfigSaveParams（该文件不在改动白名单），扩展字段经
           // 具名变量（非新鲜对象字面量）传递以规避多余属性检查，结构类型化赋值天然向后兼容。
@@ -70,9 +70,17 @@ export function useSettings() {
           }
           await window.electronAPI.config.save(payload);
         }
+        if (profileId !== undefined) {
+          setConfig(prev => {
+            if (!profileId) return { ...prev, [key]: value };
+            const modelProfiles = prev.modelProfiles.map(p => p.id === profileId ? { ...p, [key]: value } : p);
+            return prev.activeProfileId === profileId ? { ...prev, [key]: value, modelProfiles } : { ...prev, modelProfiles };
+          });
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : '保存配置失败');
         // 回滚
+        if (profileId !== undefined) throw err;
         await loadConfig();
       }
     },

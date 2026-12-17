@@ -7,21 +7,19 @@
  * - 切换会话时 useChat.switchConversation 已重置 stickToBottomRef=true
  */
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement, ReactNode } from 'react';
-import { Actions, Bubble, Welcome } from '@ant-design/x';
+import { Actions, Bubble } from '@ant-design/x';
 import type { BubbleItemType } from '@ant-design/x';
-import { Button, Flex, Spin, theme } from 'antd';
+import { Button, Input, message, Spin, theme } from 'antd';
 import {
   BranchesOutlined,
-  BulbOutlined,
+  SearchOutlined,
   DownOutlined,
-  FolderOpenOutlined,
-  PaperClipOutlined,
   ToolOutlined,
-  UserOutlined,
 } from '@ant-design/icons';
-import { ChatMessageContent, isDelegatedExecutorToolCall } from './ChatMessageContent';
+import { ChatMessageContent } from './ChatMessageContent';
+import { isDelegatedExecutorToolCall, isMemoryAction } from '../lib/task-output';
 import type { ToolSummary } from './ChatMessageContent';
 import { ToolCallGroupCard, resolveToolGroupStatus } from './ToolCallGroupCard';
 import type { ChatMessage } from '../hooks/useChat';
@@ -62,6 +60,7 @@ export function mergeVirtualMessagesIntoTimeline(
   messages: ChatMessage[],
   virtualMessages: ChatMessage[],
 ): ChatMessage[] {
+  if (!virtualMessages.length) return messages;
   const existingToolCallIds = new Set(
     messages
       .filter((message) => message.role === 'tool')
@@ -141,7 +140,7 @@ function isSmallToolMessage(message: ChatMessage): boolean {
   if (message.role !== 'tool') return false;
   if ((message as ExecutorTaskChatMessage).executorTask) return false; // 运行中/存续委派任务卡
   if (!message.toolCall) return false;
-  if (isDelegatedExecutorToolCall(message.toolCall)) return false;     // 委派任务（两态）
+  if (isMemoryAction(message.toolCall.name) || isDelegatedExecutorToolCall(message.toolCall)) return false;     // 委派任务（两态）
   return true;
 }
 
@@ -363,8 +362,64 @@ export const ChatArea = memo(function ChatArea({
    *  - 阈值常量：SCROLLABLE_THRESHOLD_PX = 8、AT_BOTTOM_THRESHOLD_PX = 96
    *  - 仅在判定结果与外部状态不一致时回调，避免无效 setState
    */
+  const pageSize = 48;
+  const [anchor, setAnchor] = useState<{ id: string; index: number } | null>(null);
+  const [finding, setFinding] = useState(false);
+  const [query, setQuery] = useState('');
+  const tail = Math.max(0, mergedMessages.length - pageSize);
+  const start = !anchor ? tail : mergedMessages[anchor.index]?.id === anchor.id ? anchor.index
+    : Math.max(0, mergedMessages.findIndex(item => item.id === anchor.id));
+  const end = Math.min(mergedMessages.length, start + pageSize);
+  const visibleMessages = useMemo(() => mergedMessages.slice(start, end), [mergedMessages, start, end]);
+  const showPage = useCallback((index: number | null) => {
+    if (scrollStateRafRef.current !== null) {
+      cancelAnimationFrame(scrollStateRafRef.current);
+      scrollStateRafRef.current = null;
+    }
+    scrollSettleIntentRef.current = false;
+    stickRef.current = index === null;
+    onShowScrollToBottomChange?.(index !== null);
+    setAnchor(index === null ? null : { id: mergedMessages[index]!.id, index });
+    requestAnimationFrame(() => {
+      if (index === null) scrollToBottom('auto');
+      else scrollRef.current?.scrollTo({ top: 0 });
+    });
+  }, [mergedMessages, onShowScrollToBottomChange, scrollRef, scrollToBottom, stickRef]);
+  // 主动发送会重新置位贴底意图。浏览历史期间的普通增量不能移动阅读窗口。
+  useLayoutEffect(() => {
+    if (anchor && stickRef.current && !showScrollToBottom) setAnchor(null);
+  }, [anchor, stickRef, showScrollToBottom, mergedMessages]);
+
+  const search = useCallback((backwards: boolean) => {
+    const term = query.trim().toLocaleLowerCase();
+    if (!term) return;
+    const count = mergedMessages.length;
+    for (let i = 1; i <= count; i++) {
+      const index = ((anchor ? start : backwards ? count : -1) + (backwards ? -i : i) + count) % count;
+      const m = mergedMessages[index]!;
+      if (m.content?.toLocaleLowerCase().includes(term) ||
+          m.attachments?.some(a => a.name.toLocaleLowerCase().includes(term))) {
+        showPage(index);
+        return;
+      }
+    }
+    void message.info('当前对话没有匹配的消息');
+  }, [anchor, mergedMessages, query, showPage, start]);
+  useEffect(() => {
+    const find = (e: KeyboardEvent) => {
+      if (e.isComposing || document.querySelector('[role="dialog"]')) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setFinding(true);
+        requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.history-search input')?.select());
+      }
+    };
+    window.addEventListener('keydown', find);
+    return () => window.removeEventListener('keydown', find);
+  }, []);
+
   const SCROLLABLE_THRESHOLD_PX = 8;
-  const AT_BOTTOM_THRESHOLD_PX = 96;
+  const AT_BOTTOM_THRESHOLD_PX = 20;
 
 // reflow 节流：布局属性读取（scrollHeight/clientHeight/scrollTop）经 rAF 对齐，
   //   同一帧内多次 scroll 事件只读一次布局（滚动期强制同步布局次数合并至帧级）。
@@ -381,42 +436,17 @@ export const ChatArea = memo(function ChatArea({
       const canScroll = el.scrollHeight > el.clientHeight + SCROLLABLE_THRESHOLD_PX;
       const isAtBottom =
         el.scrollHeight - el.scrollTop - el.clientHeight <= AT_BOTTOM_THRESHOLD_PX;
-      const next = canScroll && !isAtBottom;
-      stickRef.current = isAtBottom;
+      const next = end < mergedMessages.length || (canScroll && !isAtBottom);
+      stickRef.current = !next;
+      if (next && !anchor && mergedMessages.length >= pageSize) {
+        setAnchor({ id: mergedMessages[start]!.id, index: start });
+      } else if (!next && anchor && start === tail) setAnchor(null);
       if (next !== showScrollToBottom) {
         onShowScrollToBottomChange?.(next);
       }
     });
-  }, [scrollRef, showScrollToBottom, onShowScrollToBottomChange]);
+  }, [scrollRef, showScrollToBottom, onShowScrollToBottomChange, anchor, start, end, tail, mergedMessages]);
 
-// FAB 3 秒自动隐藏：showScrollToBottom=true → 按钮立即可见并启动 3000ms 渐隐计时，
-  //   到期置不可见；=false（贴底/切换会话/发送消息/流式置 false）→ 清计时器并置不可见。
-  //   hover / :focus-visible 渐显由 globals.css 既有规则原样保留（透明态仍可命中 hover）。
-  const [fabVisible, setFabVisible] = useState(false);
-  const fabHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => {
-    if (!showScrollToBottom) {
-      if (fabHideTimerRef.current !== null) {
-        clearTimeout(fabHideTimerRef.current);
-        fabHideTimerRef.current = null;
-      }
-      setFabVisible(false);
-      return;
-    }
-    setFabVisible(true);
-    fabHideTimerRef.current = setTimeout(() => {
-      fabHideTimerRef.current = null;
-      setFabVisible(false);
-    }, 3000);
-    return () => {
-      if (fabHideTimerRef.current !== null) {
-        clearTimeout(fabHideTimerRef.current);
-        fabHideTimerRef.current = null;
-      }
-    };
-  }, [showScrollToBottom]);
-
-  // 卸载时取消挂起的布局读取帧与滚动收敛事务（防卸载后回调读 ref）
   useEffect(() => () => {
     if (scrollStateRafRef.current !== null) {
       cancelAnimationFrame(scrollStateRafRef.current);
@@ -533,22 +563,14 @@ export const ChatArea = memo(function ChatArea({
     () => ({
       ai: {
         placement: 'start' as const,
-        avatar: (
-          <div
-            style={{
-              width: 32,
-              height: 32,
-              borderRadius: '50%',
-              background: 'var(--dpl-color-assistant)',
-              color: '#fff',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <BulbOutlined />
-          </div>
-        ),
+        avatar: <span className="message-avatar" aria-label="助手">
+          <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 3v3M5 12H3v3h2m14-3h2v3h-2" />
+            <rect x="5" y="6" width="14" height="13" rx="5" />
+            <path d="M9 11.5v2m6-2v2" />
+          </svg>
+        </span>,
         variant: 'borderless' as const,
         contentRender: (
           _content: unknown,
@@ -569,22 +591,6 @@ export const ChatArea = memo(function ChatArea({
           content: 'chat-user-bubble-content',
           footer: 'chat-user-bubble-footer',
         },
-        avatar: (
-          <div
-            style={{
-              width: 32,
-              height: 32,
-              borderRadius: '50%',
-              background: '#16a34a',
-              color: '#fff',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <UserOutlined />
-          </div>
-        ),
         variant: 'borderless' as const,
         footer: renderUserMessageFooter,
         footerPlacement: 'outer-end' as const,
@@ -602,22 +608,7 @@ export const ChatArea = memo(function ChatArea({
       },
       tool: {
         placement: 'start' as const,
-        avatar: (
-          <div
-            style={{
-              width: 32,
-              height: 32,
-              borderRadius: '50%',
-              background: 'var(--dpl-color-tool)',
-              color: '#fff',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <ToolOutlined />
-          </div>
-        ),
+        avatar: <span className="message-avatar tool"><ToolOutlined /></span>,
         variant: 'borderless' as const,
         contentRender: (
           _content: unknown,
@@ -649,17 +640,7 @@ export const ChatArea = memo(function ChatArea({
       /* delegate 角色段（头像 var(--dpl-color-delegate) + BranchesOutlined） */
       delegate: {
         placement: 'start' as const,
-        avatar: (
-          <div
-            style={{
-              width: 32, height: 32, borderRadius: '50%',
-              background: 'var(--dpl-color-delegate)', /* 委派识别色：品红 293°，白图标 4.71:1 */
-              color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center',
-            }}
-          >
-            <BranchesOutlined />
-          </div>
-        ),
+        avatar: <span className="message-avatar delegate"><BranchesOutlined /></span>,
         variant: 'borderless' as const,
         contentRender: (
           _content: unknown,
@@ -686,7 +667,7 @@ export const ChatArea = memo(function ChatArea({
   const bubbleItems: BubbleItemType[] = useMemo(() => {
     const cache = bubbleItemCacheRef.current;
     const seen = new Set<string>();
-    const items = buildToolCallRenderUnits(mergedMessages).map((unit) => {
+    const items = buildToolCallRenderUnits(visibleMessages).map((unit) => {
       seen.add(unit.key);
       if (unit.kind === 'tool-group') {
         const run = unit.messages;
@@ -736,7 +717,7 @@ export const ChatArea = memo(function ChatArea({
       if (!seen.has(key)) cache.delete(key);
     }
     return items;
-  }, [mergedMessages]);
+  }, [visibleMessages]);
 
 // showEmpty 判定使用合并后消息列表
 // 如果只有虚拟消息（无主消息）也视为非空（避免空状态闪烁）
@@ -754,30 +735,39 @@ export const ChatArea = memo(function ChatArea({
         background: token.colorBgContainer,
       }}
     >
+      {!messageLoading && !showEmpty && <div className="timeline-controls">
+        {finding ? <div className="history-search">
+          <Input size="small" autoFocus placeholder="查找消息或附件名" value={query} onChange={e => setQuery(e.target.value)}
+            onKeyDown={e => {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === 'Escape') { e.stopPropagation(); setFinding(false); }
+              if (e.key === 'Enter') search(!e.shiftKey);
+            }} />
+          <Button size="small" type="text" onClick={() => search(true)}>上一条</Button>
+          <Button size="small" type="text" onClick={() => search(false)}>下一条</Button>
+          <Button size="small" type="text" onClick={() => setFinding(false)}>关闭</Button>
+        </div> : <>
+          {(tail > 0 || anchor) && <>
+            <Button type="text" size="small" disabled={start === 0} onClick={() => showPage(Math.max(0, start - pageSize))}>较早消息</Button>
+            <span>{start + 1}–{end} / {mergedMessages.length}</span>
+            <Button type="text" size="small" disabled={end >= mergedMessages.length} onClick={() => showPage(Math.min(tail, end))}>较新消息</Button>
+            {anchor && <Button type="link" size="small" onClick={() => showPage(null)}>回到最新</Button>}
+          </>}
+          <Button type="text" size="small" icon={<SearchOutlined />} aria-label="查找消息" title="查找消息 (Ctrl+F)"
+            onClick={() => setFinding(true)} />
+        </>}
+      </div>}
       <div
         ref={scrollRef}
-        onScroll={() => {
-          updateScrollBottomState();
-// 滚动期间持续重置 3 秒隐藏计时：条件成立时每次滚动清除旧计时并开启新计时，
-          //   停止滚动 3 秒后才渐隐；重新滚动时按钮回到可见态。
-          if (showScrollToBottom) {
-            if (fabHideTimerRef.current !== null) {
-              clearTimeout(fabHideTimerRef.current);
-            }
-            setFabVisible(true);
-            fabHideTimerRef.current = setTimeout(() => {
-              fabHideTimerRef.current = null;
-              setFabVisible(false);
-            }, 3000);
-          }
-        }}
+        className="timeline-scroll"
+        onScroll={updateScrollBottomState}
         style={{
           flex: 1,
           minHeight: 0,
           overflowY: 'auto',
           overflowX: 'hidden',
           overscrollBehavior: 'contain',
-          padding: '24px 32px 16px',
+          padding: '12px 28px 16px',
         }}
       >
       {/* 稳定类名作为 content-visibility 作用域锚（globals.css .chat-message-list） */}
@@ -785,7 +775,7 @@ export const ChatArea = memo(function ChatArea({
           className="chat-message-list"
           style={{
             width: '100%',
-            maxWidth: 1100,
+            maxWidth: 880,
             minHeight: '100%',
             margin: '0 auto',
             paddingBottom: 12,
@@ -805,140 +795,7 @@ export const ChatArea = memo(function ChatArea({
             >
               <Spin />
             </div>
-          ) : showEmpty ? (
-            emptyState ?? (
-            <Flex
-              vertical
-              align="center"
-              justify="center"
-              style={{ minHeight: '100%' }}
-            >
-                <Welcome
-                  variant="borderless"
-                  title="欢迎使用 Delepi"
-                  description="智能协作、准确交付"
-                  styles={{
-                    root: {
-                      textAlign: 'center',
-                    },
-                    title: {
-                      fontSize: 28,
-                    },
-                    description: {
-                      color: token.colorTextSecondary,
-                    },
-                  }}
-                />
-                <div
-                  style={{
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    justifyContent: 'center',
-                    gap: 12,
-                    maxWidth: 640,
-                    marginTop: 24,
-                  }}
-                >
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'flex-start',
-                      gap: 10,
-                      width: 300,
-                      padding: '12px 16px',
-                      background: token.colorBgElevated,
-                      border: `1px solid ${token.colorBorderSecondary}`,
-                      borderRadius: token.borderRadiusLG,
-                      textAlign: 'left',
-                    }}
-                  >
-                    <FolderOpenOutlined
-                      style={{
-                        fontSize: token.fontSizeLG,
-                        color: token.colorPrimary,
-                        marginTop: 3,
-                      }}
-                    />
-                    <div
-                      style={{
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 2,
-                      }}
-                    >
-                      <span
-                        style={{
-                          fontSize: token.fontSize,
-                          lineHeight: '22px',
-                          fontWeight: 600,
-                          color: token.colorText,
-                        }}
-                      >
-                        本地路径直读
-                      </span>
-                      <span
-                        style={{
-                          fontSize: token.fontSizeSM,
-                          lineHeight: '20px',
-                          color: token.colorTextSecondary,
-                        }}
-                      >
-                        在对话中提供本机文件的绝对路径，即可直接读取并执行，无需上传
-                      </span>
-                    </div>
-                  </div>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'flex-start',
-                      gap: 10,
-                      width: 300,
-                      padding: '12px 16px',
-                      background: token.colorBgElevated,
-                      border: `1px solid ${token.colorBorderSecondary}`,
-                      borderRadius: token.borderRadiusLG,
-                      textAlign: 'left',
-                    }}
-                  >
-                    <PaperClipOutlined
-                      style={{
-                        fontSize: token.fontSizeLG,
-                        color: token.colorPrimary,
-                        marginTop: 3,
-                      }}
-                    />
-                    <div
-                      style={{
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 2,
-                      }}
-                    >
-                      <span
-                        style={{
-                          fontSize: token.fontSize,
-                          lineHeight: '22px',
-                          fontWeight: 600,
-                          color: token.colorText,
-                        }}
-                      >
-                        截图与文件上传
-                      </span>
-                      <span
-                        style={{
-                          fontSize: token.fontSizeSM,
-                          lineHeight: '20px',
-                          color: token.colorTextSecondary,
-                        }}
-                      >
-                        支持拖拽、粘贴或点击附件按钮上传，单次至多 10 个文件
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </Flex>
-            )
-          ) : (
+          ) : showEmpty ? emptyState ?? null : (
             <Bubble.List
               items={bubbleItems}
               role={roleConfig}
@@ -948,12 +805,12 @@ export const ChatArea = memo(function ChatArea({
         </div>
         {showScrollToBottom ? (
           <Button
-            className={`scroll-to-bottom-fab${fabVisible ? ' scroll-to-bottom-fab-visible' : ''}`}
+            className="scroll-to-bottom-fab scroll-to-bottom-fab-visible"
             shape="circle"
             icon={<DownOutlined />}
             aria-label="滚动到底部"
             title="滚动到底部"
-            onClick={() => scrollToBottom('smooth')}
+            onClick={() => showPage(null)}
             style={{
               position: 'sticky',
               bottom: 8,

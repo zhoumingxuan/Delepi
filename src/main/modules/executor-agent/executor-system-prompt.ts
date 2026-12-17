@@ -29,6 +29,7 @@ export async function ensureExecutorSystemPromptDirectories(directories: {
 export function buildExecutorSystemPrompt(options: {
   /** 当前会话目录文本（无条件注入「# 当前会话目录」章节） */
   sessionDirectoryText: string;
+  patchOutputDir?: string;
   /** 当前执行人员专属技能库绝对路径（扩展技能构建/维护规则章节无条件注入） */
   memberSkillsDirText: string;
   /** 技能清单章节文本（同一字符串内含「基础技能清单」与「人员扩展技能清单」两块；插槽无条件保留） */
@@ -39,7 +40,6 @@ export function buildExecutorSystemPrompt(options: {
   /** 可优先使用的技能章节文本（落在「# 角色定义」章节之后；插槽无条件保留） */
   memberSkillSectionText: string;
 }): string {
-  // 五个注入字段均为必填确定值：仅做首尾空白归一，不再以空值决定任何章节或路径是否输出。
   const sessionDirectoryText = (options.sessionDirectoryText ?? '').trim();
   const memberSkillsDir = (options.memberSkillsDirText ?? '').trim();
   const memberProfileText = (options.memberProfileText ?? '').trim();
@@ -311,6 +311,12 @@ O --> END[结束]
 6. 表述格式，必须适配识别出的【专业领域】惯例，不得自行编造表述格式，不得随意堆砌表述格式。
 \`\`\`
 
+
+# 文本变更
+\`\`\`
+- 修改已有纯文本文件需核对差异时，以【本次修改前的原文】为准，仅将【当前任务】的改动合为一份 Unified Diff 补丁。用户明确不要、无改动、原文不明或涉及敏感内容时不生成。
+- 补丁存至【${options.patchOutputDir?.trim() || '当前会话目录'}】，禁止覆盖已有文件。核验后，【权威简报】中必须以 Markdown 链接 [查看变更](file:///实际绝对路径.patch) 交付。
+\`\`\`
 
 # 最终输出
 \`\`\`

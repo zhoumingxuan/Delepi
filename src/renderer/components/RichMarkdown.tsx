@@ -4,7 +4,10 @@
  * + ECharts图表 + LaTeX公式 + 思考链
  */
 
-import { message } from 'antd';
+import { PreviewImage } from './PreviewImage';
+import { useFileViewer } from './FileViewer';
+import { localUrl } from '../lib/workspace-files';
+import { DiffView } from './DiffView';
 import {
   Actions,
   CodeHighlighter,
@@ -49,7 +52,7 @@ const markdownConfig = {
  * 注意：放宽该正则会引入 file:// XSS 风险，仅在受信桌面应用中使用。
  *
  * 新增分支 [a-z]:(?=[\\/])：放行 Windows 盘符绝对路径形态（E:\... / E:/...），
- * 由 LinkRenderer 的 normalizeWindowsPathToFileUrl 规范化为 file:/// URL 后再走本地文件打开链路。
+ * 由 LinkRenderer 的 localUrl 规范化为 file:/// URL 后再走本地文件打开链路。
  */
 const ALLOWED_URI_REGEXP =
   /^(?:(?:(?:f|ht)tps?|file|mailto|tel|callto|sms|cid|xmpp|matrix):|[a-z]:(?=[\\/])|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
@@ -183,6 +186,8 @@ function CodeRenderer({
     return <code style={inlineCodeStyle}>{children}</code>;
   }
 
+  if (specialLang === 'diff' || specialLang === 'patch') return <DiffView patch={code} />;
+
   if (specialLang === 'mermaid') {
     return (
       <Mermaid
@@ -301,27 +306,9 @@ function CodeRenderer({
   );
 }
 
-function ImageRenderer({
-  children: _children,
-  domNode: _domNode,
-  streamStatus: _streamStatus,
-  style,
-  ...rest
-}: ComponentProps) {
-  const props = rest as ComponentProps & { src?: string };
-
-  return (
-    <img
-      {...rest}
-      src={props.src}
-      loading="lazy"
-      style={{
-        maxWidth: '100%',
-        height: 'auto',
-        ...style,
-      }}
-    />
-  );
+function ImageRenderer({ src, alt }: ComponentProps) {
+  const source = typeof src === 'string' ? src : '';
+  return <PreviewImage src={localUrl(source) ?? source} alt={typeof alt === 'string' ? alt : '图片'} />;
 }
 
 function isImageLinkUrl(urlText: string): boolean {
@@ -346,30 +333,6 @@ function isLocalFileUrl(urlText: string): boolean {
  * 转换为 file:/// URL，使 isLocalFileUrl 能识别并经 IPC 打开。
  * 非 Windows 绝对路径形态返回 undefined，保持原 href 不变。
  */
-function normalizeWindowsPathToFileUrl(href: string): string | undefined {
-  if (/^\\\\/.test(href)) {
-    // UNC 路径：\\\\server\\share\\... → file://server/share/...
-    const normalized = href.replace(/\\/g, '/');
-    const rest = normalized.slice(2);
-    const hostEnd = rest.indexOf('/');
-    if (hostEnd <= 0) {
-      return undefined;
-    }
-    const host = rest.slice(0, hostEnd);
-    const encoded = rest.slice(hostEnd + 1).split('/').filter(Boolean).map(encodeURIComponent).join('/');
-    return `file://${host}/${encoded}`;
-  }
-
-  if (!/^[A-Za-z]:[\\/]/.test(href)) {
-    return undefined;
-  }
-
-  // 盘符路径：E:\\foo bar\\baz.txt → file:///E:/foo%20bar/baz.txt
-  const drive = href.slice(0, 2);
-  const encoded = href.slice(3).replace(/\\/g, '/').split('/').filter(Boolean).map(encodeURIComponent).join('/');
-  return `file:///${drive}/${encoded}`;
-}
-
 function getUrlFileName(urlText: string): string | undefined {
   try {
     const url = new URL(urlText);
@@ -389,9 +352,10 @@ function LinkRenderer({
   const props = rest as ComponentProps & {
     href?: string;
   };
+  const view = useFileViewer();
   const rawHref = props.href;
   const href = typeof rawHref === 'string'
-    ? normalizeWindowsPathToFileUrl(rawHref) ?? rawHref
+    ? localUrl(rawHref) ?? rawHref
     : rawHref;
   const isLocalFile = typeof href === 'string' && isLocalFileUrl(href);
   const title = isLocalFile && typeof href === 'string'
@@ -404,33 +368,11 @@ function LinkRenderer({
     }
 
     event.preventDefault();
-    const fileApi = window.electronAPI?.file;
-    if (!fileApi) {
-      message.error('无法打开文件：本地文件接口不可用');
-      return;
-    }
-
-    void fileApi.open(href).catch((error) => {
-      console.error('[RichMarkdown] failed to open local file:', error);
-      const reason = error instanceof Error ? error.message : String(error);
-      message.error(`打开文件失败：${reason}`);
-    });
+    view({ target: href, name: getUrlFileName(href) ?? '本地文件' });
   };
 
   if (streamStatus === 'done' && typeof href === 'string' && isImageLinkUrl(href)) {
-    const altText = nodeToText(children).trim() || '';
-
-    return (
-      <img
-        src={href}
-        alt={altText}
-        loading="lazy"
-        style={{
-          maxWidth: '100%',
-          height: 'auto',
-        }}
-      />
-    );
+    return <PreviewImage src={href} alt={nodeToText(children).trim() || '图片'} />;
   }
 
   return (

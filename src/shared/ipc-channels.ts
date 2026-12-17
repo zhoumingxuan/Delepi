@@ -202,6 +202,7 @@ export const IPC_PYTHON = {
   DOWNLOAD: 'python:download',
   /** 选择自定义 Python 解释器路径（渲染→主，invoke） */
   SELECT_CUSTOM: 'python:select-custom',
+  CHECK_PROJECT_SSH: 'python:check-project-ssh',
 } as const;
 
 

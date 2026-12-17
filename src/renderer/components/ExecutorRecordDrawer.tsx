@@ -2,11 +2,11 @@
  * ExecutorRecordDrawer —— 任务执行记录固定 dock 右栏
  *
  * 择型：固定 dock 布局列（非 antd Drawer / 非 Modal）——常驻观察面需与消息流同时可读；
- * 宽度 clamp(280px, 26vw, 400px)、高度 100dvh、borderLeft 1px colorBorderSecondary，
+ * 宽度 clamp(320px, 28vw, 432px)、高度 100dvh、borderLeft 1px colorBorderSecondary，
  * 展开动效 width 200ms ease-out + overflow:hidden（挂载后 0→目标宽过渡）。
  *
  * 结构：
- * - 标题区（48px）：任务名（14px/600 省略号）+ 状态 Tag + CloseOutlined 关闭钮（28×28）；
+ * - 标题区（56px）：任务名（14px/600 省略号）+ 状态 Tag + CloseOutlined 关闭钮（28×28）；
  * - 时间线滚动区：左侧 2px colorSplit 轨道 + 8px 状态圆点；思考条目（头部"思考 #seq · HH:mm:ss"
  *   12px colorTextTertiary，running 补"思考中"徽标与圆点高亮；正文 13px/22px/colorText：running
  *   纯文本 pre-wrap+闪烁光标，completed 经 RichMarkdown 渲染、折叠按渲染后高度（132px 裁切）判定）；工具条目（ToolOutlined + displayName + 三态徽标：
@@ -592,6 +592,7 @@ function AssistantReplyRecordItem(options: {
 
 export function ExecutorRecordDrawer(options: {
   taskView: ExecutorTaskView;
+  drafts: Map<string, string>;
   onClose: () => void;
   /** 任务级停止回调（ChatShell 已接线至 executorRecords.stopTask → preload executor.stopTask → executor:stop-task；不传时静默跳过、不报错） */
   onStopTask?: (delegateCallId: string) => void;
@@ -614,42 +615,50 @@ export function ExecutorRecordDrawer(options: {
 /* 任务级草稿键控隔离（模式同 ChatShell 主输入草稿 draftsRef：Map<会话ID,草稿>）：
      按 delegateCallId 键控，openTask 切换 taskView 时恢复目标任务草稿，并发任务互不串扰；
      useLayoutEffect 在 paint 前完成恢复，避免切换瞬间闪现上一任务草稿 */
-  const [taskDraft, setTaskDraft] = useState('');
-  const taskDraftsRef = useRef<Map<string, string>>(new Map());
+  const [taskDraft, setTaskDraft] = useState(() => options.drafts.get(taskView.delegateCallId) ?? '');
   const taskDraftKeyRef = useRef<string>(taskView.delegateCallId);
   useLayoutEffect(() => {
     const nextKey = taskView.delegateCallId;
     if (taskDraftKeyRef.current === nextKey) return;
     taskDraftKeyRef.current = nextKey;
-    setTaskDraft(taskDraftsRef.current.get(nextKey) ?? '');
+    setTaskDraft(options.drafts.get(nextKey) ?? '');
   }, [taskView.delegateCallId]);
 
   /** 任务级轻提示上下文（App.useApp() message；UI-only 占位反馈，不接任何 IPC） */
   const { message } = App.useApp();
-  const taskRunning = taskView.status === 'running';
+  const taskRunning = taskView.hasRecords && taskView.status === 'running';
+  const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
 
-  /** 草稿受控变更：即时落 Map（当前 delegateCallId 键）；恢复/清空均以 Map 为唯一权威 */
   const handleTaskDraftChange = (value: string): void => {
     setTaskDraft(value);
-    taskDraftsRef.current.set(taskView.delegateCallId, value);
+    if (value) options.drafts.set(taskView.delegateCallId, value);
+    else options.drafts.delete(taskView.delegateCallId);
   };
 
   /** 任务级交互消息发送：仅 running 可发；受理成功清草稿（条目由 record-signal 链路出现于时间线），
    *  受理失败按 reason 轻提示且草稿保留（不吞用户输入） */
   const handleTaskSend = (): void => {
     const text = taskDraft.trim();
-    if (!taskRunning || text.length === 0) return;
+    if (!taskRunning || text.length === 0 || submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(true);
     void Promise.resolve(onSendTaskMessage?.(taskView.delegateCallId, text))
       .then((result) => {
         if (result?.accepted) {
-          taskDraftsRef.current.set(taskView.delegateCallId, '');
-          setTaskDraft('');
+          if (options.drafts.get(taskView.delegateCallId) === taskDraft) {
+            options.drafts.delete(taskView.delegateCallId);
+            if (taskDraftKeyRef.current === taskView.delegateCallId) setTaskDraft('');
+          }
           return;
         }
         void message.info(SEND_FAIL_TEXT_OF(result?.reason));
       })
       .catch(() => {
         void message.info('消息发送失败，请重试');
+      }).finally(() => {
+        submittingRef.current = false;
+        setSubmitting(false);
       });
   };
 
@@ -727,8 +736,8 @@ export function ExecutorRecordDrawer(options: {
       {/* 标题区（48px）：任务名 + 状态 Tag + 关闭钮 */}
       <div
         style={{
-          height: 48,
-          minHeight: 48,
+          height: 56,
+          minHeight: 56,
           display: 'flex',
           alignItems: 'center',
           gap: 8,
@@ -924,11 +933,7 @@ export function ExecutorRecordDrawer(options: {
         ) : null}
       </div>
 
-      {/* 底部任务级输入区（任务级交互消息）：单按钮四态（判定依据 taskRunning 与
-          taskDraft.trim().length）——①执行中+有草稿=可发送（primary+ArrowUpOutlined 蓝箭头，
-          点击发送）；②执行中+无草稿=停止（default 圆钮+10×10 圆角2 currentColor 方块图标，
-          点击停止）；③/④非执行中（无论有无草稿）=不可发送（disabled 置灰箭头，禁止触发点击）；
-          发送受理结果驱动反馈（成功清草稿/失败按 reason 轻提示且草稿保留） */}
+      {/* 消息与停止始终为独立操作 */}
       <div
         style={{
           flexShrink: 0,
@@ -937,6 +942,10 @@ export function ExecutorRecordDrawer(options: {
           borderTop: `1px solid ${token.colorBorderSecondary}`,
         }}
       >
+        {taskRunning && <div className="task-composer-heading">
+          <span>向此任务补充消息</span>
+          <Button danger type="text" size="small" onClick={handleTaskStop}>停止此任务</Button>
+        </div>}
         {taskRunning &&
         entries.some((entry) => entry.kind === 'user-message' && entry.state === 'queued') ? (
           <div
@@ -957,7 +966,7 @@ export function ExecutorRecordDrawer(options: {
               onChange={(event) => handleTaskDraftChange(event.target.value)}
               onKeyDown={(event) => {
                 /* Enter（无 Shift）触发发送；Shift+Enter 换行；中文输入法组合期 Enter 不触发 */
-                if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+                if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229 || event.repeat) return;
                 event.preventDefault();
                 handleTaskSend();
               }}
@@ -967,50 +976,9 @@ export function ExecutorRecordDrawer(options: {
               style={{ width: '100%', fontSize: token.fontSize }}
             />
           </div>
-          {(() => {
-            /* 单按钮四态判定（完全收敛于此一个按钮的渲染与事件逻辑内，判定依据 taskRunning
-             *  与 taskDraft.trim().length）：
-             *  ① taskRunning=true 且 taskDraft.trim().length>0 → 可发送态（蓝色箭头，触发 handleTaskSend）；
-             *  ② taskRunning=true 且 taskDraft.trim().length===0 → 停止态（方块图标，触发 handleTaskStop）；
-             *  ③ taskRunning=false 且存在待发消息 → 不可发送态（disabled 置灰箭头，禁止触发点击）；
-             *  ④ taskRunning=false 且不存在待发消息 → 不可发送态（disabled 置灰箭头，禁止触发点击） */
-            const isStopState = taskRunning && taskDraft.trim().length === 0;
-            return (
-              <Button
-                type={isStopState ? 'default' : 'primary'}
-                shape="circle"
-                style={{
-                  flexShrink: 0,
-                  ...(isStopState
-                    ? {
-                        background: token.colorFillSecondary,
-                        borderColor: token.colorBorderSecondary,
-                        color: token.colorText,
-                      }
-                    : {}),
-                }}
-                icon={
-                  isStopState ? (
-                    <span
-                      style={{
-                        display: 'block',
-                        width: 10,
-                        height: 10,
-                        background: 'currentColor',
-                        borderRadius: 2,
-                      }}
-                    />
-                  ) : (
-                    <ArrowUpOutlined />
-                  )
-                }
-                aria-label={isStopState ? '停止此任务' : '发送消息'}
-                title={isStopState ? '停止此任务' : '发送消息'}
-                disabled={!taskRunning}
-                onClick={isStopState ? handleTaskStop : handleTaskSend}
-              />
-            );
-          })()}
+          <Button type="primary" shape="circle" aria-label="发送任务消息" title="发送任务消息"
+            loading={submitting} disabled={!taskRunning || !taskDraft.trim()}
+            icon={<ArrowUpOutlined />} onClick={handleTaskSend} />
         </div>
       </div>
     </div>

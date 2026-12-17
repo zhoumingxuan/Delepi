@@ -970,6 +970,7 @@ export async function runDelegatedTask(
       role: 'system',
       content: buildExecutorSystemPrompt({
         sessionDirectoryText: `当前对话目录：${sessionDirectory}`,
+        patchOutputDir: options.outputDir,
         // 人员专属技能库绝对路径 + 清单章节注入（扩展技能构建/维护规则章节与清单章节消费点）
         memberSkillsDirText: memberSkillsDir,
         memberRoleSkillsSectionText: memberRoleSkillsInjection.sectionText,
