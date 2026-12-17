@@ -19,7 +19,7 @@ function readProjects(): Project[] | null {
   }
 }
 
-// 只记录界面分组。没有项目的会话无需迁移，不复制标题、消息或文件。
+// 用会话 ID 记录项目归属，移动会话时保留原文件。
 export function useProjects() {
   const { message } = App.useApp();
   const [projects, setProjects] = useState(readProjects);
@@ -72,7 +72,7 @@ export function useProjects() {
       : [...items, { id: target, name, path, ssh, ids: [] }];
     if (!save(next)) return false;
     setFilter(target);
-    return true;
+    return target;
   }, [message, save]);
 
   const remove = useCallback((id: string) => {

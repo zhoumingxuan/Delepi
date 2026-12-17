@@ -1,15 +1,18 @@
 import { memo, useEffect, useState } from 'react';
-import { Button } from 'antd';
+import { Button, Dropdown } from 'antd';
 import {
-  CloudServerOutlined, HddOutlined, CloseOutlined, CodeOutlined, CopyOutlined, FileExcelOutlined,
+  CloudServerOutlined, HddOutlined, DownOutlined, CodeOutlined, CopyOutlined, FileExcelOutlined,
   FileImageOutlined, FileOutlined, FilePdfOutlined, FileWordOutlined, FolderFilled,
   FolderOpenFilled, LinkOutlined, LoadingOutlined, PlaySquareOutlined, PlusOutlined,
   ReloadOutlined, RightOutlined,
 } from '@ant-design/icons';
 
 import type { ProjectSsh } from '@shared/project-ssh';
+import type { RootAccess } from '../hooks/useProjectRoot';
 import type { DirectoryEntry, DirectoryListing } from '@shared/project-files';
 import { useFileViewer } from './FileViewer';
+import { ProjectChanges, VersionButton } from './ProjectVersions';
+import { ProjectTreeRow, TreeContext } from './ProjectTreeRow';
 import { copyText, fileKind } from '../lib/workspace-files';
 import '../styles/remote-directory.css';
 
@@ -29,24 +32,28 @@ function FileRow({ entry, path, onInsert, target, relative }: BrowserProps & {
   const view = useFileViewer();
   const kind = entry.type === 'link' ? 'link' : fileKind(entry.name);
   const Icon = icons[kind];
+  const versionSource = (kind === 'code' || kind === 'other') && !relative.split('/').includes('.git')
+    ? { target, relative } : undefined;
   const open = () => view({
-    name: entry.name, target: path,
+    name: entry.name, target: path, versionSource,
     remote: typeof target === 'string' ? undefined : { kind: 'ssh', target, relative },
     edit: (kind === 'other' || kind === 'code') && !/\.(patch|diff)$/i.test(entry.name),
   });
-  return <div className="remote-row remote-file">
+  return <ProjectTreeRow className="remote-row remote-file" relative={relative} directory={false} link={kind === 'link'}>
     <button className="remote-name" title={kind === 'link' ? '链接仅支持复制路径或引用' : path}
       disabled={kind === 'link'} onClick={open}>
       <Icon data-kind={kind} /><span dir="auto">{entry.name}</span>
     </button>
+    {versionSource && <VersionButton source={versionSource} className="remote-action" />}
     {onInsert && <Button type="text" size="small" className="remote-action" title="引用文件"
       aria-label={`引用文件 ${entry.name}`} icon={<PlusOutlined />} onClick={() => onInsert(path)} />}
     <Button type="text" size="small" className="remote-action" title="复制路径" aria-label={`复制路径 ${entry.name}`}
       icon={<CopyOutlined />} onClick={() => copyText(path)} />
-  </div>;
+  </ProjectTreeRow>;
 }
 
 type BranchProps = BrowserProps & {
+  onFailure?: () => void;
   relative: string;
   revision: number;
   folder?: { name: string; path: string };
@@ -55,7 +62,7 @@ type BranchProps = BrowserProps & {
 const pageSize = 80;
 
 // 收起时保留这一层的结果，切换目标或关闭面板时由 React 卸载整棵树。
-function Branch({ target, onInsert, relative, revision, folder }: BranchProps) {
+function Branch({ target, onInsert, relative, revision, folder, onFailure }: BranchProps) {
   const [open, setOpen] = useState(!folder);
   const [limit, setLimit] = useState(pageSize);
   const [result, setResult] = useState<{ revision: number; data: DirectoryListing }>();
@@ -70,7 +77,10 @@ function Branch({ target, onInsert, relative, revision, folder }: BranchProps) {
       try {
         const listing = await window.electronAPI.projectFiles.list(typeof target === 'string'
           ? { kind: 'local', path: location } : { kind: 'ssh', target, relative });
-        if (active) setResult({ revision, data: listing });
+        if (active) {
+          setResult({ revision, data: listing });
+          if ('error' in listing) onFailure?.();
+        }
       } catch {
         if (active) setResult({ revision, data: { error: '无法读取目录' } });
       }
@@ -81,18 +91,18 @@ function Branch({ target, onInsert, relative, revision, folder }: BranchProps) {
 
   const directory = data && 'directory' in data ? data.directory : location;
   return <>
-    {folder ? <div className="remote-row remote-folder">
+    {folder ? <ProjectTreeRow className="remote-row remote-folder" directory relative={relative} expand={() => setOpen(true)}>
       <button className="remote-name" title={folder.path} aria-expanded={open} onClick={() => setOpen(!open)}>
         {pending ? <LoadingOutlined className="remote-arrow" /> : <RightOutlined className="remote-arrow" rotate={open ? 90 : 0} />}
         {open ? <FolderOpenFilled /> : <FolderFilled />}<span dir="auto">{folder.name}</span>
       </button>
       {onInsert && <Button type="text" size="small" className="remote-action" icon={<PlusOutlined />}
         title="引用目录" aria-label={`引用目录 ${folder.name}`} onClick={() => onInsert(folder.path)} />}
-    </div> : <div className="remote-root">
+    </ProjectTreeRow> : <ProjectTreeRow className="remote-root" directory relative="">
       <FolderOpenFilled /><span dir="ltr" title={directory}>{directory || '~'}</span>
       {onInsert && data && 'directory' in data && <Button type="text" size="small" icon={<PlusOutlined />}
         aria-label="引用项目目录" title={`插入${typeof target === 'string' ? '本机' : '远端'}目录 ${directory}`} onClick={() => onInsert(directory)}>引用</Button>}
-    </div>}
+    </ProjectTreeRow>}
     {open && <div className={folder ? 'remote-children' : 'remote-list'} aria-busy={pending}>
       {pending && !data && <div className="remote-state" role="status">正在读取…</div>}
       {data && ('error' in data ? <div className="remote-state" role="alert">
@@ -106,7 +116,7 @@ function Branch({ target, onInsert, relative, revision, folder }: BranchProps) {
           const child = relative ? `${relative}/${item.name}` : item.name;
           return item.type === 'directory'
             ? <Branch key={item.name} target={target} onInsert={onInsert} folder={{ name: item.name, path }}
-                relative={child} revision={revision} />
+                relative={child} revision={revision} onFailure={onFailure} />
             : <FileRow key={item.name} target={target} relative={child} entry={item} path={path} onInsert={onInsert} />;
         })}
         {limit < data.entries.length && <Button type="link" size="small" onClick={() => setLimit(n => n + pageSize)}>
@@ -118,20 +128,52 @@ function Branch({ target, onInsert, relative, revision, folder }: BranchProps) {
 }
 
 export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
-  target, onClose, onInsert,
-}: BrowserProps & { onClose: () => void }) {
+  target, onSelectMode, onInsert, access, onEdit,
+}: BrowserProps & { onSelectMode?: (remote: boolean) => void; access: RootAccess; onEdit: () => void }) {
   const [revision, setRevision] = useState(0);
+  const [actions, setActions] = useState<HTMLSpanElement | null>(null);
+  const [selection, select] = useState('');
   const local = typeof target === 'string';
   const host = local ? '' : target.host.includes(':') ? `[${target.host}]` : target.host;
   const address = local ? '本机目录' : `${target.username}@${host}${target.port === 22 ? '' : ':' + target.port}`;
-  return <aside className="workspace-inspector remote-panel" aria-label={local ? '本机目录' : '远端目录'}>
+  const label = <span className="remote-address" title={address}>{address}</span>;
+  const [checking, setChecking] = useState(false);
+  useEffect(() => { if (access.problem) select(''); }, [access.problem]);
+  async function retry() {
+    setChecking(true);
+    try { await access.check(); }
+    finally { setChecking(false); }
+  }
+  return <section className="remote-panel" ref={access.panel} aria-label={local ? '本机目录' : '远端目录'}>
     <header>
-      {local ? <HddOutlined /> : <CloudServerOutlined />}
-      <span className="remote-address" title={address}>{address}</span>
-      <Button type="text" aria-label="刷新目录" title="刷新目录" icon={<ReloadOutlined />}
-        onClick={() => setRevision(n => n + 1)} />
-      <Button type="text" aria-label="关闭面板" title="关闭面板" icon={<CloseOutlined />} onClick={onClose} />
+      {onSelectMode ? <Dropdown trigger={['click']} menu={{
+        selectable: true, selectedKeys: [local ? 'local' : 'ssh'],
+        items: [{ key: 'local', label: '本机目录', icon: <HddOutlined /> },
+          { key: 'ssh', label: '远端目录', icon: <CloudServerOutlined /> }],
+        onClick: ({ key }) => onSelectMode(key === 'ssh'),
+      }}>
+        <Button type="text" size="small" className="directory-mode" aria-label="切换浏览目录">
+          {local ? <HddOutlined /> : <CloudServerOutlined />}{label}<DownOutlined />
+        </Button>
+      </Dropdown> : <>{local ? <HddOutlined /> : <CloudServerOutlined />}{label}</>}
+      <span className="root-actions" ref={setActions} />
+      {!access.problem && <Button type="text" size="small" aria-label="刷新目录" title="刷新目录和更改" icon={<ReloadOutlined />}
+        onClick={() => setRevision(n => n + 1)} />}
     </header>
-    <Branch target={target} revision={revision} relative="" onInsert={onInsert} />
-  </aside>;
+    {access.problem ? <div className="root-problem" role="alert">
+      <strong>{access.problem}</strong>
+      <div dir="ltr">{local ? target : target.directory}</div>
+      <Button size="small" loading={checking} onClick={retry}>重试</Button>
+      <Button size="small" type="link" onClick={onEdit}>编辑项目</Button>
+    </div> : <>
+    <div className="directory-tree" onClickCapture={e => {
+      if ((e.target as Element).closest('.remote-file, .remote-root, .remote-folder')) select('');
+    }}>
+      <TreeContext.Provider value={{ target, actions, refresh: () => setRevision(n => n + 1) }}>
+        <Branch target={target} revision={revision} relative="" onInsert={onInsert} onFailure={access.check} />
+      </TreeContext.Provider>
+    </div>
+    <ProjectChanges target={target} revision={revision} selected={selection} select={select} />
+    </>}
+  </section>;
 });

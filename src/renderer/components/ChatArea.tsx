@@ -700,6 +700,8 @@ export const ChatArea = memo(function ChatArea({
         }
         const item: BubbleItemType = {
           key: msg.id,
+          ...(msg.role === 'tool' && msg.toolCall && isMemoryAction(msg.toolCall.name)
+            ? { className: 'memory-bubble' } : {}),
           role: (msg.role === 'assistant'
             ? 'ai'
             : isDelegatedToolMessage(msg) ? 'delegate' : msg.role) as BubbleItemType['role'],

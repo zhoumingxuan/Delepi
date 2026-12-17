@@ -32,7 +32,7 @@ import {
 import { contentPartsToText } from '../../utils/chat-content';
 import { formatCurrentDateTime } from '../../utils/helper';
 import type { ExecutionTarget } from '../../../shared/project-ssh';
-import { buildMainSystemPrompt, MAIN_TOOLS, MAIN_SEND_EMAIL_TOOL_NAME } from './prompt';
+import { buildMainSystemPrompt, buildMainTools, MAIN_TOOLS, MAIN_SEND_EMAIL_TOOL_NAME } from './prompt';
 import {
   executeMemoryTool,
   MAIN_MEMORY_QUERY_TOOL_NAME,
@@ -59,7 +59,6 @@ import {
 } from '../../db';
 import {
   resolveConversationDir,
-  resolveMonthlyOutputDir,
   resolveStoragePath,
   resolveTaskWorkspaceDir,
 } from '../../utils/storage-paths';
@@ -768,9 +767,8 @@ export async function runMainAgent(
 //   不再直读 configManager 全局——运行中他处切换方案不影响本次 run（快照语义）
     thinkingLevel: () => options.runtimeSettingsSnapshot.mainThinkingLevel,
     systemMessage: systemPrompt,
-    // MAIN_TOOLS live-binding getter：每次 sendMessage resolve（禁快照；refreshMainTools
-    //   四处刷新 ipc-handlers L329/L711/L949/L967 经 live-binding 自动生效）
-    tools: () => MAIN_TOOLS,
+    // 按本轮项目生成委派说明，避免并行会话改写全局工具声明。
+    tools: () => options.executionTarget ? buildMainTools(options.executionTarget) : MAIN_TOOLS,
     hooks: {
       // 重试复位：model-retry 重试边界（onRetry）经适配器
       //   hooks.onStreamRetry 原时序承载——复位 running+DB 同步写回 → 双矫正事件顺序不可乱；
@@ -1244,10 +1242,9 @@ export async function runMainAgent(
           })(),
         });
 
-        // 协议文件写入临时任务目录；真实交付文件写入固定 output/YYYY/MM 目录。
+        // 协议文件与任务交付物分开存放。
         const conversationDir = resolveConversationDir(conversationId);
         const finalOutputDir = resolveTaskWorkspaceDir(conversationId, toolCall.id);
-        const outputDir = resolveMonthlyOutputDir();
 
         // 出口①：未启动即中止——失败消息化随批次末 insertMessages 入库
         //   落位说明：按语义锚点落位（runDelegatedTask 实质启动前、闭包作用域内）。
@@ -1298,7 +1295,6 @@ export async function runMainAgent(
         try {
           await mkdir(conversationDir, { recursive: true });
           await mkdir(finalOutputDir, { recursive: true });
-          await mkdir(outputDir, { recursive: true });
 
           // 执行委派任务
           // finalOutputDir 通过 RunDelegatedTaskOptions 顶层字段传入；
@@ -1311,7 +1307,6 @@ export async function runMainAgent(
             conversationId,
             taskId,
             finalOutputDir,
-            outputDir,
             signal: taskStopController.signal,
             currentUploadedFiles: uploadedFiles.map((file) => ({
               name: file.name,

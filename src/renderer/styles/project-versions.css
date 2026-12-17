@@ -1,0 +1,34 @@
+.version-heading, .version-toolbar, .version-footer { display: flex; align-items: center; gap: 10px; }
+.version-heading { padding-right: 30px; }
+.version-heading > span:last-child { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; color: #60728d; font-size: 14px; font-weight: 400; }
+.version-footer { padding-top: 4px; flex-wrap: wrap; }
+.version-footer > span { color: #647691; margin-right: auto; font-size: 13px; }
+.version-footer input { max-width: 46%; min-width: 120px; flex: 1; }
+.version-toolbar { color: #566a86; padding: 12px 0; }
+.version-toolbar strong { font-weight: 500; }
+.version-toolbar .ant-select { min-width: 0; flex: 1; }
+.version-toolbar button { margin-left: auto; }
+.version-comparison { max-height: calc(100dvh - 240px); overflow: auto; border-radius: 8px; background: #f7f9fc; }
+.version-comparison [role=status] { padding: 40px 10px; text-align: center; color: #546682; }
+.version-comparison pre { margin: 0; font: 13px/1.7 Consolas, monospace; }
+.directory-tree { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.project-changes { display: flex; flex-direction: column; padding: 4px 10px; border-top: 1px solid #dfe6ee; }
+.project-changes[data-open=true] { max-height: 45%; min-height: 36px; padding-bottom: 8px; gap: 3px; }
+.workspace .changes-heading { display: flex; flex: none; align-items: center; gap: 6px; padding: 5px 7px;
+  height: 30px; border-radius: 6px; font-weight: 600; color: #354864; font-size: 13px; }
+.changes-heading:hover { background: #e9eff6; }
+.changes-heading > .anticon:first-child { font-size: 10px; color: #657996; }
+.changes-heading > span:not(.anticon) { color: #6a7891; font-weight: 400; margin-left: auto; }
+.project-changes .history-empty { padding: 12px 0; }
+.changes-scroll { min-height: 0; overflow: auto; }
+.workspace .change-file { display: flex; align-items: center; gap: 8px; width: 100%; font-size: 13px;
+  padding: 7px 8px; border-radius: 6px; color: #32435e; line-height: 20px; }
+.change-file:hover { background: #eaf0f9; }
+.change-file span:nth-child(2), .change-file small { display: block; flex: 1; min-width: 0; overflow: hidden;
+  white-space: nowrap; text-overflow: ellipsis; }
+.change-file small { color: #63738c; font-size: 12px; line-height: 16px; }
+.change-file b { flex: 0 0 16px; text-align: center; font: 600 13px/20px Consolas, monospace; color: #9a5900; }
+.change-file[data-kind=A] b { color: #147563; }
+.change-file[data-kind=D] b { color: #b63838; }
+.project-versions .preview-actions { position: sticky; top: 0; background: #f7f9fc; z-index: 1; }

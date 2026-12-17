@@ -43,13 +43,29 @@ export const sshStatus = {
 export type SshStatus = keyof typeof sshStatus;
 
 
-export type ExecutionTarget = { kind: 'local' } | { kind: 'ssh'; projectId: string; ssh: ProjectSsh };
+export type ExecutionTarget = { kind: 'local'; projectDirectory?: string } | { kind: 'ssh'; projectId: string; ssh: ProjectSsh };
 export const localTarget = { kind: 'local' } as const;
+
+export function isAbsoluteDirectory(path: string, remote = false) {
+  if (!path || /[\r\n\0]/.test(path)) return false;
+  if (remote) return path.startsWith('/');
+  return /^(?:\/|[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/.test(path);
+}
+
+export function projectDirectory(target?: ExecutionTarget) {
+  return target?.kind === 'ssh' ? target.ssh.directory || '~' : target?.projectDirectory;
+}
 
 export function snapshotTarget(input: unknown): ExecutionTarget {
   if (input === undefined) return localTarget; // 兼容旧客户端与值守入口
   const obj = input as Partial<ExecutionTarget> | null;
-  if (obj?.kind === 'local') return localTarget;
+  if (obj?.kind === 'local') {
+    if (obj.projectDirectory === undefined) return localTarget;
+    if (typeof obj.projectDirectory !== 'string' || !isAbsoluteDirectory(obj.projectDirectory)) {
+      throw new Error('请填写本机项目目录的绝对路径');
+    }
+    return Object.freeze({ kind: 'local', projectDirectory: obj.projectDirectory });
+  }
   if (obj?.kind === 'ssh' && typeof obj.projectId === 'string' && /^[\w-]{1,128}$/.test(obj.projectId)) {
     const ssh = projectSsh(obj.ssh);
     if (ssh) return Object.freeze({ kind: 'ssh', projectId: obj.projectId, ssh: Object.freeze(ssh) });
@@ -74,7 +90,7 @@ export function targetLabel(scope = 'local') {
 
 export function buildTargetEnvironmentBlock(target?: ExecutionTarget) {
   if (target?.kind !== 'ssh') return '';
-  const { host, port, username, directory } = target.ssh;
+  const { host, port, username } = target.ssh;
   return `
 # 目标环境
 \`\`\`
@@ -82,7 +98,17 @@ export function buildTargetEnvironmentBlock(target?: ExecutionTarget) {
 - 主机：${host}
 - 端口：${port}
 - 用户名：${username}
-- 目录：${directory || '~'}
+\`\`\`
+`;
+}
+
+export function buildProjectDirectoryBlock(target?: ExecutionTarget) {
+  const directory = projectDirectory(target);
+  if (!directory) return '';
+  return `
+# 项目主目录
+\`\`\`
+${directory}
 \`\`\`
 `;
 }

@@ -27,6 +27,7 @@ export const BUILTIN_TOOL_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   fs_list: '目录列表',
   fs_stat: '路径详情',
   fs_append_text: '文本追加',
+  git: 'Git 版本管理',
   query_skill: '技能查询',
   query_memories: '读取记忆',
   record_memories: '写入记忆',

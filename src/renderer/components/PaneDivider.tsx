@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
+import { paneSize, usePaneSide } from './DockLayout';
 
 const panes = {
   sidebar: { label: '对话导航宽度', min: 210, max: 420 },
@@ -9,29 +10,37 @@ const panes = {
 export function PaneDivider({ pane }: { pane: keyof typeof panes }) {
   const divider = useRef<HTMLDivElement>(null);
   const drag = useRef<{ start: number; width: number } | null>(null);
-  const left = pane === 'sidebar';
-  const variable = '--' + pane + '-width';
-  const key = 'delepi.layout.' + pane;
-  const { label, min, max } = panes[pane];
+  const side = usePaneSide(pane);
+  const vertical = side === 'top' || side === 'bottom';
+  const before = side === 'left' || side === 'top';
+  const { variable, key } = paneSize(pane, vertical);
+  const { label, min, max } = vertical
+    ? { label: panes[pane].label.replace('宽度', '高度'), min: 200, max: 1800 } : panes[pane];
+  const coordinate = vertical ? 'clientY' : 'clientX';
+  const positive = vertical ? 'ArrowDown' : 'ArrowRight';
+  const negative = vertical ? 'ArrowUp' : 'ArrowLeft';
 
   useLayoutEffect(() => {
     const node = divider.current!;
-    const panel = left ? node.previousElementSibling : node.nextElementSibling;
+    const panel = pane === 'sidebar' ? node.previousElementSibling : node.nextElementSibling;
     if (!panel) return;
     try {
       const width = Number(localStorage.getItem(key));
       if (width >= min && width <= max) document.documentElement.style.setProperty(variable, width + 'px');
     } catch { /* 本机存储不可用时仅本次有效 */ }
     const observer = new ResizeObserver(() => {
-      node.setAttribute('aria-valuenow', String(Math.round(panel.getBoundingClientRect().width)));
+      const rect = panel.getBoundingClientRect();
+      node.setAttribute('aria-valuenow', String(Math.round(vertical ? rect.height : rect.width)));
     });
     observer.observe(panel);
     return () => observer.disconnect();
-  }, [key, left, max, min, variable]);
+  }, [key, pane, vertical, max, min, variable]);
 
   function apply(width?: number, persist = false) {
     const root = document.documentElement.style;
-    const limit = Math.min(max, pane === 'editor' ? innerWidth - 500 : innerWidth * (left ? .3 : .5));
+    const rect = divider.current!.parentElement!.getBoundingClientRect();
+    const limit = Math.min(max, vertical ? (pane === 'editor' ? rect.height - 340 : rect.height * .5) :
+      pane === 'editor' ? rect.width - 500 : pane === 'sidebar' ? innerWidth * .3 : rect.width * .5);
     const value = Math.round(Math.max(min, Math.min(limit, width ?? 0)));
     if (width === undefined) root.removeProperty(variable);
     else root.setProperty(variable, value + 'px');
@@ -44,26 +53,26 @@ export function PaneDivider({ pane }: { pane: keyof typeof panes }) {
   }
 
   return <div className="pane-divider" ref={divider} role="separator" tabIndex={0} aria-label={label}
-    aria-orientation="vertical" aria-valuemin={min} aria-valuemax={max} title="拖动调整宽度，双击恢复"
+    aria-orientation={vertical ? 'horizontal' : 'vertical'} aria-valuemin={min} aria-valuemax={max} title="拖动调整大小，双击恢复"
     onDoubleClick={() => apply(undefined, true)}
     onPointerDown={e => {
       if (e.button !== 0) return;
       e.preventDefault();
       e.currentTarget.setPointerCapture(e.pointerId);
-      drag.current = { start: e.clientX, width: Number(e.currentTarget.getAttribute('aria-valuenow')) };
+      drag.current = { start: e[coordinate], width: Number(e.currentTarget.getAttribute('aria-valuenow')) };
     }}
     onPointerMove={e => {
-      if (drag.current) apply(drag.current.width + (left ? 1 : -1) * (e.clientX - drag.current.start));
+      if (drag.current) apply(drag.current.width + (before ? 1 : -1) * (e[coordinate] - drag.current.start));
     }}
     onLostPointerCapture={() => { drag.current = null; }}
     onPointerUp={e => {
-      if (drag.current) apply(drag.current.width + (left ? 1 : -1) * (e.clientX - drag.current.start), true);
+      if (drag.current) apply(drag.current.width + (before ? 1 : -1) * (e[coordinate] - drag.current.start), true);
       drag.current = null;
     }}
     onKeyDown={e => {
       if (e.key === 'Enter') apply(undefined, true);
-      else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-        const move = (e.key === 'ArrowRight') === left ? 24 : -24;
+      else if (e.key === positive || e.key === negative) {
+        const move = (e.key === positive) === before ? 24 : -24;
         apply(Number(e.currentTarget.getAttribute('aria-valuenow')) + move, true);
       } else return;
       e.preventDefault();

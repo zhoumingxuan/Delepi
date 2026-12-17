@@ -26,13 +26,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactElement } from 'react';
 import { App, Button, Input, Tag, Typography, theme } from 'antd';
+import { DockTitle } from './DockLayout';
 import {
   ArrowUpOutlined,
   CheckCircleFilled,
   CloseCircleFilled,
   CloseOutlined,
   LoadingOutlined,
-  ProfileOutlined,
   ToolOutlined,
 } from '@ant-design/icons';
 import type {
@@ -605,13 +605,6 @@ export function ExecutorRecordDrawer(options: {
   const { taskView, onClose, onStopTask, onSendTaskMessage } = options;
   const { token } = theme.useToken();
 
-  /** dock 展开动效：挂载后 0 → 目标宽（width 200ms ease-out + overflow hidden） */
-  const [expanded, setExpanded] = useState(false);
-  useEffect(() => {
-    const raf = requestAnimationFrame(() => setExpanded(true));
-    return () => cancelAnimationFrame(raf);
-  }, []);
-
 /* 任务级草稿键控隔离（模式同 ChatShell 主输入草稿 draftsRef：Map<会话ID,草稿>）：
      按 delegateCallId 键控，openTask 切换 taskView 时恢复目标任务草稿，并发任务互不串扰；
      useLayoutEffect 在 paint 前完成恢复，避免切换瞬间闪现上一任务草稿 */
@@ -718,20 +711,7 @@ export function ExecutorRecordDrawer(options: {
   const entries: ExecutorRecordEntry[] = taskView.entries ?? [];
 
   return (
-    <div
-      style={{
-        width: expanded ? 'min(50%, var(--inspector-width, clamp(280px, 26vw, 400px)))' : 0,
-        height: '100dvh',
-        minHeight: 0,
-        flexShrink: 0,
-        display: 'flex',
-        flexDirection: 'column',
-        overflow: 'hidden',
-        borderLeft: `1px solid ${token.colorBorderSecondary}`,
-        background: token.colorBgContainer,
-        transition: 'width 200ms ease-out',
-      }}
-    >
+    <div className="workspace-inspector executor-record" style={{ background: token.colorBgContainer }}>
       <style>{PANEL_KEYFRAMES}{THINKING_MARKDOWN_SCOPE_CSS}</style>
       {/* 标题区（48px）：任务名 + 状态 Tag + 关闭钮 */}
       <div
@@ -746,7 +726,7 @@ export function ExecutorRecordDrawer(options: {
           flexShrink: 0,
         }}
       >
-        <ProfileOutlined style={{ fontSize: 14, color: token.colorTextTertiary, flexShrink: 0 }} />
+        <DockTitle pane="inspector" className="record-title">
         <span
           title={taskView.taskName || '子智能体任务'}
           style={{
@@ -762,6 +742,7 @@ export function ExecutorRecordDrawer(options: {
         >
           {taskView.taskName || '子智能体任务'}
         </span>
+        </DockTitle>
         {statusTagOf(taskView.status)}
         <Button
           type="text"

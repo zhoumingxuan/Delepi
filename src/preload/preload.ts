@@ -213,6 +213,10 @@ const electronAPI = {
       ipcRenderer.invoke(IPC_SSH.CHECK, target),
   },
   projectFiles: {
+    checkRoot: target => ipcRenderer.invoke(IPC_PROJECT_FILES.CHECK_ROOT, target),
+    modify: request => ipcRenderer.invoke(IPC_PROJECT_FILES.MODIFY, request),
+    changes: target => ipcRenderer.invoke(IPC_PROJECT_FILES.CHANGES, target),
+    versions: request => ipcRenderer.invoke(IPC_PROJECT_FILES.VERSIONS, request),
     list: file => ipcRenderer.invoke(IPC_PROJECT_FILES.LIST, file),
     readText: file => ipcRenderer.invoke(IPC_PROJECT_FILES.READ, file),
     saveText: (file, draft) => ipcRenderer.invoke(IPC_PROJECT_FILES.SAVE, file, draft),

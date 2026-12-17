@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Button, Input, InputNumber, Modal, Switch } from 'antd';
 import { ApiOutlined } from '@ant-design/icons';
-import { projectSsh, sshStatus, sshTarget, type ProjectSsh, type SshStatus } from '@shared/project-ssh';
+import { isAbsoluteDirectory, projectSsh, sshStatus, sshTarget, type ProjectSsh, type SshStatus } from '@shared/project-ssh';
 import type { Project } from '../hooks/useProjects';
 import { LocalPathInput } from './LocalPathInput';
 
@@ -16,13 +16,16 @@ export function ProjectEditor({ initial, onSave, onCancel }: Props) {
   const [name, setName] = useState(initial.name);
   const [path, setPath] = useState(initial.path);
   const [enabled, setEnabled] = useState(!!initial.ssh);
-  const [remote, setRemote] = useState<ProjectSsh>(initial.ssh ?? { host: '', port: 22, username: '', directory: '' });
+  const [remote, setRemote] = useState<ProjectSsh>(initial.ssh
+    ? { ...initial.ssh, directory: initial.ssh.directory || '~' }
+    : { host: '', port: 22, username: '', directory: '' });
   const [status, setStatus] = useState<SshStatus>();
   const [testing, setTesting] = useState(false);
   const revision = useRef(0);
   const target = sshTarget(remote);
   const ssh = enabled ? projectSsh(remote) : undefined;
-  const valid = !!name.trim() && (!enabled || !!ssh);
+  const localValid = isAbsoluteDirectory(path.trim());
+  const valid = !!name.trim() && (localValid || (enabled && !path.trim())) && (!enabled || !!ssh?.directory);
 
   function change(fields: Partial<ProjectSsh>) {
     revision.current++;
@@ -54,7 +57,9 @@ export function ProjectEditor({ initial, onSave, onCancel }: Props) {
     <div className="project-form">
       <label>项目名称<Input autoFocus maxLength={60} placeholder="例如，季度报告" value={name}
         onChange={e => setName(e.target.value)} /></label>
-      <div>本机目录（选填）<LocalPathInput directoryOnly value={path} onChange={setPath} /></div>
+      <div>本机目录{enabled ? '（仅使用远端时可留空）' : '（必填）'}<LocalPathInput directoryOnly value={path} onChange={setPath} />
+        {path.trim() && !localValid && <small role="alert">请填写本机绝对路径</small>}
+      </div>
       <div className="project-ssh-toggle">
         <span><ApiOutlined /> 远端连接（SSH）</span>
         <Switch checked={enabled} aria-label="SSH 连接" onChange={next => { change({}); setEnabled(next); }} />
@@ -68,7 +73,7 @@ export function ProjectEditor({ initial, onSave, onCancel }: Props) {
         </div>
         <label>用户名<Input autoComplete="off" value={remote.username} placeholder="远程用户名" maxLength={128}
           onChange={e => change({ username: e.target.value })} /></label>
-        <label>远程目录（选填）<Input value={remote.directory} placeholder="/home/dev/project"
+        <label>远程目录（必填）<Input value={remote.directory} placeholder="/home/dev/project"
           onChange={e => change({ directory: e.target.value })} /></label>
         {remote.host && remote.username && !target && <small role="alert">请分开填写主机、端口和用户名，不要输入密码或连接串。</small>}
         {target && !ssh && <small role="alert">远程目录请以 / 或 ~ 开头。</small>}
@@ -79,8 +84,7 @@ export function ProjectEditor({ initial, onSave, onCancel }: Props) {
           </span>
         </div>
       </>}
-      <span>{enabled ? '保存后，可在对话中选择本地模式或远端模式。'
-        : '路径可手动插入草稿，交付位置保持不变。'}</span>
+      <span>项目目录是默认交付位置。手动保存的文件版本仅保留在本机。</span>
     </div>
   </Modal>;
 }

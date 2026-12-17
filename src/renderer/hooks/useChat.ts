@@ -486,11 +486,20 @@ export function useChat(options?: UseChatOptions) {
   // 同步最新 messageApi 到 ref（允许外部动态更新）
   messageApiRef.current = options?.messageApi;
 
-  /**
-    * 最近 chat:error 事件记录（去重：B 通道判定"已由 A 呈现"的依据；
-   *   按会话+时间窗+文案匹配）
-   */
+  // 同一发送可能先收到 IPC 拒绝，也可能先收到 chat:error。只合并同一会话的相同原因。
   const lastChatErrorEventsRef = useRef<Array<{ conversationId: string; message: string; at: number }>>([]);
+  const reportChatError = useCallback((conversationId: string, raw: string) => {
+    const message = raw.replace(/^Error invoking remote method ['"]chat:send['"]:\s*(?:Error:\s*)?/i, '').trim() || '对话出错';
+    const reason = message.replace(/（请查看日志[：:][^）]*）\s*$/, '').trim();
+    const history = lastChatErrorEventsRef.current;
+    const now = Date.now();
+    if (history.some(item => item.conversationId === conversationId && item.message === reason
+      && now - item.at < CHAT_ERROR_DEDUP_WINDOW_MS)) return;
+    history.unshift({ conversationId, message: reason, at: now });
+    history.splice(CHAT_ERROR_DEDUP_MAX_ENTRIES);
+    if (messageApiRef.current) messageApiRef.current.error(message);
+    else if (conversationIdRef.current === conversationId) setError(message);
+  }, []);
 
   // ============================================================
   // 200ms 节流 ref
@@ -1251,7 +1260,6 @@ const scheduleProjection = useCallback(() => {
           const conv = await createConversation(); // 基准判定在函数内统一生效
           if (!conv) {
             // 去重命中（creatingConversationRef 在途）或创建失败（失败已在 createConversation catch 内提示）
-            messageApiRef.current?.error('会话创建未完成，请稍候重试');
             // 此前无任何守卫副作用：pendingSend 未置位（convId=null 跳过）、乐观消息未写入、
             // streaming/sending 未置位 → 返回 false 由上游恢复草稿
             return false;
@@ -1320,6 +1328,7 @@ const scheduleProjection = useCallback(() => {
         // 通过 IPC 发送消息
         // 只传 storageKey 元数据，主进程从磁盘读取已上传文件
         if (window.electronAPI && convId) {
+          lastChatErrorEventsRef.current = lastChatErrorEventsRef.current.filter(item => item.conversationId !== convId);
           await window.electronAPI.chat.send({
             executionTarget,
             conversationId: convId,
@@ -1348,28 +1357,8 @@ const scheduleProjection = useCallback(() => {
         const friendlyErrMsg = errMsg.includes('CONVERSATION_RUNNING')
           ? '该会话正在回复中，请等待完成或先停止后再发送'
           : errMsg;
-        // 错误写入与归一化一律按目标会话路由——
-        //   1) error state 仅当目标会话 === 当前活跃会话时写入（错误文案不污染其他会话视图；
-        //      切换/新建时已有 setError(null) 生命周期收敛，由 ChatShell 错误条呈现）；
-        //   2) loading 消息/工具快照归一化经 applyConversationEvent 写入目标会话 entry
-        //      （目标会话为活跃会话时由路由器镜像投影），禁止无 convId 直改当前投影
-        //      （避免串会话误归一化）。
-// B 通道调用拒绝与 A 通道 chat:error 事件的重复提示去重——
-        //   同会话 + 时间窗 + 文案匹配（A 侧文案干净，B 侧可能带 Electron invoke
-        //   拒绝前缀包装，故单向包含 errMsg.includes(item.message) 辅以全等兜底，
-        //   长度阈值≥8 防短串误配）；命中（已由 A 通道 toast 呈现）则跳过 setError，
-        //   避免 toast+横幅双弹；未命中（B-only 场景如 CONVERSATION_RUNNING /
-        //   主模型 Key 未配置）照常 setError 保留横幅。
-        const duplicateOfChatErrorEvent = Boolean(convId) && lastChatErrorEventsRef.current.some((item) =>
-          item.conversationId === convId
-          && Date.now() - item.at <= CHAT_ERROR_DEDUP_WINDOW_MS
-          && item.message.length >= 8
-          && (errMsg.includes(item.message) || friendlyErrMsg === item.message),
-        );
-        if (convId && convId === conversationIdRef.current && !duplicateOfChatErrorEvent) {
-          setError(friendlyErrMsg);
-        }
         if (convId) {
+          if (convId === conversationIdRef.current) reportChatError(convId, friendlyErrMsg);
           applyConversationEvent(convId, (entry) => {
             entry.messages = markRunningMessagesAbortedInList(entry.messages);
           });
@@ -1399,6 +1388,7 @@ const scheduleProjection = useCallback(() => {
       isConversationSending,
       isConversationRunning,
       createConversation,
+      reportChatError,
       applyConversationEvent,
       setConversationSending,
       notifyCancelPendingSettleReissue,
@@ -1797,39 +1787,14 @@ const scheduleProjection = useCallback(() => {
         }
       });
 
-// 仅活跃对话更新 error 提示状态
-      // error 可见出口去重——messageApi 可用时错误已由下方顶部 toast 呈现
-      //   （该分支），不写入 error state（否则与 ChatShell 错误条重复双弹）；
-      //   messageApi 缺失的退化场景退回 setError，由 ChatShell 错误条兜底呈现。
-      if (
-        data.conversationId === conversationIdRef.current &&
-        !messageApiRef.current
-      ) {
-        setError(data.error || '对话出错');
-      }
-
-// per-conversation 状态清理（不受活跃对话过滤影响）
+      // 每个会话独立结束发送，即使界面已切走。
       setConversationStreaming(data.conversationId, false);
       setConversationPendingSend(data.conversationId, false);
       setConversationSending(data.conversationId, false);
       if (data.conversationId === conversationIdRef.current) {
         assistantMessageIdRef.current = null;
       }
-// throw + messageApi.error 路径
-      //   
-      //   messageApi 已注入时调用顶部 toast；未注入时退回 setError 显示底部固定错误条
-      // 用户可见错误提示（防止错误静默导致用户误以为还在跑）
-      const errMsg = data.error || '对话出错';
-      if (messageApiRef.current) {
-        messageApiRef.current.error(errMsg);
-      }
-// 记录最近 chat:error 事件（B 通道去重判定依据；无论 toast 分支
-      //   或退化 setError 分支都在此统一记录，容量上限 CHAT_ERROR_DEDUP_MAX_ENTRIES）
-      lastChatErrorEventsRef.current.unshift({ conversationId: data.conversationId, message: errMsg, at: Date.now() });
-      if (lastChatErrorEventsRef.current.length > CHAT_ERROR_DEDUP_MAX_ENTRIES) {
-        lastChatErrorEventsRef.current.length = CHAT_ERROR_DEDUP_MAX_ENTRIES;
-      }
-      // ：终态时机 opportunistic 驱逐
+      reportChatError(data.conversationId, data.error || '对话出错');
       sweepRuntimeStore();
     });
     cleanups.push(unsubError);
@@ -2081,7 +2046,7 @@ const scheduleProjection = useCallback(() => {
       }
       projectionDirtyRef.current = false;
     };
-  }, []);
+  }, [reportChatError]);
 
   // 初始加载对话列表 + v2恢复方案：自动恢复上次活跃对话
   useEffect(() => {

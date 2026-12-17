@@ -58,21 +58,19 @@ export function useConfigReadiness({ config }: UseConfigReadinessParams) {
       let label = '大模型配置';
       if (unbound) {
         label = '模型配置方案';
-        detail.push(`当前对话尚未选择模型配置方案（已有 ${profilesAvailable} 个方案可选）：请在「模型配置 → 模型配置方案」下拉中选择一个方案`);
+        detail.push('请为当前对话选择模型配置方案');
       } else if (reason === 'profile-missing') {
         label = '模型配置方案';
-        detail.push('当前对话绑定的模型配置方案已被删除：请为该对话重新选择一个方案');
+        detail.push('原方案已删除，请为当前对话重新选择方案');
       } else {
         if (conversationReadiness === null) {
-          detail.push('未能取回本次发送的模型配置解析结果（IPC 取回失败）：已按不可发送处理，请关闭配置面板后重试');
-        } else if (!conversationReadiness.profileResolved && profilesAvailable === 0) {
-          detail.push('系统中还没有任何模型配置方案：请先在「模型配置」中新建方案');
+          detail.push('暂时无法读取模型配置，请重试');
         } else if (!conversationReadiness.profileResolved) {
-          detail.push('当前对话绑定的模型配置方案不可用：请重新选择一个方案');
+          detail.push(profilesAvailable ? '当前方案不可用，请重新选择方案' : '请先新建模型配置方案');
+        } else {
+          const fields = { baseUrl: '接口地址', apiKey: 'API 密钥', modelName: '模型名称' };
+          detail.push('请填写' + missingKeys.map(key => fields[key]).join('、'));
         }
-        if (missingKeys.includes('baseUrl')) detail.push('API 地址（Base URL）未填写');
-        if (missingKeys.includes('apiKey')) detail.push('API Key 未填写');
-        if (missingKeys.includes('modelName')) detail.push('模型名称未填写');
       }
 
       missingItems.push({

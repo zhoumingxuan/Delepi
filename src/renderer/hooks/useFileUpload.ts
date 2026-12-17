@@ -356,10 +356,7 @@ export function useFileUpload(options: UseFileUploadOptions): UseFileUploadRetur
       let convId = conversationIdRef.current;
       if (!convId) {
         convId = await ensureConversation();
-        if (!convId) {
-          notify('error', '会话创建失败，附件未添加，请重试粘贴');
-          return;
-        }
+        if (!convId) return; // 创建失败由会话入口统一提示。
         if (conversationIdRef.current !== convId) {
           // 创建期间用户切走会话（ref 已被切会话 effect 改写）→ 本批丢弃
           notify('warning', '会话已切换，附件未添加');

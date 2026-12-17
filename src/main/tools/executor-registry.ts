@@ -8,6 +8,7 @@ import {
 import { ensureErrorMessage } from '../utils/index';
 import type { ExecutionTarget } from '../../shared/project-ssh';
 import { EXECUTOR_TOOLS } from '../modules/executor-agent/prompt';
+import { gitTool } from './git';
 import { configManager } from '../modules/config/config-manager';
 
 type ToolSchema = Record<string, unknown>;
@@ -32,7 +33,8 @@ export type ExecutorToolRegistryItem = {
  */
 export function getExecutorToolRegistry(target?: ExecutionTarget): Record<string, ExecutorToolRegistryItem> {
   const registry: Record<string, ExecutorToolRegistryItem> = {};
-  for (const [name, tool] of Object.entries(EXECUTOR_TOOLS)) {
+  for (const [name, tool] of Object.entries({ ...EXECUTOR_TOOLS, git: gitTool })) {
+    if (name === 'git' && target?.kind === 'local' && !target.projectDirectory) continue;
     if (target?.kind === 'ssh' && name === 'run_shell') continue;
     registry[name] = {
       config: {

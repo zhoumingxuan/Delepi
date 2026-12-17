@@ -1,4 +1,4 @@
-import { buildTargetEnvironmentBlock, localTarget, type ExecutionTarget } from '../../../shared/project-ssh';
+import { buildProjectDirectoryBlock, buildTargetEnvironmentBlock, localTarget, type ExecutionTarget } from '../../../shared/project-ssh';
 import { formatCurrentDateTime } from '@main/utils/helper';
 import {
   EXECUTOR_DELIVERY_TYPE,
@@ -54,6 +54,7 @@ ${isWatchRuntimeRunning()?'- 当前模式：【值守模式】':'- 当前模式�
 \`\`\`
 
 ${buildTargetEnvironmentBlock(target)}
+${buildProjectDirectoryBlock(target)}
 ${buildLivePrompt()}
 
 # 角色定义
@@ -113,7 +114,7 @@ export const MAIN_DELEGATE_TOOL_NAME = 'delegate_executor';
 
 export { EXECUTOR_DELIVERY_TYPE, TASK_TAGS };
 
-function buildDelegateToolParameters(): ToolSchema {
+function buildDelegateToolParameters(target: ExecutionTarget): ToolSchema {
   return {
     type: 'object',
     properties: {
@@ -160,6 +161,14 @@ function buildDelegateToolParameters(): ToolSchema {
         - 从【中间存储信息变量】按【时间顺序】提取的**与当前【任务目标】相关的所有【结论、线索、信息等】以及交付物产出**，并标记【时序】和【来源】。
         - 所有【已知记忆】中包含的与【用户最新意图】相关的所有【关键信息】。
         `
+      },
+      delivery_dir: {
+        type: 'string',
+        description: target.kind === 'ssh'
+          ? '交付目录。选填，须为【目标环境】的绝对路径。默认使用远端【项目主目录】。'
+          : target.projectDirectory
+            ? '交付目录。选填，须为本机绝对路径。默认使用【项目主目录】。'
+            : '交付目录。选填，须为本机绝对路径。默认使用当前会话的交付目录。',
       },
     },
     required: [
@@ -252,14 +261,14 @@ function buildMainSendEmailTool() {
 }
 
 /** 主智能体工具声明构建函数（query_skill enum 每次构建经 listSkillTags 实时取值，保证运行时含启用自定义标签） */
-export function buildMainTools() {
+export function buildMainTools(target: ExecutionTarget = localTarget) {
   const tools = [
     {
       type: 'function' as const,
       function: {
         name: MAIN_DELEGATE_TOOL_NAME,
         description: buildDelegateExecutorDescription(),
-        parameters: buildDelegateToolParameters(),
+        parameters: buildDelegateToolParameters(target),
       },
     },
     buildMainMemoryRecordTool(),

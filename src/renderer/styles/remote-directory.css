@@ -1,26 +1,41 @@
-.workspace .remote-panel header { gap: 4px; padding: 0 12px 0 20px; }
+.remote-panel { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.root-problem { margin: 12px; padding: 14px 12px; font-size: 13px; line-height: 1.65; overflow-wrap: anywhere;
+  background: #fff6e8; color: #834910; border-radius: 8px; }
+.root-problem > div { color: #66594d; margin: 5px 0 12px; user-select: text; }
+.root-problem .ant-btn + .ant-btn { margin-left: 6px; }
+.workspace .remote-panel header { display: flex; align-items: center; gap: 4px; padding: 10px 14px 0; }
+.remote-panel .directory-mode { min-width: 0; max-width: 100%; margin-right: auto; }
+.directory-mode > .anticon:last-child { font-size: 10px; }
 .remote-panel header > .anticon { font-size: 18px; color: #2867c1; }
 .remote-address, .remote-root > span:nth-child(2), .remote-name > span:last-child {
   min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
-.remote-address { margin-left: 6px; font-size: 14px; }
+.remote-address { margin-left: 4px; font-size: 13px; }
 .remote-panel .ant-btn-text { color: #607391; }
 .remote-panel .ant-btn-text:hover { color: var(--blue); background: #e8f1ff; }
 .remote-root, .remote-row, .remote-name { display: flex; align-items: center; min-width: 0; }
 .remote-root {
-  flex: none; gap: 9px; margin: 14px 12px 6px; padding: 8px 9px 8px 12px;
-  border-radius: 9px; color: #234979; font-size: 13px; font-weight: 500; background: #eff5ff;
+  flex: none; gap: 6px; margin: 8px 12px 5px; padding: 6px 5px 6px 8px;
+  border-radius: 7px; color: #234979; font-size: 13px; font-weight: 500; background: #eaf1fc;
 }
 .remote-root > .anticon { font-size: 17px; color: #4c81d6; }
 .remote-root .ant-btn-text { font-size: 12px; color: #215bbb; gap: 4px; }
-.remote-list { flex: 1; min-height: 0; padding: 4px 12px 20px; overflow: auto; }
+.remote-list { flex: 1; min-height: 0; padding: 4px 10px 20px; overflow: auto; }
 .remote-row { height: 34px; border-radius: 6px; padding-right: 4px; color: #32435e; }
+.remote-row[hidden] { display: none; }
+.root-actions { display: flex; align-items: center; }
+.remote-panel .root-actions .ant-btn { color: #40658e; font-size: 14px; }
+.tree-form { padding: 5px 0 5px 8px; }
+.directory-tree > .tree-form { margin: 0 10px; }
+.tree-form > div { display: flex; align-items: center; }
+.tree-form .ant-input { min-width: 0; flex: 1; }
+.tree-form small { display: block; font-size: 12px; color: #af3732; overflow-wrap: anywhere; }
 .remote-row:hover, .remote-row:focus-within { background: #f2f6fb; }
 .workspace .remote-name {
   flex: 1; height: 100%; padding-left: 7px; gap: 8px; font: inherit; font-size: 13px; border-radius: 6px;
 }
-.remote-children { margin-left: 12px; padding-left: 5px; border-left: 1px solid #e4eaf3; }
-.remote-children .remote-children .remote-children .remote-children { padding-left: 2px; margin-left: 5px; }
+.remote-children { margin-left: 9px; padding-left: 3px; border-left: 1px solid #e4eaf3; }
+.remote-children .remote-children .remote-children .remote-children { padding-left: 0; margin-left: 0; border: none; }
 .remote-name > .anticon { font-size: 16px; color: #7386a1; }
 .remote-name > .remote-arrow { width: 10px; color: #8090a6; font-size: 10px; }
 .remote-folder .remote-name > .anticon:nth-child(2) { color: #d39330; }
@@ -30,9 +45,10 @@
 .remote-name > [data-kind=sheet], .remote-name > [data-kind=image] { color: #21866e; }
 .remote-name > [data-kind=pdf] { color: #c56554; }
 .remote-name > [data-kind=video] { color: #826ac1; }
-.remote-row .remote-action { opacity: 0; }
+.remote-row .remote-action { opacity: 0; width: 0; padding: 0; overflow: hidden; }
+.remote-row:hover .remote-action, .remote-row:focus-within .remote-action { width: 24px; }
 .remote-row:hover .remote-action, .remote-row:focus-within .remote-action { opacity: 1; }
 .remote-state { padding: 9px 12px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .remote-state[role=alert] { color: #a34335; }
 .compose-bar .ant-btn[aria-pressed=true] { background: #edf4ff; color: #215eb7; }
-@media (hover: none) { .remote-row .remote-action { opacity: 1; } }
+@media (hover: none) { .remote-row .remote-action { width: 24px; opacity: 1; } }

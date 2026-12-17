@@ -19,13 +19,10 @@ export async function withProjectPath<T>(
   try {
     return await withProjectSftp(target, async sftp => {
       const realpath = promisify(sftp.realpath.bind(sftp));
-      const root = remotePath(await realpath('.'), target.directory);
+      const root = await realpath(remotePath(await realpath('.'), target.directory));
       const path = posix.join(root, relative);
-      if (relative) {
-        const base = await realpath(root);
-        if (await realpath(path) !== posix.join(base, relative)) {
-          throw new ProjectFileError('文件位置已变化，请刷新目录');
-        }
+      if (relative && await realpath(path) !== path) {
+        throw new ProjectFileError('文件位置已变化，请刷新目录');
       }
       return run(sftp, path);
     });

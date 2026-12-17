@@ -21,20 +21,20 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useProjectRoot } from '../hooks/useProjectRoot';
 import { App as AntApp } from 'antd';
 import { ChatArea } from './ChatArea';
 import { ChatHeader, QuickOpen, type Panel } from './ChatHeader';
 import { FileViewer } from './FileViewer';
 import { WorkspaceInspector } from './WorkspaceInspector';
 import { PaneDivider } from './PaneDivider';
-import { ProjectDirectoryPanel } from './ProjectDirectoryPanel';
 import { useProjects } from '../hooks/useProjects';
 import '../styles/workspace.css';
 import { ConfigDrawer } from './ConfigDrawer';
 import { Sidebar } from './Sidebar';
 import { SenderBox, type DraftActions } from './SenderBox';
 import { useExecutionTarget } from '../hooks/useExecutionTarget';
-import { targetKey, type ExecutionTarget } from '@shared/project-ssh';
+import type { ExecutionTarget } from '@shared/project-ssh';
 import { useChat } from '../hooks/useChat';
 import {
   useExecutorTaskRecords,
@@ -92,7 +92,7 @@ type QueuedSend = { text: string; executionTarget: ExecutionTarget; conversation
 
 export function ChatShell() {
   const workspace = useProjects();
-  const { assign, filter, forget } = workspace;
+  const { assign, filter, setFilter, forget } = workspace;
   const { message: messageApi } = AntApp.useApp();
 
   const {
@@ -129,6 +129,10 @@ export function ChatShell() {
     : workspace.projects.find(p => p.id === workspace.filter);
   const execution = useExecutionTarget(conversationId, project);
   const { target, remote, select } = execution;
+  const [directory, setDirectory] = useState<'local' | 'ssh' | null>(null);
+  const browsing = workspace.projects.find(p => p.id === filter);
+  const access = useProjectRoot(directory === 'ssh' ? browsing?.ssh : directory === 'local' ? browsing?.path : undefined);
+  const viewingTarget = project && project.id === filter && directory === target?.kind;
   const createConversation = useCallback(async (profileId?: string) => {
     const result = await createChat(profileId);
     if (result && filter && filter !== 'none') assign(result.id, filter);
@@ -448,6 +452,8 @@ const { check } = useConfigReadiness({ config });
 
   // 模型配置就绪不参与按钮禁用判定：发送前置守卫在 handleSend 内以「会话绑定方案」权威判定，
   // 未就绪时弹窗显式失败（不按全局运行时键置灰，避免会话绑定方案非全局激活时误判为不可发送）。
+  const draftAtSend = useRef({ conversationId, inputValue, pendingFiles, target });
+  draftAtSend.current = { conversationId, inputValue, pendingFiles, target };
   const canSend = !!target &&
     !showCancel &&
     !uploading &&
@@ -516,6 +522,17 @@ const { check } = useConfigReadiness({ config });
     }
     sendInFlightConversationIdsRef.current.add(flightKey);
     try {
+      const root = executionTarget.kind === 'ssh' ? executionTarget.ssh : executionTarget.projectDirectory;
+      if (root) {
+        const problem = await access.check(root);
+        const current = draftAtSend.current;
+        if (!queued && (current.conversationId !== targetConversationId || current.inputValue !== sendText ||
+            current.pendingFiles !== pendingFiles || current.target !== executionTarget)) return;
+        if (problem) {
+          if (!viewingTarget || !access.visible()) messageApi.error(problem);
+          return;
+        }
+      }
       // ── 无会话直发：与「新建会话」按钮共用同一套新建对话方案决策（默认解析 → 需要时弹框 → 无方案开右侧面板）──
       //    choice=null（用户取消 / 无任何方案 / 决策取回失败）→ 显式中止发送：不创建会话、不发送，输入与附件均未清空
       let resolvedConversationId = targetConversationId;
@@ -530,7 +547,6 @@ const { check } = useConfigReadiness({ config });
           : await createConversation();
         if (!createdConversation) {
           // 创建在途去重命中或创建失败（失败已在 createConversation 内提示）：本次不发送，输入与附件保留
-          messageApi.warning('会话创建未完成，本次未发送');
           return;
         }
         resolvedConversationId = createdConversation.id;
@@ -594,6 +610,8 @@ const { check } = useConfigReadiness({ config });
   }, [
     showCancel,
     target,
+    access,
+    viewingTarget,
     canSend,
     abortChat,
     sendMessage,
@@ -741,17 +759,16 @@ const { check } = useConfigReadiness({ config });
   );
 
   const [split, setSplit] = useState(false);
-  const [splitSidebar, setSplitSidebar] = useState(false);
-  const [panel, setPanel] = useState<Panel | 'remote' | { projectId: string; remote: boolean } | null>(null);
-  const browsing = typeof panel === 'object' ? panel : null;
-  const folderProject = browsing ? workspace.projects.find(p => p.id === browsing.projectId) : undefined;
-  const folder = browsing ? (browsing.remote ? folderProject?.ssh : folderProject?.path)
-    : panel === 'remote' && target?.kind === 'ssh' ? target.ssh : undefined;
-  const directoryOpen = !!folder && typeof folder !== 'string' && target?.kind === 'ssh' &&
-    (!browsing || targetKey(target) === targetKey({ kind: 'ssh', projectId: browsing.projectId, ssh: folder }));
+  const [overlay, setOverlay] = useState(false);
+  const [overlayOpen, setOverlayOpen] = useState(false);
+  const stageRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (!folder && (browsing || panel === 'remote')) setPanel(null);
-  }, [folder, browsing, panel]);
+    const observer = new ResizeObserver(([entry]) => setOverlay(entry.contentRect.width < 740));
+    observer.observe(stageRef.current!);
+    return () => observer.disconnect();
+  }, []);
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const showHistory = useCallback(() => setDirectory(null), []);
   const insertPath = useCallback((path: string) => draftActions.current?.append(path), []);
   const dismissPanel = useCallback(() => setPanel(null), []);
   const [quick, setQuick] = useState(false);
@@ -764,29 +781,35 @@ const { check } = useConfigReadiness({ config });
   useLayoutEffect(() => setPanel(null), [conversationId]);
   const { activeTaskView, openTask, closePanel, activeDelegateCallId } = executorRecords;
   const browseProject = useCallback((projectId: string, remote: boolean) => {
-    closePanel();
-    setPanel(prev => typeof prev === 'object' && prev?.projectId === projectId && prev.remote === remote
-      ? null : { projectId, remote });
-  }, [closePanel]);
+    setFilter(projectId);
+    setDirectory(remote ? 'ssh' : 'local');
+    if (split || narrow) {
+      setPanel(null);
+      closePanel();
+    }
+    setSidebarOpen(true);
+    setOverlayOpen(true);
+  }, [closePanel, narrow, split, setFilter]);
   const recordOpen = EXECUTOR_RECORD_PANEL_ENABLED && !!activeTaskView && activeTaskView.conversationId === conversationId;
   const switchLayout = useCallback((next: boolean) => {
     setSplit(next);
     if (next) {
       setPanel(null);
       closePanel();
-      setSplitSidebar(false);
+      setOverlayOpen(false);
     }
   }, [closePanel]);
-  const collapsed = !(split ? splitSidebar : sidebarOpen) || ((split || narrow) && (!!panel || recordOpen));
+  const collapsed = !(overlay ? overlayOpen : sidebarOpen) || ((split || narrow) && (!!panel || recordOpen));
   const toggleSidebar = useCallback(() => {
     if (collapsed && (narrow || split)) {
       setPanel(null);
       closePanel();
     }
-    if (split) setSplitSidebar(collapsed);
+    if (overlay) setOverlayOpen(collapsed);
     else setSidebarOpen(collapsed);
-  }, [collapsed, narrow, split, closePanel]);
-  const togglePanel = (next: Panel | 'remote') => {
+  }, [collapsed, narrow, split, overlay, closePanel]);
+  const directoryOpen = !collapsed && directory === 'ssh' && filter === project?.id;
+  const togglePanel = (next: Panel) => {
     closePanel();
     setPanel(prev => prev === next ? null : next);
   };
@@ -834,17 +857,23 @@ const { check } = useConfigReadiness({ config });
       const source = duplicate ? file.name + ' · ' + file.target : file.name;
       draftActions.current?.append('「' + source + '」' + excerpt + '\n');
     }}>
-    <div className="workspace">
+    <div className="workspace" ref={stageRef}>
       <div hidden={collapsed} className="sidebar-slot">
-        <Sidebar onBrowse={browseProject} conversations={conversations} workspace={workspace} activeConversationId={conversationId}
+        <Sidebar onBrowse={browseProject} onHistory={showHistory} directory={directory} access={access}
+          onInsert={filter === project?.id && target?.kind === directory ? insertPath : undefined}
+          activeMode={target?.kind} conversations={conversations} workspace={workspace} activeConversationId={conversationId}
           onNewChat={handleNewChat} onSearch={openSearch} onSettings={handleGoToConfig}
           onSwitchConversation={handleSwitchConversation} onRemoveConversation={handleRemoveConversation}
           onRename={renameConversation} onCleanupClick={openCleanup} />
       </div>
       {!collapsed && <PaneDivider pane="sidebar" />}
-      <main className="workspace-main" onPointerDown={() => { if (splitSidebar) setSplitSidebar(false); }}>
+      <div className="workspace-content">
+      <main className="workspace-main" onPointerDown={e => {
+        if (overlay && !(e.target as HTMLElement).closest('.workspace-header')) setOverlayOpen(false);
+      }}>
         <ChatHeader title={activeConversation?.title || '新对话'} project={project?.name ?? ''}
-          isRunning={showCancel} collapsed={collapsed} panel={recordOpen ? 'tasks' : panel === 'tasks' || panel === 'files' ? panel : null}
+          onProject={() => project && browseProject(project.id, target?.kind === 'ssh' || (!project.path && !!project.ssh))}
+          isRunning={showCancel} collapsed={collapsed} panel={recordOpen ? 'tasks' : panel}
           model={conversationReadiness?.profileName || (conversationModelReady && configConfigured ? '模型方案' : '配置模型')}
           onMenuClick={toggleSidebar} onPanel={togglePanel} onSearch={openSearch} onNewChat={handleNewChat}
           onSettingsClick={() => handleGoToConfig('model')} />
@@ -857,28 +886,27 @@ const { check } = useConfigReadiness({ config });
         <SenderBox ref={draftActions} welcome={welcome} projectPath={project?.path ?? ''} execution={{ ...execution, select: next => {
             if (sendInFlightConversationIdsRef.current.has(conversationId ?? NO_CONVERSATION_FLIGHT_KEY)) return;
             select(next);
-            if (!recordOpen) setPanel(current => current === 'tasks' || current === 'files' ? current
-              : next.kind === 'ssh' ? 'remote' : null);
+            if (project && (next.kind === 'ssh' || (directory && project.id === filter))) {
+              browseProject(project.id, next.kind === 'ssh');
+            }
           } }} conversationId={conversationId}
-          directoryOpen={directoryOpen} onToggleDirectory={() => directoryOpen ? dismissPanel() : togglePanel('remote')}
+          directoryOpen={directoryOpen} onToggleDirectory={() => directoryOpen ? showHistory() : project && browseProject(project.id, true)}
           value={inputValue} onChange={setInputValue} onSend={handleSend} onCancel={handleAbort}
           showCancel={showCancel} onBlocked={handleSendBlocked} canSend={canSend}
+          directoryProblem={viewingTarget && !collapsed ? access.problem : undefined}
           pendingFiles={pendingFiles} onAddFiles={addPendingFiles} onRemoveFile={removePendingFile} />
       </main>
       {panel && !recordOpen && <PaneDivider pane="inspector" />}
-      {folder && !recordOpen && <ProjectDirectoryPanel key={JSON.stringify(folder)}
-        target={folder} onInsert={directoryOpen || typeof folder === 'string' ? insertPath : undefined} onClose={dismissPanel} />}
-      {(panel === 'files' || panel === 'tasks') && !recordOpen && <WorkspaceInspector key={panel} panel={panel}
+      {panel === 'tasks' && !recordOpen && <WorkspaceInspector
         conversationId={conversationId} messages={messages} taskViews={executorRecords.taskViews}
         onOpen={executorPanel.onOpenPanel} onClose={dismissPanel} />}
       {quick && <QuickOpen conversations={conversations} projects={workspace.projects}
-        onSelect={id => { workspace.setFilter(''); handleSwitchConversation(id); }} onClose={() => setQuick(false)}
+        onSelect={id => { setFilter(''); showHistory(); handleSwitchConversation(id); }} onClose={() => setQuick(false)}
         commands={[
           { label: '新建对话', run: handleNewChat },
           ...(project?.path ? [{ label: '浏览本机目录', run: () => browseProject(project.id, false) }] : []),
           ...(project?.ssh ? [{ label: '浏览远端目录', run: () => browseProject(project.id, true) }] : []),
           { label: '会话任务', run: () => { closePanel(); setPanel('tasks'); } },
-          { label: '会话文件与交付目录', run: () => { closePanel(); setPanel('files'); } },
           { label: '人员与技能', run: () => handleGoToConfig('team') },
           { label: '记忆管理', run: () => handleGoToConfig('memory') },
           { label: '设置', run: () => handleGoToConfig('model') },
@@ -922,8 +950,6 @@ const { check } = useConfigReadiness({ config });
         onConfirm={handleNewChatProfileConfirm}
       />
 
-      {/* 任务执行记录 dock 右栏（固定布局列，非 Drawer/Modal；
-          单点显示开关 EXECUTOR_RECORD_PANEL_ENABLED 控制，默认 true） */}
       {recordOpen && executorRecords.activeTaskView ? (
         <><PaneDivider pane="inspector" /><ExecutorRecordDrawer
           taskView={executorRecords.activeTaskView}
@@ -933,7 +959,7 @@ const { check } = useConfigReadiness({ config });
           onSendTaskMessage={executorRecords.sendTaskMessage}
         /></>
       ) : null}
-
+      </div>
     </div>
     </FileViewer>
   );

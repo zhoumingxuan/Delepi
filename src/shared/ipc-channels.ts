@@ -199,6 +199,10 @@ export const IPC_SSH = {
 } as const;
 
 export const IPC_PROJECT_FILES = {
+  CHECK_ROOT: 'project-files:check-root',
+  VERSIONS: 'project-files:versions',
+  CHANGES: 'project-files:changes',
+  MODIFY: 'project-files:modify',
   LIST: 'project-files:list', READ: 'project-files:read', SAVE: 'project-files:save',
   PREVIEW: 'project-files:preview', COPY: 'project-files:copy', SAVE_COPY: 'project-files:save-copy',
 } as const;

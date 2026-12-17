@@ -1,5 +1,5 @@
 import { mkdir } from 'node:fs/promises';
-import { buildTargetEnvironmentBlock, type ExecutionTarget } from '../../../shared/project-ssh';
+import { buildTargetEnvironmentBlock, projectDirectory, type ExecutionTarget } from '../../../shared/project-ssh';
 
 function formatCurrentDateTime(): string {
   const now = new Date();
@@ -32,9 +32,9 @@ export function localPathNote(target?: ExecutionTarget): string {
 }
 
 export function buildExecutorSystemPrompt(options: {
-  /** 当前会话目录文本（无条件注入「# 当前会话目录」章节） */
+  /** 当前会话的本机路径 */
   sessionDirectoryText: string;
-  patchOutputDir?: string;
+  deliveryDir: string;
   executionTarget?: ExecutionTarget;
   /** 当前执行人员专属技能库绝对路径（扩展技能构建/维护规则章节无条件注入） */
   memberSkillsDirText: string;
@@ -47,6 +47,8 @@ export function buildExecutorSystemPrompt(options: {
   memberSkillSectionText: string;
 }): string {
   const pathNote = localPathNote(options.executionTarget);
+  const projectDir = projectDirectory(options.executionTarget);
+  const targetNote = options.executionTarget?.kind === 'ssh' ? '（目标环境）' : '（本机环境）';
   const sessionDirectoryText = (options.sessionDirectoryText ?? '').trim();
   const memberSkillsDir = (options.memberSkillsDirText ?? '').trim();
   const memberProfileText = (options.memberProfileText ?? '').trim();
@@ -108,9 +110,12 @@ ${memberRoleSkillsSectionText}
 - 无论任何情况，都严格禁止关闭、终止、杀掉当前【执行主进程】
 \`\`\`
 ${buildTargetEnvironmentBlock(options.executionTarget)}
-# 当前会话目录${pathNote}
+
+# 任务静态信息(** 内部规则，必须严格遵守，非常重要 **)
 \`\`\`
-${sessionDirectoryText}
+- a.当前会话目录(本机环境）：\`${sessionDirectoryText}\`。
+- b.项目主目录${targetNote}：\`${projectDir}\`。
+- c.交付目录（** 无法确定，需自主识别 **）：\`${options.deliveryDir}\`;任务期间所有【产出并需要交付的文件】都必须保存至【交付目录】。
 \`\`\`
 
 ### 任务执行逻辑流程图（**必须严格按照顺序执行，逐个节点执行，从开始到结束**）
@@ -322,7 +327,7 @@ O --> END[结束]
 # 文本变更
 \`\`\`
 - 修改已有纯文本文件需核对差异时，以【本次修改前的原文】为准，仅将【当前任务】的改动合为一份 Unified Diff 补丁。用户明确不要、无改动、原文不明或涉及敏感内容时不生成。
-- ${options.executionTarget?.kind === 'ssh' ? '远端修改核验后，将差异以 diff 代码块写入【权威简报】。补丁由本机生成，禁止在远端落盘。' : `补丁存至【${options.patchOutputDir?.trim() || '当前会话目录'}】，禁止覆盖已有文件。核验后，【权威简报】中必须以 Markdown 链接 [查看变更](file:///实际绝对路径.patch) 交付。`}
+- ${options.executionTarget?.kind === 'ssh' ? '远端修改核验后，将差异以 diff 代码块写入【权威简报】。补丁由本机生成，禁止在远端落盘。' : '补丁存至【交付目录】，禁止覆盖已有文件。核验后，【权威简报】中必须以 Markdown 链接 [查看变更](file:///实际绝对路径.patch) 交付。'}
 \`\`\`
 
 # 最终输出

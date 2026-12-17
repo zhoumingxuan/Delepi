@@ -7,7 +7,10 @@ directories:
 files:
   - dist/**/*
   - package.json
+  - "!node_modules/dugite/git/**/*"
 extraResources:
+  - from: node_modules/dugite/git
+    to: git
   - from: resources/python-linux
     to: python
     filter:

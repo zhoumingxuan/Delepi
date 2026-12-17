@@ -1,8 +1,8 @@
 .editor-heading, .editor-bar { display: flex; align-items: center; gap: 8px; }
 .text-editor { display: flex; flex-direction: column; box-sizing: border-box; background: #fff; color: #192d48;
   padding: 16px 24px; flex: 1; min-width: 0; height: 100%; }
-.text-editor[data-docked=true] { flex: none; width: min(calc(100vw - 500px), var(--editor-width, 50vw));
-  border-left: 1px solid #dde5f0; padding: 12px 16px; }
+.text-editor[hidden] { display: none; }
+.text-editor[data-docked=true] { padding: 12px 16px; }
 .editor-heading { gap: 6px; padding-bottom: 4px; font-size: 16px; }
 .editor-heading .ant-btn { color: #526787; }
 .editor-heading strong, .editor-bar > span {
@@ -32,3 +32,19 @@
 .editor-mount .cm-panels { background: #f7f9fd; font-size: 13px; }
 .editor-mount .cm-search .cm-button { background: #fff; border-color: #d2ddeb; border-radius: 4px; }
 .editor-mount .cm-search .cm-textfield { border-color: #b9cce6; border-radius: 4px; }
+.editor-mount .cm-tooltip.cm-tooltip-autocomplete {
+  background: #fff; color: #233754; border: 1px solid #d3deed; border-radius: 8px;
+  box-shadow: 0 5px 18px #142c541a; padding: 3px;
+}
+.editor-mount .cm-tooltip.cm-tooltip-autocomplete > ul {
+  font: 13px/1.5 Consolas, Menlo, 'Liberation Mono', monospace;
+  min-width: min(216px, 70vw); max-width: min(360px, 85vw); max-height: min(196px, 35vh);
+  scrollbar-width: thin;
+}
+.editor-mount .cm-tooltip.cm-tooltip-autocomplete > ul > li {
+  padding: 0 8px; line-height: 27px; border-radius: 5px;
+}
+.editor-mount .cm-tooltip-autocomplete li:hover { background: #f2f6fb; }
+.editor-mount .cm-editor .cm-tooltip-autocomplete ul li[aria-selected=true] { background: #e3efff; color: #163f80; }
+.editor-mount .cm-completionMatchedText { font-weight: 700; color: #135cbb; text-decoration: none; }
+.editor-mount .cm-completionDetail { color: #596e89; font-style: normal; font-size: 12px; }

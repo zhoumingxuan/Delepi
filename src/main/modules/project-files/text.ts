@@ -4,7 +4,7 @@ import { readSnapshot, replaceSnapshot } from '../ssh/project-file';
 import { fileOperation, ProjectFileError, requireVersion, textLimit } from './common';
 import { listLocal, readLocal, replaceLocal } from './local';
 
-function decode(bytes: Buffer) {
+export function decode(bytes: Buffer) {
   let text: string;
   try {
     text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);

@@ -1,5 +1,5 @@
 import { message } from 'antd';
-import type { RemotePath } from '@shared/project-files';
+import type { RemotePath, VersionSource } from '@shared/project-files';
 
 export interface WorkspaceFile {
   target: string;
@@ -7,6 +7,7 @@ export interface WorkspaceFile {
   size?: number;
   uploaded?: boolean;
   remote?: RemotePath;
+  versionSource?: VersionSource;
   edit?: boolean;
 }
 

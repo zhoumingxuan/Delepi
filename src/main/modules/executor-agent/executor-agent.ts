@@ -73,7 +73,8 @@ import {
   ERR_ABORTED,
   type ExecutorDeliveryType
 } from '../../constants';
-import { resolveConversationDir, resolveMonthlyOutputDir } from '../../utils/storage-paths';
+import { resolveConversationDir, resolveConversationOutputDir } from '../../utils/storage-paths';
+import { isAbsoluteDirectory, projectDirectory, type ExecutionTarget } from '../../../shared/project-ssh';
 import { deliverBriefDiff } from './brief-diff';
 import {
   appendExecutionLogToolCall,
@@ -103,6 +104,7 @@ type DelegateExecutorInput = {
   delivery_type?: unknown;
   delivery_spec?: unknown;
   context?: unknown;
+  delivery_dir?: unknown;
 };
 
 type ExpectedDelivery = {
@@ -117,6 +119,7 @@ type ParsedDelegateExecutorInput = {
   taskBoundary: string[];
   contextData: string;
   expectedDelivery: ExpectedDelivery;
+  deliveryDir?: string;
 };
 
 type ParsedDelegateExecutorInputResult = {
@@ -259,7 +262,7 @@ function buildDelegateExecutorInputIssueMessage(issues: string[]): string {
   return `委派任务必填字段缺失或填写错误：${issues.join('；')}。`;
 }
 
-function parseDelegateExecutorInput(rawArguments: string): ParsedDelegateExecutorInputResult {
+function parseDelegateExecutorInput(rawArguments: string, target?: ExecutionTarget): ParsedDelegateExecutorInputResult {
   let rawParsed: unknown;
   try {
     rawParsed = rawArguments
@@ -295,6 +298,12 @@ function parseDelegateExecutorInput(rawArguments: string): ParsedDelegateExecuto
   parsed.task_target = normalizeTaskTarget(parsed);
 
   const issues = collectDelegateExecutorInputIssues(parsed);
+  const deliveryDir = typeof parsed.delivery_dir === 'string' ? parsed.delivery_dir.trim() : '';
+  const remote = target?.kind === 'ssh';
+  if (parsed.delivery_dir !== undefined && (typeof parsed.delivery_dir !== 'string' ||
+      (deliveryDir && (!isAbsoluteDirectory(deliveryDir, remote) || (!remote && !path.isAbsolute(deliveryDir)))))) {
+    issues.push(remote ? 'delivery_dir 须为【目标环境】的绝对路径' : 'delivery_dir 须为本机绝对路径');
+  }
 
   const taskName = normalizeString(parsed.task_name);
   const memberNickname = normalizeString(parsed.member_nickname);
@@ -317,6 +326,7 @@ function parseDelegateExecutorInput(rawArguments: string): ParsedDelegateExecuto
       taskTarget,
       taskBoundary,
       expectedDelivery,
+      deliveryDir: deliveryDir || projectDirectory(target),
       contextData,
     },
     issues: [],
@@ -689,8 +699,6 @@ export type RunDelegatedTaskOptions = {
   currentUploadedFiles?: DelegatedUploadedFile[];
   /** 最终输出目录 */
   finalOutputDir?: string;
-  /** 独立交付物输出目录 */
-  outputDir?: string;
   /** 执行任务ID（用于SQLite事件写入） */
   taskId?: string;
   /** 中止信号 */
@@ -872,7 +880,7 @@ export async function runDelegatedTask(
   const jobList = createTaskJobList(options.taskId);
 
   // 解析委派任务输入
-  const parseResult = parseDelegateExecutorInput(options.rawArguments);
+  const parseResult = parseDelegateExecutorInput(options.rawArguments, options.toolContext?.executionTarget);
   const executionLog = createExecutorExecutionLog({
     conversationId: options.conversationId,
     taskId: options.taskId,
@@ -904,6 +912,8 @@ export async function runDelegatedTask(
   }
 
   const parsedInput = parseResult.input;
+  const deliveryDir = parsedInput.deliveryDir || resolveConversationOutputDir(options.conversationId);
+  if (!parsedInput.deliveryDir) await mkdir(deliveryDir, { recursive: true });
   const deliveryType = parsedInput.expectedDelivery.deliveryType;
 
   // 人员与技能注入（member_nickname 缺失或为空白 → 两段注入文本均为空串：不注入、不报错、不改走失败路径）
@@ -960,9 +970,9 @@ export async function runDelegatedTask(
     {
       role: 'system',
       content: buildExecutorSystemPrompt({
-        sessionDirectoryText: `当前对话目录：${sessionDirectory}`,
+        sessionDirectoryText: sessionDirectory,
         executionTarget,
-        patchOutputDir: options.outputDir,
+        deliveryDir,
         // 人员专属技能库绝对路径 + 清单章节注入（扩展技能构建/维护规则章节与清单章节消费点）
         memberSkillsDirText: memberSkillsDir,
         memberRoleSkillsSectionText: memberRoleSkillsInjection.sectionText,
@@ -1659,8 +1669,8 @@ export async function authoritativeBriefRead(
     chapterBlocks.push(buildAuthoritativeBriefChapterMarkdown(chapter));
   }
   const brief = chapterBlocks.length > 0 ? `${chapterBlocks.join('\n\n')}\n` : '';
-  const markdownContent = context.executionTarget?.kind === 'ssh'
-    ? await deliverBriefDiff(brief, resolveMonthlyOutputDir()) : brief;
+  const markdownContent = context.executionTarget?.kind === 'ssh' && context.conversationId
+    ? await deliverBriefDiff(brief, resolveConversationOutputDir(context.conversationId)) : brief;
 
   await appendFile(reportMdPath, markdownContent, 'utf8');
 

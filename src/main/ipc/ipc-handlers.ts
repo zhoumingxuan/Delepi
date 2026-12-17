@@ -92,6 +92,9 @@ import { pythonManager, type SystemPythonInfo } from '../modules/python';
 import { snapshotTarget } from '../../shared/project-ssh';
 import { checkProjectSsh } from '../modules/ssh/client';
 import { list, readText, saveText } from '../modules/project-files/text';
+import { changes, versions } from '../modules/project-files/versions';
+import { modify } from '../modules/project-files/tree';
+import { checkRoot } from '../modules/project-files/root';
 import { officeCopies, preview } from '../modules/project-files/office';
 
 import {
@@ -2309,6 +2312,10 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     });
   }
   handleFile(IPC_PROJECT_FILES.LIST, list);
+  handleFile(IPC_PROJECT_FILES.CHECK_ROOT, checkRoot);
+  handleFile(IPC_PROJECT_FILES.VERSIONS, versions);
+  handleFile(IPC_PROJECT_FILES.CHANGES, changes);
+  handleFile(IPC_PROJECT_FILES.MODIFY, modify);
   handleFile(IPC_PROJECT_FILES.READ, readText);
   handleFile(IPC_PROJECT_FILES.SAVE, saveText);
   handleFile(IPC_PROJECT_FILES.PREVIEW, preview);

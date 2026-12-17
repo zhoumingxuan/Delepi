@@ -1,0 +1,134 @@
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { Button, Dropdown, Input, Modal, type InputRef, type MenuProps } from 'antd';
+import { CheckOutlined, CloseOutlined, DeleteOutlined, EditOutlined, FileAddOutlined, FolderAddOutlined, MoreOutlined } from '@ant-design/icons';
+import type { TreeAction, VersionSource } from '@shared/project-files';
+import { EditingFiles } from './EditorWorkspace';
+
+export const TreeContext = createContext<{ target: VersionSource['target']; refresh: () => void; actions?: HTMLElement | null }>({
+  target: '', refresh: () => {},
+});
+
+const labels = { newFile: '新建文件', newFolder: '新建文件夹', rename: '重命名', delete: '删除' };
+
+export function ProjectTreeRow({ relative, directory, className, expand, children, link }: {
+  relative: string; directory: boolean; className: string; expand?: () => void; children: ReactNode; link?: boolean;
+}) {
+  const { target, refresh, actions } = useContext(TreeContext);
+  const editors = useContext(EditingFiles);
+  const [action, setAction] = useState<TreeAction>();
+  const [value, setValue] = useState('');
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState(false);
+  const [context, setContext] = useState(false);
+  const input = useRef<InputRef>(null);
+  const row = useRef<HTMLDivElement>(null);
+  const name = relative.split('/').at(-1) ?? '';
+  const root = !relative;
+  const remote = typeof target !== 'string';
+  const editable = !link && !relative.split('/').some(part => part.toLowerCase() === '.git');
+  const base = remote ? target.directory || '~' : target;
+  const path = (base.replace(/[\\/]$/, '') + '/' + relative).replaceAll('/', !remote && base.includes('\\') ? '\\' : '/');
+  const inUse = editors.some(file => {
+    const opened = file.versionSource;
+    return !!opened && JSON.stringify(target) === JSON.stringify(opened.target) &&
+      (opened.relative === relative || (directory && opened.relative.startsWith(relative + '/')));
+  });
+
+  useLayoutEffect(() => {
+    if (!action || action === 'delete') return;
+    const field = input.current;
+    field?.focus();
+    const end = !directory && name.lastIndexOf('.') > 0 ? name.lastIndexOf('.') : name.length;
+    field?.setSelectionRange(0, end);
+  }, [action, directory, name]);
+
+  function start(next: TreeAction) {
+    setContext(false);
+    if (!editable || pending || ((next === 'delete' || next === 'rename') && (root || inUse))) return;
+    setValue(next === 'rename' ? name : '');
+    setError('');
+    setAction(next);
+  }
+  function cancel() {
+    setAction(undefined);
+    row.current?.querySelector('button')?.focus();
+  }
+  async function submit() {
+    if (!action || pending || (action !== 'delete' && !value.trim())) return;
+    if (action === 'rename' && value === name) return cancel();
+    if (inUse && (action === 'delete' || action === 'rename')) return setError('请先关闭相关编辑器');
+    setPending(true);
+    try {
+      const result = await window.electronAPI.projectFiles.modify({
+        target, relative, directory, action, ...(action === 'delete' ? {} : { name: value }),
+      });
+      if ('error' in result) return setError(result.error);
+      if (action === 'newFile' || action === 'newFolder') expand?.();
+      setAction(undefined);
+      refresh();
+    } catch { setError('无法更新目录，请刷新后核对'); }
+    finally { setPending(false); }
+  }
+
+  const menu: MenuProps = {
+    items: [
+      ...(directory ? [
+        { key: 'newFile', label: labels.newFile, icon: <FileAddOutlined /> },
+        { key: 'newFolder', label: labels.newFolder, icon: <FolderAddOutlined /> },
+      ] : []),
+      ...(!root ? [
+        { key: 'rename', label: labels.rename, icon: <EditOutlined />, extra: 'F2', disabled: inUse },
+        { key: 'delete', label: labels.delete, icon: <DeleteOutlined />, danger: true, disabled: inUse },
+      ] : []),
+    ],
+    onClick: ({ key }) => start(key as TreeAction),
+  };
+  const form = action && action !== 'delete' && <div className="tree-form">
+    <div>
+      <Input ref={input} aria-label={labels[action]} placeholder={action === 'newFolder' ? '文件夹名称' : '文件名称'}
+        size="small" value={value} disabled={pending} onChange={e => { setValue(e.target.value); setError(''); }}
+        onKeyDown={e => {
+          e.stopPropagation();
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === 'Enter') void submit();
+          if (e.key === 'Escape') cancel();
+        }} />
+      <Button type="text" size="small" aria-label="确认名称" icon={<CheckOutlined />} disabled={!value.trim()}
+        loading={pending} onClick={submit} />
+      <Button type="text" size="small" aria-label="取消命名" icon={<CloseOutlined />} disabled={pending} onClick={cancel} />
+    </div>
+    {error && <small role="alert">{error}</small>}
+  </div>;
+  return <>
+    <Dropdown trigger={['contextMenu']} menu={menu} disabled={!editable || pending}
+      open={context} onOpenChange={setContext}>
+      <div ref={row} className={className} hidden={action === 'rename'}
+        onKeyDown={event => {
+          if (event.key === 'F2') start('rename');
+          else if (event.key === 'Delete') start('delete');
+          else return;
+          event.preventDefault();
+          event.stopPropagation();
+        }}>
+        {children}
+        {editable && (root ? actions && createPortal(<>
+          <Button type="text" size="small" title="新建文件" aria-label="新建文件" onClick={() => start('newFile')} icon={<FileAddOutlined />} />
+          <Button type="text" size="small" title="新建文件夹" aria-label="新建文件夹" onClick={() => start('newFolder')} icon={<FolderAddOutlined />} />
+        </>, actions) : <Dropdown trigger={['click']} menu={menu}>
+          <Button type="text" size="small" className="remote-action" aria-label={name + '的文件操作'}
+            title={inUse ? '请先关闭相关编辑器' : '更多操作'} icon={<MoreOutlined />} />
+        </Dropdown>)}
+      </div>
+    </Dropdown>
+    {form}
+    {action === 'delete' && <Modal open centered title={remote ? '永久删除远端' + (directory ? '文件夹？' : '文件？') : '移到回收站？'}
+      onOk={submit} okText={remote ? '永久删除' : '移到回收站'} okButtonProps={{ danger: true }} confirmLoading={pending}
+      cancelText="取消" cancelButtonProps={{ disabled: pending }} closable={!pending} onCancel={() => { if (!pending) cancel(); }}>
+      <p style={{ overflowWrap: 'anywhere' }}>{path}</p>
+      {directory && <p>包含此文件夹中的所有文件和子文件夹。</p>}
+      {remote && <p>删除后无法撤销。</p>}
+      {error && <p role="alert">{error}</p>}
+    </Modal>}
+  </>;
+}

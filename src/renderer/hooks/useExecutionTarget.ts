@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { App } from 'antd';
-import { localTarget, targetKey, snapshotTarget, type ExecutionTarget } from '@shared/project-ssh';
+import { isAbsoluteDirectory, localTarget, targetKey, snapshotTarget, type ExecutionTarget } from '@shared/project-ssh';
 import type { Project } from './useProjects';
 
 const keyFor = (id: string) => 'delepi.execution.v1.' + id;
@@ -18,8 +18,10 @@ export function useExecutionTarget(id: string | null, project?: Project) {
   const remote = useMemo(() => project?.ssh ? snapshotTarget({
     kind: 'ssh', projectId: project.id, ssh: project.ssh,
   }) : undefined, [project]);
+  const local = useMemo(() => !project ? localTarget : isAbsoluteDirectory(project.path)
+    ? snapshotTarget({ kind: 'local', projectDirectory: project.path }) : undefined, [project]);
   // 目标变更、删除和移动均须重选。侧栏筛选不参与已有会话的路由。
-  const target = saved === 'local' || (!saved && !remote) ? localTarget :
+  const target = saved === 'local' || (!saved && !remote) ? local :
     remote && saved === targetKey(remote) ? remote : undefined;
   const select = useCallback((next: ExecutionTarget, conversationId = id) => {
     const value = targetKey(next);
@@ -29,5 +31,5 @@ export function useExecutionTarget(id: string | null, project?: Project) {
     }
     setChoice({ key: conversationId ?? key, value });
   }, [id, key, message]);
-  return { target, remote, select, stale: !!saved && !target, saved };
+  return { target, local, remote, select, stale: !!saved && !target, saved };
 }

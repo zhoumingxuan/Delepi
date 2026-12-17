@@ -3,9 +3,10 @@ import { App, Button, Modal, Spin } from 'antd';
 import { fileKind, openLocal, type WorkspaceFile } from '../lib/workspace-files';
 
 import { PaneDivider } from './PaneDivider';
+import { DockLayout } from './DockLayout';
 import type { OfficeCopy } from '@shared/project-files';
 
-const TextEditor = lazy(() => import('./TextEditor'));
+import { EditorWorkspace, EditingFiles, ReturnToEditor, useEditorWorkspace } from './EditorWorkspace';
 const FilePreview = lazy(() => import('./FilePreview'));
 type OpenFile = WorkspaceFile & { leaveOrigin?: () => void };
 const Viewer = createContext<(file: OpenFile) => void>(file => { if (!file.remote) void openLocal(file.target); });
@@ -53,17 +54,24 @@ interface Props {
 export function FileViewer({ children, conversationId, onQuote, onDock }: Props) {
   const { message } = App.useApp();
   const [active, setActive] = useState<OpenFile | null>(null);
-  const guard = useRef<((action: () => void) => void) | null>(null);
-  const [split, setSplit] = useState(false);
+  const editors = useEditorWorkspace();
+  const editFile = editors.open;
+  const [split, setSplit] = useState(() => {
+    try { return localStorage.getItem('delepi.layout.split') !== 'false'; } catch { return false; }
+  });
+  const changeSplit = (next: boolean) => {
+    setSplit(next);
+    try { localStorage.setItem('delepi.layout.split', String(next)); } catch { /* 仅本次有效 */ }
+  };
   const [wide, setWide] = useState(() => window.innerWidth >= 1040);
   useEffect(() => {
     const update = () => setWide(window.innerWidth >= 1040);
     window.addEventListener('resize', update);
     return () => window.removeEventListener('resize', update);
   }, []);
-  const editing = !!active?.edit && !active.uploaded;
+  const editing = editors.visible;
   const docked = editing && split && wide;
-  useLayoutEffect(() => setActive(file => file?.edit ? file : null), [conversationId]);
+  useLayoutEffect(() => setActive(null), [conversationId]);
   useLayoutEffect(() => { onDock(docked); }, [docked, onDock]);
   const latestQuote = useRef(onQuote);
   useLayoutEffect(() => { latestQuote.current = onQuote; }, [onQuote]);
@@ -79,25 +87,27 @@ export function FileViewer({ children, conversationId, onQuote, onDock }: Props)
       message.info('文件较大，将使用系统应用打开');
       return void openLocal(file.target);
     }
-    const show = () => setActive(file);
-    if (guard.current) guard.current(show);
-    else show();
-  }, [message]);
+    if (file.edit && !file.uploaded) {
+      file.leaveOrigin?.();
+      setActive(null);
+      editFile(file);
+    } else setActive(file);
+  }, [message, editFile]);
   return <Viewer.Provider value={open}>
-    <div className="workspace-layout">
-      <div className="workspace-stage" inert={editing && !docked}>{children}</div>
+    <DockLayout onDockEditor={() => changeSplit(true)}>
+      <div className="workspace-stage" inert={editing && !docked}>
+        <EditingFiles.Provider value={editors.files}>
+          <ReturnToEditor.Provider value={editors.minimized ? () => editors.minimize(false) : undefined}>
+            {children}
+          </ReturnToEditor.Provider>
+        </EditingFiles.Provider>
+      </div>
       {docked && <PaneDivider pane="editor" />}
-      {active && (editing
-        ? <Suspense fallback={<Modal open footer={null} onCancel={() => setActive(null)}><Spin /></Modal>}>
-            <TextEditor key={JSON.stringify([active.target, active.remote])} file={active}
-              guard={guard} docked={docked} wide={wide} onToggle={() => setSplit(!docked)} onClose={() => setActive(null)} />
-          </Suspense>
-        : <PreviewWindow file={active} conversationId={conversationId} onQuote={quote}
-            onClose={() => setActive(null)} onEdit={() => {
-              active.leaveOrigin?.();
-              setActive({ ...active, leaveOrigin: undefined, edit: true });
-            }} />)}
-    </div>
+      {!!editors.tabs.length && <EditorWorkspace workspace={editors} docked={docked} wide={wide}
+        onToggle={() => changeSplit(!docked)} />}
+      {active && <PreviewWindow file={active} conversationId={conversationId} onQuote={quote}
+        onClose={() => setActive(null)} onEdit={() => open({ ...active, edit: true })} />}
+    </DockLayout>
   </Viewer.Provider>;
 }
 

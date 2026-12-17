@@ -6,8 +6,8 @@ import type {
 import { memo, useState, useCallback, useEffect, useImperativeHandle, useRef } from 'react';
 import { Button, Dropdown, Input, Modal, Upload, type UploadProps } from 'antd';
 import { PaperClipOutlined, CloseOutlined, FileOutlined, ArrowUpOutlined, FolderOpenOutlined,
-  DownOutlined, CodeOutlined, CoffeeOutlined, FileWordOutlined } from '@ant-design/icons';
-import { localTarget, targetKey, targetLabel } from '@shared/project-ssh';
+  DownOutlined, CodeOutlined, CoffeeOutlined, FileWordOutlined, BarChartOutlined } from '@ant-design/icons';
+import { targetKey, targetLabel } from '@shared/project-ssh';
 import type { useExecutionTarget } from '../hooks/useExecutionTarget';
 import { fileKind } from '../lib/workspace-files';
 import { useFileViewer } from './FileViewer';
@@ -53,6 +53,7 @@ interface SenderBoxProps {
   /** ：提交被拦截时的反馈回调（组件内 300ms 节流，避免高频提示） */
   onBlocked?: ((reason: 'locked' | 'empty') => void) | undefined;
   canSend?: boolean | undefined;
+  directoryProblem?: string;
   pendingFiles?: (PendingFile & PendingFileUploadState)[] | undefined;
   onAddFiles?: ((files: File[]) => void) | undefined;
   onRemoveFile?: ((localKey: string) => void) | undefined;
@@ -86,6 +87,7 @@ export const SenderBox = memo(function SenderBox({
   showCancel = false,
   onBlocked,
   canSend = false,
+  directoryProblem,
   pendingFiles = [],
   onAddFiles,
   onRemoveFile,
@@ -213,15 +215,15 @@ export const SenderBox = memo(function SenderBox({
     requestAnimationFrame(() => textRef.current?.focus({ cursor: 'end' }));
   };
   useImperativeHandle(ref, () => ({ append: insert }));
-  const { target, remote, stale, select } = execution;
+  const { target, local, remote, stale, select } = execution;
   const remoteLabel = remote && targetLabel(targetKey(remote));
   const ssh = target?.kind === 'ssh' ? target.ssh : undefined;
   const runningTarget = showCancel && execution.saved ? targetLabel(execution.saved) : undefined;
   const suggestions = suggestedDrafts(pendingFiles.map(f => f.file.name));
   const saving = pendingFiles.some(f => f.uploadStatus === 'saving');
-  const sendable = canSend && (!!value.trim() || pendingFiles.some(f => f.uploadStatus === 'ready'));
+  const sendable = !directoryProblem && canSend && (!!value.trim() || pendingFiles.some(f => f.uploadStatus === 'ready'));
   const hint = showCancel ? '停止当前对话的执行' : saving ? '正在保存附件' :
-    !target ? '请选择执行环境' : sendable ? '发送 (Enter)' : '输入内容或添加可用附件后发送';
+    directoryProblem || (!target ? '请选择执行环境' : sendable ? '发送 (Enter)' : '输入内容或添加可用附件后发送');
 
   return (
     <div className={welcome ? 'start-workspace' : 'reply-workspace'}>
@@ -260,11 +262,12 @@ export const SenderBox = memo(function SenderBox({
                 title={showCancel ? '执行结束后可添加附件' : target?.kind === 'ssh' ? '附件保存在本机，不自动上传到远端' : '添加文件，也可拖放或粘贴'}>添加文件</Button>
             </Upload>
             <Button type="text" aria-label="插入路径" icon={<FolderOpenOutlined />} onClick={() => setPath(projectPath)}>{ssh ? '本机路径' : '插入路径'}</Button>
-            {(remote || stale) && <Dropdown disabled={showCancel} trigger={['click']} menu={{
+            {!local && !remote && <span className="execution-target">请先设置项目目录</span>}
+            {(remote || (local && stale)) && <Dropdown disabled={showCancel} trigger={['click']} menu={{
               selectable: true, selectedKeys: target ? [target.kind] : [],
-              items: [{ key: 'local', label: '本地模式' }, ...(remote ? [{ key: 'ssh',
+              items: [...(local ? [{ key: 'local', label: '本地模式' }] : []), ...(remote ? [{ key: 'ssh',
                 label: <span className="ssh-menu-label">{remoteLabel}</span> }] : [])],
-              onClick: ({ key }) => { if (!showCancel && key === 'local') select(localTarget);
+              onClick: ({ key }) => { if (!showCancel && key === 'local' && local) select(local);
                 else if (!showCancel && key === 'ssh' && remote) select(remote);
                 requestAnimationFrame(() => textRef.current?.focus());
               },
@@ -305,21 +308,27 @@ export const SenderBox = memo(function SenderBox({
   );
 });
 
+const reviewContract = ['核对合同条款', '请按条款整理合同中的义务、金额、期限与例外，标明原文位置和待确认项，区分原文与推断。'] as const;
 const examples = [
-  { label: '开发调试', icon: <CodeOutlined />, items: [
-    ['梳理项目结构', '请梳理项目结构、启动流程和主要模块的依赖关系，标明关键文件路径。'],
-    ['定位构建报错', '请根据构建日志定位第一个导致失败的错误，给出最小修复方案和验证命令。'],
-    ['审查代码变更', '请检查本次代码变更，按影响程度列出潜在回归和缺失的测试。'],
+  { label: '日常办公', icon: <CoffeeOutlined />, items: [
+    ['提炼要点', '请提炼材料中的主要结论、依据和待确认的问题。'],
+    ['整理会议纪要', '请根据材料整理会议纪要，列出决定、待办、负责人和截止时间，缺失的信息标为待确认。'],
+    ['拟定工作计划', '请按目标、优先级、负责人和时间安排拟定工作计划，标出需要补充的信息。'],
   ] },
-  { label: 'Word 文档', icon: <FileWordOutlined />, items: [
+  { label: '文档处理', icon: <FileWordOutlined />, items: [
     ['统一文档格式', '请统一 Word 文档的标题层级、段落间距和编号，保留原文并另存为新文件。'],
     ['比对文档版本', '请比对两份 Word 文档，按章节列出增删、含义变化及对应原文位置，标明需要人工确认的差异。'],
     ['校对并修订', '请校对 Word 文档中的错别字、术语和引用，保留原件并生成修订版与修改清单。'],
   ] },
-  { label: '日常办公', icon: <CoffeeOutlined />, items: [
-    ['整理会议纪要', '请根据材料整理会议纪要，列出决定、待办、负责人和截止时间，缺失的信息标为待确认。'],
+  { label: '数据分析', icon: <BarChartOutlined />, items: [
+    ['生成报表', '请根据附件整理报表，标明期间、单位和数据来源，汇总数可追溯到明细。'],
     ['核对表格数据', '请逐项核对表格中的金额、合计、重复项和缺失值，列出差异对应的工作表、单元格和计算口径。'],
-    ['核对合同条款', '请按条款整理合同中的义务、金额、期限与例外，标明原文位置和待确认项，区分原文与推断。'],
+    ['分析变化', '请对比各期数据，列出变化幅度最大的项目、计算依据和需要核实的原因。'],
+  ] },
+  { label: '编程开发', icon: <CodeOutlined />, items: [
+    ['梳理项目结构', '请梳理项目结构、启动流程和主要模块的依赖关系，标明关键文件路径。'],
+    ['定位构建报错', '请根据构建日志定位第一个导致失败的错误，给出最小修复方案和验证命令。'],
+    ['审查代码变更', '请检查本次代码变更，按影响程度列出潜在回归和缺失的测试。'],
   ] },
 ] as const;
 
@@ -328,7 +337,7 @@ function suggestedDrafts(names: string[]): readonly (readonly [string, string])[
   if (!names.length) return;
   if (names.every(name => /\.(xlsx?|csv|tsv)$/i.test(name))) {
     return [
-      ['生成报表', '请根据附件整理报表，标明期间、单位和数据来源，汇总数可追溯到明细。'],
+      examples[2].items[0],
       examples[2].items[1],
     ];
   }
@@ -336,11 +345,11 @@ function suggestedDrafts(names: string[]): readonly (readonly [string, string])[
     return [
       ['起草文书', '请依据附件起草文书，列出引用材料和待确认的信息，缺失的事实留空。'],
       names.length === 2 ? examples[1].items[1] : examples[1].items[2],
-      examples[2].items[2],
+      reviewContract,
     ];
   }
-  if (names.every(name => /\.(patch|diff)$/i.test(name))) return [examples[0].items[2]];
-  if (names.every(name => /\.log$/i.test(name))) return [examples[0].items[1]];
+  if (names.every(name => /\.(patch|diff)$/i.test(name))) return [examples[3].items[2]];
+  if (names.every(name => /\.log$/i.test(name))) return [examples[3].items[1]];
 }
 
 const BrandWave = memo(function BrandWave() {

@@ -1,17 +1,19 @@
 import { useState } from 'react';
+import { ResumeEditor } from './EditorWorkspace';
 import { Button, Input, Modal } from 'antd';
 import {
-  ApartmentOutlined, DownOutlined, FolderOpenOutlined, MenuFoldOutlined,
+  ApartmentOutlined, DownOutlined, MenuFoldOutlined,
   MenuUnfoldOutlined, PlusOutlined, SearchOutlined, SettingOutlined,
 } from '@ant-design/icons';
 import type { SidebarConversation } from './Sidebar';
 import type { Project } from '../hooks/useProjects';
 
-export type Panel = 'tasks' | 'files';
+export type Panel = 'tasks';
 
 interface HeaderProps {
   title: string;
   project: string;
+  onProject: () => void;
   model: string;
   isRunning: boolean;
   collapsed: boolean;
@@ -34,16 +36,16 @@ export function ChatHeader(props: HeaderProps) {
       <Button type="text" icon={<SearchOutlined />} title="快速查找" aria-label="快速查找" onClick={props.onSearch} />
     </>}
     <div className="workspace-title" title={[project, title].filter(Boolean).join(' / ')}>
-      {project && <span>{project} / </span>}{title}
+      {project && <><button className="project-link" title={'查看项目文件 · ' + project}
+        onClick={props.onProject}>{project}</button><span> / </span></>}{title}
     </div>
     {props.isRunning && <span className="run-state" role="status"><i className="state-dot active" />执行中</span>}
     {model && <Button className="model-switch" type="text" title={'模型方案 · ' + model}
       onClick={props.onSettingsClick}><span>{model}</span><DownOutlined /></Button>}
     <div className="panel-actions">
+      <ResumeEditor />
       <Button type="text" aria-pressed={panel === 'tasks'} icon={<ApartmentOutlined />}
         onClick={() => onPanel('tasks')}>任务</Button>
-      <Button type="text" aria-pressed={panel === 'files'} icon={<FolderOpenOutlined />}
-        onClick={() => onPanel('files')}>文件</Button>
       {collapsed && <Button type="text" icon={<SettingOutlined />} aria-label="设置" title="设置" onClick={props.onSettingsClick} />}
     </div>
   </header>;

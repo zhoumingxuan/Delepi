@@ -1433,24 +1433,12 @@ export const ConfigDrawer = memo(function ConfigDrawer({
                         name="visionEnabled"
                         valuePropName="checked"
                         extra={
-                          visionLlmUnconfigured
-                            ? "视觉模型 API 未配置，视觉识别会报错"
+                          config.visionEnabled && visionLlmUnconfigured
+                            ? "请填写下方的视觉模型配置"
                             : undefined
                         }
                       >
-                        <Switch
-                          onChange={(value) => {
-                            // 同值跳过（visionEnabled 为非方案键，恒取全局；无方案身份，第 4 参
-                            // 传 displayProfileId 亦不入档——主进程对非方案键走全局设置写入）
-
-                            if (value) {
-                              antdMessage.info(
-                                "开启视觉识别需配置模型 API，否则视觉识别会报错",
-                              );
-                            }
-                            handleSave("visionEnabled", value);
-                          }}
-                        />
+                        <Switch onChange={(value) => handleSave("visionEnabled", value)} />
                       </Form.Item>
 
                       <Form.Item

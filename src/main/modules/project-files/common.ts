@@ -10,6 +10,14 @@ export function compareEntries(a: DirectoryEntry, b: DirectoryEntry) {
 
 export class ProjectFileError extends Error {}
 
+export function validateRelative(relative: string) {
+  const parts = typeof relative === 'string' ? relative.split('/') : [];
+  if (!parts.length || parts.length > 128 || parts.some(s =>
+    !s || s === '.' || s === '..' || /^\.git[ .]*$/i.test(s) || /[:\\\0\r\n]/.test(s))) {
+    throw new ProjectFileError('文件路径无效');
+  }
+}
+
 export const textLimit = 1024 * 1024;
 export const officeLimit = 32 * textLimit;
 export const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');

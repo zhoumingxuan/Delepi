@@ -1,9 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject, type ReactNode } from 'react';
 import { App, Button, Spin } from 'antd';
-import { CloseOutlined, ExpandOutlined, LayoutOutlined, CopyOutlined, RedoOutlined, ReloadOutlined, SearchOutlined, UndoOutlined } from '@ant-design/icons';
+import { CloseOutlined, ExpandOutlined, LayoutOutlined, MinusOutlined, CopyOutlined, RedoOutlined, ReloadOutlined, SearchOutlined, UndoOutlined } from '@ant-design/icons';
 import { basicSetup } from 'codemirror';
-import { EditorState, type Text } from '@codemirror/state';
-import { EditorView, keymap } from '@codemirror/view';
+import { DockTitle } from './DockLayout';
+import { VersionButton } from './ProjectVersions';
+import { acceptCompletion, autocompletion, startCompletion } from '@codemirror/autocomplete';
+import { Compartment, EditorState, Prec, type Text } from '@codemirror/state';
+import { EditorView, keymap, tooltips } from '@codemirror/view';
 import { indentWithTab, redo, undo, redoDepth, undoDepth } from '@codemirror/commands';
 import { openSearchPanel } from '@codemirror/search';
 import { editorLanguage, editorColors, plain } from '../lib/editor-language';
@@ -15,13 +18,30 @@ const phrases = EditorState.phrases.of({
   next: '下一个', previous: '上一个', all: '全部', 'match case': '区分大小写',
   'by word': '全字匹配', regexp: '正则表达式', replace: '替换', 'replace all': '全部替换',
   close: '关闭', 'Fold line': '折叠', 'Unfold line': '展开', 'Toggle replace': '展开替换',
+  Completions: '语法提示',
 });
+
+const noSuggestions = autocompletion({ override: [] });
+const ime = new Compartment();
+const suggestions = [
+  autocompletion({ filterStrict: true, maxRenderedOptions: 40 }),
+  ime.of([]),
+  EditorView.domEventHandlers({
+    compositionstart(_, view) { view.dispatch({ effects: ime.reconfigure(noSuggestions) }); },
+    compositionend(_, view) { view.dispatch({ effects: ime.reconfigure([]) }); },
+  }),
+  tooltips({ tooltipSpace: view => view.dom.getBoundingClientRect() }),
+  Prec.high(keymap.of([{ key: 'Tab', run: acceptCompletion }, { key: 'Alt-/', run: startCompletion }])),
+];
 
 type Props = {
   file: WorkspaceFile; onClose: () => void; docked: boolean; wide: boolean; onToggle: () => void;
   guard: RefObject<((action: () => void) => void) | null>;
+  visible?: boolean; group?: number; tabs?: ReactNode;
+  onMinimize?: () => void; onActivate?: () => void; onDirty?: (value: boolean) => void;
 };
-export default function TextEditor({ file, onClose, guard, docked, wide, onToggle }: Props) {
+export default function TextEditor({ file, onClose, guard, docked, wide, onToggle, visible = true, group,
+  tabs, onMinimize, onActivate, onDirty }: Props) {
   const { modal } = App.useApp();
   const [written, setWritten] = useState(false);
   const [canUndo, setCanUndo] = useState(false);
@@ -40,7 +60,19 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
   const address = file.remote ? file.remote.target.username + '@' + file.remote.target.host + ':' + file.remote.target.port : '本机';
   const path = file.remote ? file.target : displayPath(file.target);
 
-  useEffect(() => { if (!loading) editor.current?.focus(); }, [loading]);
+  useEffect(() => {
+    if (visible && !loading) {
+      editor.current?.requestMeasure();
+      editor.current?.focus();
+    }
+  }, [visible, loading]);
+  const lastDirty = useRef(false);
+  useLayoutEffect(() => {
+    if (lastDirty.current !== dirty) {
+      lastDirty.current = dirty;
+      onDirty?.(dirty);
+    }
+  }, [dirty, onDirty]);
   useEffect(() => () => { editor.current?.destroy(); editor.current = null; }, []);
   useEffect(() => {
     if (!dirty && !pending) return;
@@ -62,6 +94,7 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
         parent: mount.current, doc: result.text,
         extensions: [
           basicSetup, phrases, editorColors, mode.extension, keymap.of([indentWithTab]),
+          result.readOnly || mode === plain ? noSuggestions : suggestions,
           mode.wrap ? EditorView.lineWrapping : [],
           EditorState.readOnly.of(!!result.readOnly), EditorView.editable.of(!result.readOnly),
           EditorView.contentAttributes.of({ 'aria-label': '文件内容', spellcheck: 'false' }),
@@ -117,7 +150,7 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
   function discard(action: () => void) {
     if (saving.current) return;
     if (!dirty) return action();
-    modal.confirm({ title: '放弃未保存的修改？', okText: '放弃修改', cancelText: '继续编辑',
+    modal.confirm({ title: '放弃未保存的修改？', content: address + ' · ' + path, okText: '放弃修改', cancelText: '继续编辑',
       okButtonProps: { danger: true }, autoFocusButton: 'cancel', onOk: action });
   }
   useLayoutEffect(() => {
@@ -125,19 +158,22 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
     return () => { guard.current = null; };
   });
   const ready = !loading && !!editor.current;
-  return <section aria-label="文件编辑" className="text-editor" data-docked={docked}
+  return <section aria-label="文件编辑" className="text-editor" data-docked={docked} hidden={!visible}
+    data-group={group} onFocusCapture={onActivate} onPointerDownCapture={onActivate}
     onKeyDown={e => {
-      if (e.key === 'Escape' && !e.defaultPrevented && !e.nativeEvent.isComposing) {
+      if (e.currentTarget.contains(e.target as Node) && e.key === 'Escape' && !e.defaultPrevented && !e.nativeEvent.isComposing) {
         e.preventDefault();
         discard(onClose);
       }
     }}
     onKeyDownCapture={e => {
+      if (!e.currentTarget.contains(e.target as Node)) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); void save(); }
     }}>
-    <div className="editor-heading">
-      <strong title={file.name}>{file.name}</strong>
-      <span className="editor-language" role="status">{readOnly || label}</span>
+    <DockTitle pane="editor" className="editor-heading" disabled={!wide}>
+      {!tabs && <strong title={file.name}>{file.name}</strong>}
+      <span className="editor-language" role="status"
+        title={!readOnly && label !== plain.label ? '语法提示 (Alt+/ 或 Ctrl+空格)' : undefined}>{readOnly || label}</span>
       <span className="editor-status" data-dirty={dirty} aria-live="polite">
         {dirty ? '未保存' : written ? '已保存' : ''}
       </span>
@@ -146,10 +182,14 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
         {file.remote ? '保存到远端' : '保存'}</Button>}
       {wide && <Button type="text" title={docked ? '放大编辑区' : '与对话并排'} aria-label={docked ? '放大编辑区' : '与对话并排'}
         icon={docked ? <ExpandOutlined /> : <LayoutOutlined />} onClick={onToggle} />}
+      {!wide && onMinimize && <Button type="text" title="收起编辑器" aria-label="收起编辑器"
+        icon={<MinusOutlined />} onClick={onMinimize} />}
       <Button type="text" icon={<CloseOutlined />} aria-label="关闭编辑器" disabled={pending} onClick={() => discard(onClose)} />
-    </div>
+    </DockTitle>
+    {tabs}
     <div className="editor-bar" role="group" aria-label="编辑工具">
       <span title={address + ' · ' + path} dir="ltr">{address} · {path}</span>
+      {file.versionSource && <VersionButton source={file.versionSource} disabled={!ready || pending || dirty} />}
       <Button size="small" type="text" title="查找 (Ctrl+F)" aria-label="查找" disabled={!ready}
         icon={<SearchOutlined />} onClick={() => openSearchPanel(editor.current!)} />
       {!readOnly && <>
