@@ -157,8 +157,7 @@ export interface ExecutorTaskRecordSignal {
  * 增量查询响应（executor:get-task-record invoke 返回）
  * 合并规则（渲染端）：reset=true → 整体替换；否则 entries 中已存在 seq 覆盖、不存在按 seq 插入。
  */
-export interface ExecutorTaskRecordQueryResult {
-  found: boolean;
+export type ExecutorTaskRecordQueryResult = {
   taskName: string;
   status: ExecutorTaskRecordStatus;
   latestSeq: number;
@@ -166,7 +165,10 @@ export interface ExecutorTaskRecordQueryResult {
   entries: ExecutorRecordEntry[];
   /** 服务端 latestSeq < 请求 sinceSeq（会话已清理重建）→ 前端整体重置 */
   reset?: boolean;
-}
+} & (
+  | { found: false }
+  | { found: true; createdAt: string; finishedAt?: string }
+);
 
 
 /** executor:send-task-message 受理失败原因（后端主进程产生；unavailable/ipc-error 为渲染层自产） */

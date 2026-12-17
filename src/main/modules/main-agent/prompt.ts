@@ -1,4 +1,4 @@
-import { buildProjectDirectoryBlock, buildTargetEnvironmentBlock, localTarget, type ExecutionTarget } from '../../../shared/project-ssh';
+import { buildProjectDirectoryBlock, buildTargetEnvironmentBlock, localTarget, projectDirectory, type ExecutionTarget } from '../../../shared/project-ssh';
 import { formatCurrentDateTime } from '@main/utils/helper';
 import {
   EXECUTOR_DELIVERY_TYPE,
@@ -164,11 +164,7 @@ function buildDelegateToolParameters(target: ExecutionTarget): ToolSchema {
       },
       delivery_dir: {
         type: 'string',
-        description: target.kind === 'ssh'
-          ? '交付目录。选填，须为【目标环境】的绝对路径。默认使用远端【项目主目录】。'
-          : target.projectDirectory
-            ? '交付目录。选填，须为本机绝对路径。默认使用【项目主目录】。'
-            : '交付目录。选填，须为本机绝对路径。默认使用当前会话的交付目录。',
+        description: '产生的【任务成果】以及【任务交付物】期望放置的目录；' + (projectDirectory(target) ? '【优先推荐】使用【项目主目录】' : ''),
       },
     },
     required: [

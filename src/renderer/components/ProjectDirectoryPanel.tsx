@@ -3,7 +3,7 @@ import { Button, Dropdown } from 'antd';
 import {
   CloudServerOutlined, HddOutlined, DownOutlined, CodeOutlined, CopyOutlined, FileExcelOutlined,
   FileImageOutlined, FileOutlined, FilePdfOutlined, FileWordOutlined, FolderFilled,
-  FolderOpenFilled, LinkOutlined, LoadingOutlined, PlaySquareOutlined, PlusOutlined,
+  FolderOpenFilled, LinkOutlined, LoadingOutlined, PlaySquareOutlined,
   ReloadOutlined, RightOutlined,
 } from '@ant-design/icons';
 
@@ -13,7 +13,7 @@ import type { DirectoryEntry, DirectoryListing } from '@shared/project-files';
 import { useFileViewer } from './FileViewer';
 import { ProjectChanges } from './ProjectVersions';
 import { ProjectTreeRow, TreeContext } from './ProjectTreeRow';
-import { copyText, fileKind } from '../lib/workspace-files';
+import { copyText, fileKind, previewFormat, type PreviewFormat } from '../lib/workspace-files';
 import '../styles/remote-directory.css';
 
 type BrowserProps = {
@@ -26,6 +26,14 @@ const icons = {
   sheet: FileExcelOutlined, video: PlaySquareOutlined, other: FileOutlined, link: LinkOutlined,
 };
 
+function QuoteIcon() {
+  return (
+    <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+      <path d="M3 5h7v7c0 4-2 6.5-6 8l-1-2.5c2.5-1 3.8-2.5 4-5H3zm11 0h7v7c0 4-2 6.5-6 8l-1-2.5c2.5-1 3.8-2.5 4-5h-4z" />
+    </svg>
+  );
+}
+
 function FileRow({ entry, path, onInsert, target, relative }: BrowserProps & {
   entry: DirectoryEntry; path: string; relative: string;
 }) {
@@ -34,18 +42,20 @@ function FileRow({ entry, path, onInsert, target, relative }: BrowserProps & {
   const Icon = icons[kind];
   const versionSource = kind !== 'link' && !relative.split('/').includes('.git')
     ? { target, relative } : undefined;
-  const open = () => view({
-    name: entry.name, target: path, versionSource,
+  const format = previewFormat(entry.name);
+  const open = (preview?: PreviewFormat) => view({
+    name: entry.name, target: path, versionSource, preview,
     remote: typeof target === 'string' ? undefined : { kind: 'ssh', target, relative },
     edit: (kind === 'other' || kind === 'code') && !/\.(patch|diff)$/i.test(entry.name),
   });
-  return <ProjectTreeRow className="remote-row remote-file" relative={relative} directory={false} link={kind === 'link'}>
+  return <ProjectTreeRow className="remote-row remote-file" relative={relative} directory={false} link={kind === 'link'}
+    onPreview={format ? () => open(format) : undefined}>
     <button className="remote-name" title={kind === 'link' ? '链接仅支持复制路径或引用' : path}
-      disabled={kind === 'link'} onClick={open}>
+      disabled={kind === 'link'} onClick={() => open()}>
       <Icon data-kind={kind} /><span dir="auto">{entry.name}</span>
     </button>
     {onInsert && <Button type="text" size="small" className="remote-action" title="引用文件"
-      aria-label={`引用文件 ${entry.name}`} icon={<PlusOutlined />} onClick={() => onInsert(path)} />}
+      aria-label={`引用文件 ${entry.name}`} icon={<QuoteIcon />} onClick={() => onInsert(path)} />}
     <Button type="text" size="small" className="remote-action" title="复制路径" aria-label={`复制路径 ${entry.name}`}
       icon={<CopyOutlined />} onClick={() => copyText(path)} />
   </ProjectTreeRow>;
@@ -95,11 +105,11 @@ function Branch({ target, onInsert, relative, revision, folder, onFailure }: Bra
         {pending ? <LoadingOutlined className="remote-arrow" /> : <RightOutlined className="remote-arrow" rotate={open ? 90 : 0} />}
         {open ? <FolderOpenFilled /> : <FolderFilled />}<span dir="auto">{folder.name}</span>
       </button>
-      {onInsert && <Button type="text" size="small" className="remote-action" icon={<PlusOutlined />}
+      {onInsert && <Button type="text" size="small" className="remote-action" icon={<QuoteIcon />}
         title="引用目录" aria-label={`引用目录 ${folder.name}`} onClick={() => onInsert(folder.path)} />}
     </ProjectTreeRow> : <ProjectTreeRow className="remote-root" directory relative="">
       <FolderOpenFilled /><span dir="ltr" title={directory}>{directory || '~'}</span>
-      {onInsert && data && 'directory' in data && <Button type="text" size="small" icon={<PlusOutlined />}
+      {onInsert && data && 'directory' in data && <Button type="text" size="small" icon={<QuoteIcon />}
         aria-label="引用项目目录" title={`插入${typeof target === 'string' ? '本机' : '远端'}目录 ${directory}`} onClick={() => onInsert(directory)}>引用</Button>}
     </ProjectTreeRow>}
     {open && <div className={folder ? 'remote-children' : 'remote-list'} aria-busy={pending}>

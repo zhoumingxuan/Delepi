@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Button, Input, InputNumber, Modal, Switch } from 'antd';
+import { Button, Input, InputNumber, Modal, Switch, Typography } from 'antd';
 import { ApiOutlined } from '@ant-design/icons';
 import { isAbsoluteDirectory, projectSsh, sshStatus, sshTarget, type ProjectSsh, type SshStatus } from '@shared/project-ssh';
 import type { Project } from '../hooks/useProjects';
@@ -16,16 +16,16 @@ export function ProjectEditor({ initial, onSave, onCancel }: Props) {
   const [name, setName] = useState(initial.name);
   const [path, setPath] = useState(initial.path);
   const [enabled, setEnabled] = useState(!!initial.ssh);
-  const [remote, setRemote] = useState<ProjectSsh>(initial.ssh
-    ? { ...initial.ssh, directory: initial.ssh.directory || '~' }
-    : { host: '', port: 22, username: '', directory: '' });
+  const [remote, setRemote] = useState<ProjectSsh>(
+    initial.ssh ?? { host: '', port: 22, username: '', directory: '' },
+  );
   const [status, setStatus] = useState<SshStatus>();
   const [testing, setTesting] = useState(false);
   const revision = useRef(0);
   const target = sshTarget(remote);
   const ssh = enabled ? projectSsh(remote) : undefined;
   const localValid = isAbsoluteDirectory(path.trim());
-  const valid = !!name.trim() && (localValid || (enabled && !path.trim())) && (!enabled || !!ssh?.directory);
+  const valid = !!name.trim() && (enabled ? !!ssh : localValid);
 
   function change(fields: Partial<ProjectSsh>) {
     revision.current++;
@@ -52,13 +52,15 @@ export function ProjectEditor({ initial, onSave, onCancel }: Props) {
   return <Modal open centered title={initial.id ? '编辑项目' : '新建项目'} onCancel={onCancel}
     okText={initial.id ? '保存' : '创建'} cancelText="取消"
     okButtonProps={{ disabled: !valid }} onOk={() => {
-      if (valid) onSave({ id: initial.id, name: name.trim(), path: path.trim(), ssh });
+      if (valid) onSave({ id: initial.id, name: name.trim(), path: enabled ? initial.path : path.trim(), ssh });
     }}>
     <div className="project-form">
       <label>项目名称<Input autoFocus maxLength={60} placeholder="例如，季度报告" value={name}
         onChange={e => setName(e.target.value)} /></label>
-      <div>本机目录{enabled ? '（仅使用远端时可留空）' : '（必填）'}<LocalPathInput directoryOnly value={path} onChange={setPath} />
-        {path.trim() && !localValid && <small role="alert">请填写本机绝对路径</small>}
+      <div>
+        <Typography.Text disabled={enabled}>本机目录</Typography.Text>
+        <LocalPathInput directoryOnly disabled={enabled} value={path} onChange={setPath} />
+        {!enabled && path.trim() && !localValid && <small role="alert">请填写本机绝对路径</small>}
       </div>
       <div className="project-ssh-toggle">
         <span><ApiOutlined /> 远端连接（SSH）</span>
@@ -73,10 +75,10 @@ export function ProjectEditor({ initial, onSave, onCancel }: Props) {
         </div>
         <label>用户名<Input autoComplete="off" value={remote.username} placeholder="远程用户名" maxLength={128}
           onChange={e => change({ username: e.target.value })} /></label>
-        <label>远程目录（必填）<Input value={remote.directory} placeholder="/home/dev/project"
+        <label>远端目录<Input value={remote.directory} placeholder="留空使用 ~/"
           onChange={e => change({ directory: e.target.value })} /></label>
         {remote.host && remote.username && !target && <small role="alert">请分开填写主机、端口和用户名，不要输入密码或连接串。</small>}
-        {target && !ssh && <small role="alert">远程目录请以 / 或 ~ 开头。</small>}
+        {target && !ssh && <small role="alert">远端目录请以 / 或 ~/ 开头。</small>}
         <div className="project-ssh-test">
           <Button disabled={!ssh} loading={testing} onClick={test}>测试连接</Button>
           <span role="status" data-ok={status === 'connected'} data-error={!!status && status !== 'connected'}>

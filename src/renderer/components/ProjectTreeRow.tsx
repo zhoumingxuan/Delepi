@@ -1,7 +1,7 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Dropdown, Input, Modal, type InputRef, type MenuProps } from 'antd';
-import { BranchesOutlined, CheckOutlined, CloseOutlined, DeleteOutlined, EditOutlined, FileAddOutlined, FolderAddOutlined, MoreOutlined } from '@ant-design/icons';
+import { BranchesOutlined, CheckOutlined, CloseOutlined, DeleteOutlined, EditOutlined, EyeOutlined, FileAddOutlined, FolderAddOutlined, MoreOutlined } from '@ant-design/icons';
 import type { TreeAction, VersionSource } from '@shared/project-files';
 import { EditingFiles } from './EditorWorkspace';
 
@@ -14,7 +14,8 @@ export const TreeContext = createContext<{
 
 const labels = { newFile: '新建文件', newFolder: '新建文件夹', rename: '重命名', delete: '删除' };
 
-export function ProjectTreeRow({ relative, directory, className, expand, children, link }: {
+export function ProjectTreeRow({ relative, directory, className, expand, children, link, onPreview }: {
+  onPreview?: () => void;
   relative: string; directory: boolean; className: string; expand?: () => void; children: ReactNode; link?: boolean;
 }) {
   const { target, refresh, actions, history } = useContext(TreeContext);
@@ -76,6 +77,7 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
 
   const menu: MenuProps = {
     items: [
+      ...(onPreview ? [{ key: 'preview', label: '预览', icon: <EyeOutlined /> }] : []),
       ...(!directory ? [{ key: 'history', label: '版本记录', icon: <BranchesOutlined /> }] : []),
       ...(directory ? [
         { key: 'newFile', label: labels.newFile, icon: <FileAddOutlined /> },
@@ -88,7 +90,8 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
     ],
     onClick: ({ key }) => {
       setContext(false);
-      if (key === 'history') history(relative);
+      if (key === 'preview') onPreview?.();
+      else if (key === 'history') history(relative);
       else start(key as TreeAction);
     },
   };
@@ -126,7 +129,7 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
           <Button type="text" size="small" title="新建文件夹" aria-label="新建文件夹" onClick={() => start('newFolder')} icon={<FolderAddOutlined />} />
         </>, actions) : <Dropdown trigger={['click']} menu={menu}>
           <Button type="text" size="small" className="remote-action" aria-label={name + '的文件操作'}
-            title={inUse ? '请先关闭相关编辑器' : '更多操作'} icon={<MoreOutlined />} />
+            title={inUse && !onPreview ? '请先关闭相关编辑器' : '更多操作'} icon={<MoreOutlined />} />
         </Dropdown>)}
       </div>
     </Dropdown>

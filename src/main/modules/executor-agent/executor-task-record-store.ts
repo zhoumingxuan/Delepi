@@ -926,6 +926,8 @@ export function queryExecutorTaskRecord(params: {
   return {
     found: true,
     taskName: session.taskName,
+    createdAt: session.createdAt,
+    finishedAt: session.finishedAt,
     status: session.status,
     latestSeq: session.latestSeq,
     entries,

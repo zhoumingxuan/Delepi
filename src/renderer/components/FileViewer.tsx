@@ -1,6 +1,6 @@
 import { createContext, lazy, Suspense, useCallback, useLayoutEffect, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { App, Button, Modal, Spin } from 'antd';
-import { fileKind, openLocal, type WorkspaceFile } from '../lib/workspace-files';
+import { fileKind, openLocal, type PreviewFormat, type WorkspaceFile } from '../lib/workspace-files';
 
 import { PaneDivider } from './PaneDivider';
 import { DockLayout } from './DockLayout';
@@ -8,7 +8,7 @@ import type { OfficeCopy } from '@shared/project-files';
 
 import { EditorWorkspace, EditingFiles, ReturnToEditor, useEditorWorkspace } from './EditorWorkspace';
 const FilePreview = lazy(() => import('./FilePreview'));
-type OpenFile = WorkspaceFile & { leaveOrigin?: () => void };
+type OpenFile = WorkspaceFile & { leaveOrigin?: () => void; preview?: PreviewFormat };
 const Viewer = createContext<(file: OpenFile) => void>(file => { if (!file.remote) void openLocal(file.target); });
 export const useFileViewer = () => useContext(Viewer);
 
@@ -90,7 +90,7 @@ export function FileViewer({ children, conversationId, onQuote, onDock }: Props)
     if (file.edit && !file.uploaded) {
       file.leaveOrigin?.();
       setActive(null);
-      editFile(file);
+      editFile(file, file.preview);
     } else setActive(file);
   }, [message, editFile]);
   return <Viewer.Provider value={open}>

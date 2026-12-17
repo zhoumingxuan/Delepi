@@ -38,8 +38,10 @@ let active='1', created=0, binding={old:'',c0:'1'}
 const profileList = p=>({profiles,activeProfileId:active,conversationBoundProfileId:p?.conversationId ? (binding[p.conversationId]??'1') : ''})
 const member = {rowId:1,nickname:'小林',roleType:1,roleLabel:'执行者',profession:'审校员',duty:'校对文档',enabled:true,isMultiTaskParallel:true,skillTags:['核对金额']}
 let memories=[memory]
-window.testSignal=(id,status='running',name='模块'+id)=>{
-  const r=records[id]={found:true,taskName:name,status,entries:[{kind:'tool',seq:1,callId:'read'+id,name:'read_file',displayName:'读取文件',status:'completed',argsPreview:'{}',resultPreview:'文件已读取',startedAt:date(),finishedAt:date()}],latestSeq:(records[id]?.latestSeq??0)+1,reset:true}
+window.testSignal=(id,status='running',name='模块'+id,timing={})=>{
+  const createdAt=timing.createdAt??records[id]?.createdAt??date()
+  const finishedAt=status==='running'?undefined:timing.finishedAt??date()
+  const r=records[id]={found:true,taskName:name,status,createdAt,finishedAt,entries:[{kind:'tool',seq:1,callId:'read'+id,name:'read_file',displayName:'读取文件',status:'completed',argsPreview:'{}',resultPreview:'文件已读取',startedAt:date(),finishedAt:date()}],latestSeq:(records[id]?.latestSeq??0)+1,reset:true}
   window.signal({conversationId:'c2',delegateCallId:id,latestSeq:r.latestSeq,status:r.status})
 }
 window.electronAPI={
@@ -157,6 +159,12 @@ window.electronAPI.update={
 }
 window.emitUpdate=state=>listeners['update:state-changed'](state)
 window.emitChatError=(conversationId,error)=>listeners['chat:error']({conversationId,error})
+if(sessionStorage.getItem('holdRestore')){
+  window.electronAPI.conversations.getRestoreConversationId=()=>new Promise(resolve=>{
+    window.restoreOld=()=>resolve('c0')
+  })
+}
+if(sessionStorage.getItem('emptyHistory')) list.length=0
 window.setRunning=(id,isRunning,updatedAt)=>{
   const conversation=list.find(c=>c.id===id)
   Object.assign(conversation,{isRunning},updatedAt?{updatedAt}:{})

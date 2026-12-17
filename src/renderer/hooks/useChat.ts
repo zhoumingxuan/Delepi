@@ -736,7 +736,10 @@ const scheduleProjection = useCallback(() => {
   //   终态事件清理（chat:done / chat:error / chat:aborted 处理器，均已按 conversationId
   //   精确移除），禁止任何跨会话全局清空；
   // - 失败反馈：创建失败经 messageApi 提示并返回 null。
-  const createConversation = useCallback(async (profileId?: string) => {
+  const createConversation = useCallback(async (
+    profileId?: string,
+    onCreated?: (id: string, stillHere: boolean) => boolean,
+  ) => {
     if (creatingConversationRef.current) return null; // 在途去重（同步 ref，拦 await 前的连击）
     creatingConversationRef.current = true;
 // await 前同步捕获"发起创建时的基准位置"（发起那一刻的活跃会话身份）
@@ -748,7 +751,7 @@ const scheduleProjection = useCallback(() => {
         const conv = await createApi.create(
           profileId === undefined ? undefined : { modelProfileId: profileId },
         );
-        setConversations((prev) => [conv, ...prev]);
+        setConversations((prev) => [conv, ...prev.filter(c => c.id !== conv.id)]);
 // createConversation 不写入按 conversationId 的加载跳过——
 //   useChat 不存在按 conversationId 触发加载的 effect；
 //   禁止在此新增按 conversationId 的加载 effect（将放大对账覆盖窗口）
@@ -763,7 +766,10 @@ const scheduleProjection = useCallback(() => {
 // 基准判定：仅当 await 期间用户未离开发起位置时，才切换活跃会话（携带全套视图态收口）；
           //   用户已切换（conversationIdRef.current !== baselineConversationId）→ 新会话只入库进列表，
           //   不抢界面、不清投影、不动错误条（当前所在会话的视图态由 switchConversation 全权负责）
-          if (navigation === navigationRef.current && conversationIdRef.current === baselineConversationId) {
+          const stillHere = navigation === navigationRef.current && conversationIdRef.current === baselineConversationId;
+          // 同一轮更新中先交接归属和草稿，避免新会话先按未归类渲染。
+          if (onCreated && !onCreated(conv.id, stillHere)) return null;
+          if (stillHere) {
             conversationIdRef.current = conv.id;
             stickToBottomRef.current = true;
             setConversationId(conv.id);

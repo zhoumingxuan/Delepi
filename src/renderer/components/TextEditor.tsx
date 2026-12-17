@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject, type Reac
 import { App, Button, Spin } from 'antd';
 import { CloseOutlined, ExpandOutlined, LayoutOutlined, MinusOutlined, CopyOutlined, RedoOutlined, ReloadOutlined, SearchOutlined, UndoOutlined } from '@ant-design/icons';
 import { basicSetup } from 'codemirror';
+import { DocumentPreview } from './DocumentPreview';
 import { DockTitle } from './DockLayout';
 import { VersionButton } from './ProjectVersions';
 import { acceptCompletion, autocompletion, startCompletion } from '@codemirror/autocomplete';
@@ -10,7 +11,7 @@ import { EditorView, keymap, tooltips } from '@codemirror/view';
 import { indentWithTab, redo, undo, redoDepth, undoDepth } from '@codemirror/commands';
 import { openSearchPanel } from '@codemirror/search';
 import { editorLanguage, editorColors, plain } from '../lib/editor-language';
-import { copyText, displayPath, type WorkspaceFile } from '../lib/workspace-files';
+import { copyText, displayPath, type PreviewFormat, type WorkspaceFile } from '../lib/workspace-files';
 import '../styles/text-editor.css';
 
 const phrases = EditorState.phrases.of({
@@ -37,11 +38,11 @@ const suggestions = [
 type Props = {
   file: WorkspaceFile; onClose: () => void; docked: boolean; wide: boolean; onToggle: () => void;
   guard: RefObject<((action: () => void) => void) | null>;
-  visible?: boolean; group?: number; tabs?: ReactNode;
+  visible?: boolean; group?: number; tabs?: ReactNode; heading: ReactNode; preview?: PreviewFormat;
   onMinimize?: () => void; onActivate?: () => void; onDirty?: (value: boolean) => void;
 };
 export default function TextEditor({ file, onClose, guard, docked, wide, onToggle, visible = true, group,
-  tabs, onMinimize, onActivate, onDirty }: Props) {
+  tabs, heading, preview, onMinimize, onActivate, onDirty }: Props) {
   const { modal } = App.useApp();
   const [written, setWritten] = useState(false);
   const [canUndo, setCanUndo] = useState(false);
@@ -61,11 +62,11 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
   const path = file.remote ? file.target : displayPath(file.target);
 
   useEffect(() => {
-    if (visible && !loading) {
+    if (visible && !loading && !preview) {
       editor.current?.requestMeasure();
       editor.current?.focus();
     }
-  }, [visible, loading]);
+  }, [visible, loading, preview]);
   const lastDirty = useRef(false);
   useLayoutEffect(() => {
     if (lastDirty.current !== dirty) {
@@ -171,9 +172,11 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); void save(); }
     }}>
     <DockTitle pane="editor" className="editor-heading" disabled={!wide}>
-      {!tabs && <strong title={file.name}>{file.name}</strong>}
+      {heading}
       <span className="editor-language" role="status"
-        title={!readOnly && label !== plain.label ? '语法提示 (Alt+/ 或 Ctrl+空格)' : undefined}>{readOnly || label}</span>
+        title={!preview && !readOnly && label !== plain.label ? '语法提示 (Alt+/ 或 Ctrl+空格)' : undefined}>
+        {readOnly || (preview ? '预览' : label)}
+      </span>
       <span className="editor-status" data-dirty={dirty} aria-live="polite">
         {dirty ? '未保存' : written ? '已保存' : ''}
       </span>
@@ -190,9 +193,9 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
     <div className="editor-bar" role="group" aria-label="编辑工具">
       <span title={address + ' · ' + path} dir="ltr">{address} · {path}</span>
       {file.versionSource && <VersionButton source={file.versionSource} disabled={!ready || pending || dirty} />}
-      <Button size="small" type="text" title="查找 (Ctrl+F)" aria-label="查找" disabled={!ready}
-        icon={<SearchOutlined />} onClick={() => openSearchPanel(editor.current!)} />
-      {!readOnly && <>
+      {!preview && <Button size="small" type="text" title="查找 (Ctrl+F)" aria-label="查找" disabled={!ready}
+        icon={<SearchOutlined />} onClick={() => openSearchPanel(editor.current!)} />}
+      {!preview && !readOnly && <>
         <Button size="small" type="text" title="撤销" aria-label="撤销" disabled={!ready || !canUndo}
           icon={<UndoOutlined />} onClick={() => undo(editor.current!)} />
         <Button size="small" type="text" title="重做" aria-label="重做" disabled={!ready || !canRedo}
@@ -205,7 +208,8 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
     </div>
     {error && <div role="alert" className="editor-error">{error}</div>}
     <div className="editor-body">
-      <div className="editor-mount" ref={mount} inert={loading} />
+      <div className="editor-mount" ref={mount} inert={loading} hidden={!!preview} />
+      {preview && ready && <DocumentPreview format={preview} doc={editor.current!.state.doc} />}
       {loading && <Spin />}
     </div>
   </section>;

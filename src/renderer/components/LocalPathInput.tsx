@@ -5,10 +5,11 @@ type Props = {
   value: string;
   onChange: (path: string) => void;
   directoryOnly?: boolean;
+  disabled?: boolean;
   onSubmit?: () => void;
 };
 
-export function LocalPathInput({ value, onChange, directoryOnly, onSubmit }: Props) {
+export function LocalPathInput({ value, onChange, directoryOnly, disabled, onSubmit }: Props) {
   const { message } = App.useApp();
   const pick = async (directory: boolean) => {
     const api = window.electronAPI as unknown as { dialog: {
@@ -22,10 +23,10 @@ export function LocalPathInput({ value, onChange, directoryOnly, onSubmit }: Pro
     }
   };
   return <Space.Compact block>
-    <Input placeholder={directoryOnly ? '粘贴本机文件夹路径' : '文件或文件夹的完整路径'} autoFocus={!directoryOnly}
+    <Input disabled={disabled} placeholder={directoryOnly ? '粘贴本机文件夹路径' : '文件或文件夹的完整路径'} autoFocus={!directoryOnly}
       value={value} onChange={e => onChange(e.target.value)}
       onPressEnter={e => { if (!e.nativeEvent.isComposing && value.trim()) onSubmit?.(); }} />
-    {!directoryOnly && <Button title="选择文件" aria-label="选择文件" icon={<FileOutlined />} onClick={() => pick(false)} />}
-    <Button title="选择文件夹" aria-label="选择文件夹" icon={<FolderOpenOutlined />} onClick={() => pick(true)} />
+    {!directoryOnly && <Button disabled={disabled} title="选择文件" aria-label="选择文件" icon={<FileOutlined />} onClick={() => pick(false)} />}
+    <Button disabled={disabled} title="选择文件夹" aria-label="选择文件夹" icon={<FolderOpenOutlined />} onClick={() => pick(true)} />
   </Space.Compact>;
 }

@@ -41,6 +41,13 @@ export function displayPath(target: string) {
   } catch { return target; }
 }
 
+export type PreviewFormat = 'html' | 'markdown';
+
+export function previewFormat(name: string): PreviewFormat | undefined {
+  if (/\.html?$/i.test(name)) return 'html';
+  if (/\.(md|markdown)$/i.test(name)) return 'markdown';
+}
+
 export function fileKind(name: string) {
   if (/\.(?:png|jpe?g|gif|bmp|webp|avif)$/i.test(name)) return 'image';
   if (/\.(?:mp4|webm|m4v|mov|ogv)$/i.test(name)) return 'video';

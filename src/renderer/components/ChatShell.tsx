@@ -142,21 +142,20 @@ export function ChatShell() {
   currentDraft.current = draftKey;
   const createConversation = useCallback(async (profileId?: string) => {
     if (currentDraft.current !== draftKey) return null;
-    const result = await createChat(profileId);
-    if (!result) return null;
-    if (filter && filter !== 'none') assign(result.id, filter);
-    if (!conversationId && remote && target) select(target, result.id);
-    if (currentDraft.current !== draftKey && currentDraft.current !== result.id) {
-      // 等待创建期间切到了另一个项目，草稿仍随刚创建的会话走。
-      const text = draftsRef.current.get(draftKey);
-      if (!conversationId && text) {
-        draftsRef.current.set(result.id, text);
-        draftsRef.current.delete(draftKey);
+    return createChat(profileId, (id, stillHere) => {
+      if (filter && filter !== 'none' && !assign(id, filter)) return false;
+      const activate = stillHere && currentDraft.current === draftKey;
+      if (!conversationId) {
+        if (remote && target) select(target, id);
+        if (activate) carryDraftTo.current = id;
+        else {
+          const text = draftsRef.current.get(draftKey);
+          if (text) draftsRef.current.set(id, text);
+          draftsRef.current.delete(draftKey);
+        }
       }
-      return null;
-    }
-    if (!conversationId) carryDraftTo.current = result.id;
-    return result;
+      return activate;
+    });
   }, [createChat, assign, filter, conversationId, remote, target, select, draftKey]);
 
   // 当前会话错误统一提示一次。
@@ -545,9 +544,12 @@ const { check } = useConfigReadiness({ config });
       // ── 模型配置就绪守卫：解析源 = 目标会话（已有会话 / 本次新建会话）绑定的模型配置方案 ──
       //    每次发送现取（不吃 conversationReadiness 缓存）；无方案 / 方案不完整 / 解析取回失败 → 弹窗显式失败，
       //    不回落全局激活方案、不选首个方案。
+      const active = () => currentDraft.current === resolvedConversationId ||
+        (createdConversationForSend && currentDraft.current === draftKey);
       const sendReadiness = await fetchConversationReadiness(resolvedConversationId);
       const readinessResult = check(sendReadiness);
       if (!readinessResult.isReady) {
+        if (!active()) return;
         setConfigCheckMissingItems(readinessResult.missingItems);
         setShowConfigCheckModal(true);
         return;
@@ -567,8 +569,6 @@ const { check } = useConfigReadiness({ config });
         storageKey: item.uploadedFile!.storageKey,
       }));
       // 发送即清空输入框附件（clearLocalOnly 仅清本地 state，不触发 file:delete，保留磁盘文件）
-      const active = () => currentDraft.current === resolvedConversationId ||
-        (createdConversationForSend && currentDraft.current === draftKey);
       if (active()) {
         clearLocalOnly();
         setInputValue('');
@@ -783,8 +783,9 @@ const { check } = useConfigReadiness({ config });
     setDirectory(id && id !== 'none' ? 'auto' : null);
     // 两个空项目的会话 ID 都是 null，仍需使旧页面的异步操作失效。
     if (!next || next !== conversationId) switchConversation(next);
+    if (overlay) setOverlayOpen(false);
     if (!next) requestAnimationFrame(() => draftActions.current?.focus());
-  }, [conversationFor, conversations, conversationId, setFilter, switchConversation]);
+  }, [conversationFor, conversations, conversationId, setFilter, switchConversation, overlay]);
   const browseProject = useCallback((projectId: string, remote: boolean) => {
     setFilter(projectId);
     setDirectory(remote ? 'ssh' : 'local');

@@ -1,16 +1,16 @@
 import {
   createContext, lazy, Suspense, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState,
-  type DragEvent, type RefObject,
+  type DragEvent, type ReactElement, type RefObject,
 } from 'react';
-import { Button, Spin } from 'antd';
-import { CloseOutlined, EditOutlined, SplitCellsOutlined, MergeCellsOutlined } from '@ant-design/icons';
-import { displayPath, type WorkspaceFile } from '../lib/workspace-files';
+import { Button, Dropdown, Spin } from 'antd';
+import { CloseOutlined, EditOutlined, EyeOutlined, SplitCellsOutlined, MergeCellsOutlined } from '@ant-design/icons';
+import { displayPath, previewFormat, type PreviewFormat, type WorkspaceFile } from '../lib/workspace-files';
 import '../styles/editor-workspace.css';
 
 const TextEditor = lazy(() => import('./TextEditor'));
 type Group = 0 | 1;
 type Tab = {
-  id: string; file: WorkspaceFile; group: Group; active: boolean; dirty: boolean;
+  id: string; file: WorkspaceFile; preview?: PreviewFormat; group: Group; active: boolean; dirty: boolean;
   guard: RefObject<((action: () => void) => void) | null>;
 };
 const dragType = 'application/x-delepi-editor';
@@ -54,12 +54,15 @@ export function useEditorWorkspace() {
   const [tabs, set] = useState<Tab[]>([]);
   const [minimized, minimize] = useState(false);
   const focused = useRef<Group>(0);
-  const open = useCallback((file: WorkspaceFile) => {
+  const open = useCallback((file: WorkspaceFile, preview?: PreviewFormat) => {
     const id = fileKey(file);
     const group = focused.current;
     set(prev => {
-      if (prev.some(t => t.id === id)) return activate(prev, id);
-      const tab = { id, file, group, active: true, dirty: false, guard: { current: null } };
+      // 同一文件切换视图时保留原来的 file 引用，避免重新读取并覆盖草稿。
+      if (prev.some(t => t.id === id)) {
+        return activate(prev.map(t => t.id === id ? { ...t, preview } : t), id);
+      }
+      const tab = { id, file, preview, group, active: true, dirty: false, guard: { current: null } };
       return activate([...prev, tab], id);
     });
     minimize(false);
@@ -70,9 +73,25 @@ export function useEditorWorkspace() {
 }
 
 type Workspace = ReturnType<typeof useEditorWorkspace>;
+function FileLabel({ tab, workspace, children }: { tab: Tab; workspace: Workspace; children: ReactElement }) {
+  const format = previewFormat(tab.file.name);
+  if (!format) return children;
+  const label = tab.preview ? '返回编辑' : '预览';
+  const icon = tab.preview ? <EditOutlined /> : <EyeOutlined />;
+  const toggle = () => workspace.open(tab.file, tab.preview ? undefined : format);
+  return <>
+    <Dropdown trigger={['contextMenu']} menu={{ items: [{ key: 'preview', label, icon }], onClick: toggle }}>
+      {children}
+    </Dropdown>
+    {tab.active && <button className="editor-preview-toggle" title={label} aria-label={label} onClick={toggle}>
+      {icon}
+    </button>}
+  </>;
+}
+
 function TabBar({ item, workspace }: { item: Tab; workspace: Workspace }) {
   const { tabs, set, close } = workspace;
-  const current = useRef<HTMLButtonElement>(null);
+  const current = useRef<HTMLDivElement>(null);
   const members = tabs.filter(t => t.group === item.group);
   const split = members.length !== tabs.length;
   const action = split ? '合并编辑窗口' : '分开显示';
@@ -87,22 +106,25 @@ function TabBar({ item, workspace }: { item: Tab; workspace: Workspace }) {
         const same = tabs.some(other => other.id !== t.id && other.file.name === t.file.name);
         const place = remote ? remote.username + '@' + remote.host + ':' + remote.port : '本机';
         const parent = path.split(/[\\/]/).at(-2);
-        return <div key={t.id} className="editor-tab" data-active={t.active} data-dirty={t.dirty}>
-          <button role="tab" aria-selected={t.active} aria-label={t.file.name + (same ? ' · ' + place + ' ' + path : '')}
-            ref={t.active ? current : undefined} title={place + ' · ' + path + (t.dirty ? ' · 未保存' : '')}
-            draggable onDragStart={e => {
-              e.dataTransfer.effectAllowed = 'move';
-              e.dataTransfer.setData(dragType, t.id);
-            }}
-            onClick={() => set(prev => activate(prev, t.id))}
-            onKeyDown={e => {
-              if (!['ArrowRight','ArrowLeft'].includes(e.key)) return;
-              e.preventDefault();
-              const index = (members.indexOf(t) + (e.key === 'ArrowRight' ? 1 : -1) + members.length) % members.length;
-              set(prev => activate(prev, members[index].id));
-            }}>
-            {t.file.name}{same && <small> · {remote ? remote.host : '本机'}{parent ? '/' + parent : ''}</small>}
-          </button>
+        return <div key={t.id} className="editor-tab" data-active={t.active} data-dirty={t.dirty}
+          ref={t.active ? current : undefined}>
+          <FileLabel tab={t} workspace={workspace}>
+            <button role="tab" aria-selected={t.active} aria-label={t.file.name + (same ? ' · ' + place + ' ' + path : '')}
+              title={place + ' · ' + path + (t.dirty ? ' · 未保存' : '')}
+              draggable onDragStart={e => {
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData(dragType, t.id);
+              }}
+              onClick={() => set(prev => activate(prev, t.id))}
+              onKeyDown={e => {
+                if (!['ArrowRight','ArrowLeft'].includes(e.key)) return;
+                e.preventDefault();
+                const index = (members.indexOf(t) + (e.key === 'ArrowRight' ? 1 : -1) + members.length) % members.length;
+                set(prev => activate(prev, members[index].id));
+              }}>
+              {t.file.name}{same && <small> · {remote ? remote.host : '本机'}{parent ? '/' + parent : ''}</small>}
+            </button>
+          </FileLabel>
           <button className="tab-close" aria-label={'关闭 ' + t.file.name} onClick={() => t.guard.current?.(() => close(t))}>
             <CloseOutlined />
           </button>
@@ -175,10 +197,13 @@ export function EditorWorkspace({ workspace, docked, wide, onToggle }: {
       set(prev => activate(prev, id, group));
     }}>
     {tabs.map(tab => <Suspense key={tab.id} fallback={tab.active && <Spin />}>
-      <TextEditor file={tab.file} guard={tab.guard} docked={docked} wide={wide} onToggle={onToggle}
+      <TextEditor file={tab.file} preview={tab.preview} guard={tab.guard} docked={docked} wide={wide} onToggle={onToggle}
         group={tab.group} visible={tab.active && !minimized} onActivate={() => { focused.current = tab.group; }}
         onMinimize={() => minimize(true)} onClose={() => workspace.close(tab)}
         onDirty={dirty => set(prev => prev.map(t => t.id === tab.id ? { ...t, dirty } : t))}
+        heading={tabs.length === 1 && <FileLabel tab={tab} workspace={workspace}>
+          <strong title={tab.file.name}>{tab.file.name}</strong>
+        </FileLabel>}
         tabs={tabs.length > 1 && tab.active ? <TabBar item={tab} workspace={workspace} /> : null} />
     </Suspense>)}
     {split && <GroupDivider vertical={vertical} />}

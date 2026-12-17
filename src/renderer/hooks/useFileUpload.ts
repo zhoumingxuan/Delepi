@@ -312,6 +312,10 @@ export function useFileUpload(options: UseFileUploadOptions): UseFileUploadRetur
       // ── ② 预筛：同名同大小去重 + MAX_UPLOAD_COUNT 预检（基于渲染闭包快照
       //    pendingFiles 判断——严禁把 ref 镜像当最新列表）；预筛跳过的项不创建
       //    ObjectURL（零泄漏）、不触发上传 ──
+      if (originalConversation !== conversationIdRef.current) {
+        notify('warning', '会话已切换，附件未添加');
+        return;
+      }
       const existingKeys = new Set(
         pendingFiles.map((item) => `${item.file.name}:${item.file.size}`),
       );
@@ -354,15 +358,14 @@ export function useFileUpload(options: UseFileUploadOptions): UseFileUploadRetur
       if (!acceptedCandidates.length) return;
 
       // ── ③ 会话就绪：无会话粘贴在粘贴时刻前置创建会话（不存在挂起等待）──
-      if (originalConversation !== conversationIdRef.current) {
-        notify('warning', '会话已切换，附件未添加');
-        return;
-      }
       let convId = originalConversation;
       if (!convId) {
         convId = await ensureConversation();
-        if (!convId) return; // 创建失败由会话入口统一提示。
-        if (conversationIdRef.current !== convId) {
+        if (!convId || conversationIdRef.current !== convId) {
+          for (const item of acceptedCandidates) {
+            if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+          }
+          if (!convId) return; // 创建失败由会话入口统一提示。
           // 创建期间用户切走会话（ref 已被切会话 effect 改写）→ 本批丢弃
           notify('warning', '会话已切换，附件未添加');
           return;

@@ -291,7 +291,7 @@ def project():
     p.get_by_placeholder('远程用户名').fill('dev')
     expect(button('测试连接')).to_be_disabled()
     host.fill('build.example')
-    remote_dir = p.get_by_placeholder('/home/dev/project')
+    remote_dir = p.get_by_placeholder('留空使用 ~/')
     remote_dir.fill('C:/local')
     expect(button('测试连接')).to_be_disabled()
     expect(l('.ant-modal-footer .ant-btn-primary')).to_be_disabled()
@@ -392,10 +392,15 @@ def project():
     assert calls('savedText')[-1]['draft']['text'].endswith('补充说明')
     code.press('Control+s')
     expect(l('.editor-save')).to_be_disabled()
+    # 重新载入期间旧编辑器仍显示同一段文字，等新实例接管键盘后再输入。
+    before_reload=code.element_handle()
     button('重新载入').click()
+    p.wait_for_function('node=>!node.isConnected',arg=before_reload)
+    expect(button('重新载入')).to_be_enabled()
     expect(code).to_contain_text('继续修改')
     code.press('Control+End')
     p.keyboard.insert_text('保留这段')
+    expect(code).to_contain_text('保留这段')
     p.evaluate("window.conflict=true")
     button('保存到远端').click()
     expect(l('.editor-error')).to_contain_text('未覆盖')
@@ -1221,8 +1226,10 @@ def directory_defaults():
     p.get_by_role('switch',name='SSH 连接').click()
     p.get_by_placeholder('主机名或 IP 地址').fill('server.example')
     p.get_by_placeholder('远程用户名').fill('demo')
-    expect(l('.ant-modal-footer .ant-btn-primary')).to_be_disabled()
-    p.get_by_placeholder('/home/dev/project').fill('/srv/finance')
+    expect(p.get_by_placeholder('粘贴本机文件夹路径')).to_be_disabled()
+    expect(l('.project-form [aria-label="选择文件夹"]')).to_be_disabled()
+    expect(l('.project-form')).not_to_contain_text('必填')
+    expect(l('.ant-modal-footer .ant-btn-primary')).to_be_enabled()
     l('.ant-modal-footer .ant-btn-primary').click()
     button('新建对话').click()
     draft().fill('生成文档')
@@ -1231,16 +1238,16 @@ def directory_defaults():
     expect(l('.ant-dropdown-menu-item').filter(has_text='本地模式')).to_have_count(0)
     l('.ant-dropdown-menu-item').filter(has_text='demo@server.example').click()
     expect(button('发送')).to_be_enabled()
-    expect(l('.remote-root')).to_contain_text('/srv/finance')
+    expect(l('.remote-root')).to_contain_text('~/')
     expect(l('.workspace-sidebar .remote-panel')).to_have_count(1)
     assert not calls('open')
     expect(l('.remote-address')).to_have_text('demo@server.example')
     button('发送').click()
     p.wait_for_function("calls.some(c=>c.send)")
     sent=calls('send')[-1]
-    assert sent['executionTarget']['kind']=='ssh' and sent['executionTarget']['ssh']['directory']=='/srv/finance'
+    assert sent['executionTarget']['kind']=='ssh' and sent['executionTarget']['ssh']['directory']=='~/'
     assert sent['message']=='生成文档'
-    return 'SSH 项目目录必填，目录树展示，用户正文未插入路径'
+    return 'SSH 项目留空使用主目录，目录树展示，用户正文未插入路径'
 
 
 def dock(title, container, x, y, side, cancel=False):
@@ -2028,7 +2035,9 @@ def create_remove_and_move():
     header('合同 / 新对话')
     expect(draft()).to_have_value('')
     assert not calls('created')
+    expect(l('.ant-modal')).to_have_count(0)
     draft().fill('待拟合同')
+    expect(button('发送')).to_be_enabled()
     button('新建对话').click()
     expect(draft()).to_have_value('待拟合同')
     p.get_by_role('tab',name='历史对话').click()
@@ -2088,6 +2097,241 @@ def slow_create():
     return '两空项目间切换，原附件的慢创建只归原项目，未抢占新项目或跨项目上传'
 
 
+@case('W52')
+def delayed_restore():
+    p.evaluate("""localStorage.setItem('delepi.workspace.projects.v1',JSON.stringify([
+        {id:'a',name:'空项目',path:'/work/empty',ids:[]}
+    ]))""")
+    # 首次加载就挂起恢复请求，列表返回后用户已经可以选项目。
+    p.evaluate("sessionStorage.setItem('holdRestore','true')")
+    p.reload()
+    p.wait_for_function("!!window.restoreOld")
+    choose_project('空项目')
+    expect(draft()).to_be_focused()
+    p.keyboard.type('new project')
+    p.evaluate("restoreOld()")
+    p.wait_for_timeout(250)
+    header('空项目 / 新对话')
+    expect(draft()).to_have_value('new project')
+    assert 'c0' not in calls('load')
+    return '启动时旧会话恢复请求晚到，空项目保留输入焦点和草稿，未加载旧对话'
+
+
+@case('W53')
+def all_empty():
+    # 所有历史均为空，含未归类；模型预检迟到不能在新项目打开选择框。
+    p.evaluate("sessionStorage.setItem('emptyHistory','true')")
+    project_set(dict(id='a',name='年报',path='/work/year',ids=[]))
+    expect(l('.history-empty')).to_have_text('暂无历史对话')
+    choose_project('年报')
+    p.evaluate("""()=>{
+        electronAPI.conversations.createPrecheck=()=>new Promise(resolve=>{
+            window.resolveCheck=()=>resolve({needsProfileSelection:true,profiles:[]})
+        })
+    }""")
+    draft().fill('年报草稿')
+    button('发送').click()
+    p.wait_for_function("!!window.resolveCheck")
+    choose_project('未归类')
+    expect(l('.history-empty')).to_have_text('暂无历史对话')
+    header('新对话')
+    expect(draft()).to_have_value('')
+    p.evaluate('resolveCheck()')
+    p.wait_for_timeout(250)
+    expect(l('.ant-drawer:visible,.ant-modal:visible,.ant-message-notice')).to_have_count(0)
+    draft().fill('未归类的草稿')
+    choose_project('年报')
+    expect(draft()).to_have_value('年报草稿')
+    assert not calls('created') and not calls('send')
+    return '历史全空、未归类为空时直接到输入页，过期模型预检不弹出设置、不发送、不创建'
+
+
+@case('W54')
+def late_readiness():
+    project_set(dict(id='a',name='年报',path='/work/year',ids=['c1','c3']),
+                dict(id='b',name='投标',path='/work/bid',ids=[]))
+    p.evaluate("setRunning('c3',false,new Date().toISOString())")
+    choose_project('年报')
+    expect(l('.timeline-scroll')).to_contain_text('原稿.docx')
+    expect(l('.model-switch')).to_contain_text('通用方案')
+    p.evaluate("""()=>{
+        const read=electronAPI.config.getConversationReadiness
+        electronAPI.config.getConversationReadiness=params=>{
+            if(params?.conversationId!=='c3')return read(params)
+            return new Promise(resolve=>{window.ready=()=>resolve(read(params))})
+        }
+    }""")
+    draft().fill('年报确认')
+    button('发送').click()
+    p.wait_for_function("!!window.ready")
+    choose_project('投标')
+    draft().fill('继续写投标资料')
+    p.evaluate('ready()')
+    p.wait_for_function("calls.some(c=>c.send)")
+    sent=calls('send')[-1]
+    assert sent['message']=='年报确认' and sent['conversationId']=='c3'
+    assert sent['executionTarget']==dict(kind='local',projectDirectory='/work/year')
+    header('投标 / 新对话')
+    expect(draft()).to_have_value('继续写投标资料')
+    expect(l('.start-heading')).to_be_visible()
+    p.evaluate("finishRun('c3')")
+    choose_project('年报')
+    expect(draft()).to_have_value('')
+    return '列表顺序未变时按更新时间选中 c3；发送前检查晚到，仍投递给原对话，新草稿未被清空'
+
+
+@case('W55')
+def project_old_path():
+    project_set(dict(id='a',name='旧项目',path='',ids=['c3']),
+                dict(id='b',name='工作底稿',path='/work/notes',ids=['c5']))
+    choose_project('旧项目')
+    expect(l('.ant-modal')).to_be_visible()
+    l('.ant-modal-footer .ant-btn-default').click()
+    expect(l('.ant-modal')).to_have_count(0)
+    header('旧项目 / 项目周报格式调整')
+    expect(l('.timeline-scroll')).to_contain_text('原稿.docx')
+    draft().fill('补齐路径后发送')
+    expect(button('发送')).to_be_disabled()
+    choose_project('工作底稿')
+    header('工作底稿 / 梳理项目目录')
+    expect(l('.start-heading')).to_be_visible()
+    expect(draft()).to_have_value('')
+    draft().fill('给已有但无消息的会话发送')
+    button('发送').click()
+    p.wait_for_function("calls.some(c=>c.send)")
+    assert calls('send')[-1]['conversationId']=='c5' and not calls('created')
+    assert calls('send')[-1]['executionTarget']==dict(kind='local',projectDirectory='/work/notes')
+    return '旧项目缺目录时仍可读、禁发，已有空对话仍使用原 ID，避免重复建记录'
+
+
+@case('W56')
+def prepare_attachment_while_switching():
+    project_set(dict(id='a',name='年报',path='/work/year',ids=['c1']),
+                dict(id='b',name='投标',path='/work/bid',ids=['c3']))
+    choose_project('年报')
+    expect(l('.timeline-scroll')).to_contain_text('检查格式与标题层级')
+    p.evaluate("""()=>{
+        const read=Blob.prototype.arrayBuffer
+        Blob.prototype.arrayBuffer=function(){
+            Blob.prototype.arrayBuffer=read
+            return new Promise(resolve=>{window.releaseFile=()=>resolve(read.call(this))})
+        }
+    }""")
+    transfer_files('paste',['说明.txt'])
+    p.wait_for_function('!!window.releaseFile')
+    choose_project('投标')
+    draft().fill('新项目')
+    p.evaluate('releaseFile()')
+    expect(text('会话已切换，附件未添加')).to_be_visible()
+    expect(l('.compose-box .file-chip')).to_have_count(0)
+    expect(l('.timeline-scroll .file-chip')).to_have_count(4)
+    expect(draft()).to_have_value('新项目')
+    assert not calls('uploaded') and not calls('created')
+    return '粘贴后文件类型识别期间切项目，未把上个项目的文件上传到新对话'
+
+
+@case('W57')
+def background_task_clock():
+    # 任务开始、结束均早于第一次查看。冻结浏览器读数，避免断言依赖运行速度。
+    p.evaluate("""()=>{
+        const now=Date.now()
+        Date.now=()=>now
+        window.clockAt=seconds=>new Date(now+seconds*1000).toISOString()
+        testSignal('running','running','整理材料',{createdAt:clockAt(-123)})
+        testSignal('done','completed','校对合同',{createdAt:clockAt(-300),finishedAt:clockAt(-210)})
+    }""")
+    select_chat(2)
+    panel('任务')
+    def check(name,duration):
+        for selector in ['.chat-delegate-card','.task-row']:
+            expect(l(selector).filter(has_text=name).locator('.task-time')).to_have_text('执行了'+duration)
+    check('整理材料','2分3秒')
+    check('校对合同','1分30秒')
+    p.evaluate("testSignal('running','completed','整理材料',{finishedAt:clockAt(-3)})")
+    check('整理材料','2分0秒')
+    select_chat(0)
+    select_chat(2)
+    panel('任务')
+    check('整理材料','2分0秒')
+    return '任务卡与任务列表均按原始时间计时，后台完成与切回后耗时正确'
+
+
+@case('W58')
+def quote_project_path():
+    ssh=dict(host='linux.example',port=22,username='dev',directory='/srv/report')
+    p.evaluate("localStorage.setItem('delepi.execution.v1.c1',JSON.stringify(['a','linux.example',22,'dev','/srv/report']))")
+    project_set(dict(id='a',name='年报',path='',ssh=ssh,ids=['c1']))
+    choose_project('年报')
+    paths=[]
+    for label,path in [('引用项目目录','/srv/report'),('引用目录 src','/srv/report/src'),('引用文件 README.md','/srv/report/README.md')]:
+        action=l('.remote-panel').get_by_role('button',name=label,exact=True)
+        action.locator('..').hover()
+        expect(action.locator('.anticon-plus')).to_have_count(0)
+        expect(action.locator('svg[aria-hidden=true]')).to_be_visible()
+        action.click()
+        paths.append(path)
+        expect(draft()).to_have_value('\n'.join(paths))
+    l('.remote-file').filter(has_text='README.md').hover()
+    l('.workspace-sidebar').screenshot(path=root/'path-quote.png')
+    return '根目录、子目录和文件共用引号图标，依次将三条路径写入草稿'
+
+
+@case('W59')
+def preview_draft():
+    project_set(dict(id='a',name='年报',path='/work',ids=['c1']))
+    p.evaluate("""() => {
+        electronAPI.projectFiles.list=async f=>({directory:f.path,
+          entries:['报告.md','首页.HTML','预算.json'].map(name=>({name,type:'file'}))})
+        window.edited={'/work/首页.HTML':{text:'<style>h1{color:#1258bc}</style><h1>年度报告</h1><script>document.body.remove()</script>'}}
+    }""")
+    choose_project('年报')
+    files=l('.remote-list')
+    menu=l('.ant-dropdown-menu-item:visible')
+    files.get_by_text('预算.json').click(button='right')
+    expect(menu.filter(has_text='版本记录')).to_be_visible()
+    expect(menu.filter(has_text='预览')).to_have_count(0)
+    l('.remote-root').click()
+    files.get_by_text('报告.md').click(button='right')
+    menu.filter(has_text='预览').click()
+    frame=p.frame_locator('iframe[title="文件预览"]:visible')
+    expect(frame.locator('h1')).to_have_text('本月计划')
+    button('返回编辑').click()
+    code=l('.cm-content:visible')
+    code.press('Control+End')
+    p.keyboard.insert_text('\n\n## 收支明细\n\n| 项目 | 金额 |\n|---|---:|\n| 差旅 | 1,200 |\n\n> 金额单位为元')
+    files.get_by_text('首页.HTML').click()
+    l('.editor-tab .editor-preview-toggle').click()
+    expect(frame.locator('h1')).to_have_css('color','rgb(18, 88, 188)')
+    expect(frame.locator('script')).to_have_count(0)
+    expect(l('iframe[title="文件预览"]:visible')).to_have_attribute('sandbox','')
+    p.get_by_role('tab',name='报告.md').click(button='right')
+    menu.filter(has_text='预览').click()
+    expect(frame.locator('td').last).to_have_text('1,200')
+    expect(l('.editor-tab[data-dirty=true]')).to_have_count(1)
+    shot('markdown-preview')
+    files.get_by_text('报告.md').click()
+    code.press('Control+z')
+    expect(code).not_to_contain_text('收支明细')
+    p.get_by_role('tab',name='首页.HTML').click()
+    expect(frame.locator('h1')).to_have_text('年度报告')
+    assert len(calls('readText'))==2 and not calls('savedText')
+    return '单文件与多标签预览，草稿与撤销保留，HTML 样式与脚本隔离，普通文件不显示入口'
+
+
+@case('W60')
+def preview_remote():
+    ssh=dict(host='linux.example',port=22,username='dev',directory='/srv/report')
+    project_set(dict(id='a',name='远端报告',path='',ssh=ssh,ids=['c1']))
+    choose_project('远端报告')
+    button('README.md的文件操作').click()
+    l('.ant-dropdown-menu-item:visible').filter(has_text='预览').click()
+    expect(p.frame_locator('iframe[title="文件预览"]').locator('h1')).to_have_text('本月计划')
+    button('返回编辑').click()
+    expect(l('.cm-content')).to_contain_text('# 本月计划')
+    assert [f['kind'] for f in calls('readText')]==['ssh']
+    return '远端文件从更多菜单直接预览，返回源码无重复读取'
+
+
 if __name__ == '__main__':
     blobs = {'月报.xlsx':workbook(), '原稿.docx':docx(), '预览.pdf':pdf(), 'test.py':b'print("before")\n'}
     setup = (base / 'workspace-fixture.js').read_text(encoding='utf-8') + '\nwindow.blobs=' + json.dumps({
@@ -2108,7 +2352,7 @@ if __name__ == '__main__':
             l=p.locator
             p.on('pageerror',lambda e:errors.append(str(e)[:140]))
             p.route('http**/*',lambda r:r.abort())
-            p.add_init_script(setup)
+            p.add_init_script('if (window === window.top) {\n' + setup + '\n}')
             try:
                 p.goto(ui.as_uri())
                 draft().wait_for()

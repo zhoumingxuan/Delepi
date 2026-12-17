@@ -164,10 +164,9 @@ export function useExecutorTaskRecords(options: {
           status: result.status,
           latestSeq: result.latestSeq,
           entries: merged,
-          createdAt: existing?.createdAt ?? new Date().toISOString(),
-          ...(result.status === 'running'
-            ? {}
-            : { finishedAt: existing?.finishedAt ?? new Date().toISOString() }),
+          // 后台任务可能在切回对话时才首次拉取，计时以主进程的任务记录为准。
+          createdAt: result.createdAt,
+          finishedAt: result.finishedAt,
           hasRecords: true,
         };
         return { ...prev, [delegateCallId]: nextView };

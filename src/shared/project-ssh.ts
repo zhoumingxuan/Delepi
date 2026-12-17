@@ -20,13 +20,15 @@ export function sshTarget(value: unknown): SshTarget | undefined {
   return { host: server, port, username: user };
 }
 
+const remoteHome = '~/';
+
 export function projectSsh(value: unknown): ProjectSsh | undefined {
   const target = sshTarget(value);
   const dir = (value as Partial<ProjectSsh> | null)?.directory;
   if (!target || typeof dir !== 'string' || /[\r\n\0]/.test(dir)) return;
   const directory = dir.trim();
   if (directory && !/^(?:\/|~(?:\/|$))/.test(directory)) return;
-  return { ...target, directory };
+  return { ...target, directory: directory || remoteHome };
 }
 
 export const sshStatus = {
@@ -53,7 +55,7 @@ export function isAbsoluteDirectory(path: string, remote = false) {
 }
 
 export function projectDirectory(target?: ExecutionTarget) {
-  return target?.kind === 'ssh' ? target.ssh.directory || '~' : target?.projectDirectory;
+  return target?.kind === 'ssh' ? target.ssh.directory || remoteHome : target?.projectDirectory;
 }
 
 export function snapshotTarget(input: unknown): ExecutionTarget {
