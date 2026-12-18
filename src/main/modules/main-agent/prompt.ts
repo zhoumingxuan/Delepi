@@ -304,7 +304,7 @@ export function buildMainSystemPrompt(target: ExecutionTarget = localTarget, con
     .map(record => toMemoryDisplayItem(record, conversationId));
   const activeMemorySection = activeMemories.length
     ? `
-# 活跃的记忆（**可自主决策，是否需要【深度回忆】**）
+# 活跃的记忆（**注意区分不同【项目】和不同【会话】的【记忆】；是否需要【深度回忆】可自主决策**）
 \`\`\`json
 ${JSON.stringify(activeMemories)}
 \`\`\`
