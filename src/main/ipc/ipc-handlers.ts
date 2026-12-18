@@ -14,6 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { IPC_CHAT, IPC_CONFIG, IPC_CONV, IPC_EXECUTOR, IPC_FILE, IPC_SSH, IPC_PROJECT_FILES, IPC_PYTHON, IPC_DIALOG, IPC_SKILLS, IPC_TEAM, IPC_MEMORY, IPC_LOG, IPC_WATCH, IPC_UPDATE } from '@shared/ipc-channels';
 import { GET_LAST_ACTIVE_CONVERSATION } from '@shared/last-active-conversation';
+import { registerScreenLock } from '../modules/screen-lock';
 import type {
   ChatSendFileInput,
   ChatSendParams,
@@ -90,10 +91,12 @@ import {
 } from '../modules/config/conversation-model-profile';
 import { pythonManager, type SystemPythonInfo } from '../modules/python';
 import { snapshotTarget } from '../../shared/project-ssh';
-import { checkProjectSsh } from '../modules/ssh/client';
+import { checkProjectSsh, selectProjectSsh } from '../modules/ssh/client';
+import { refreshRemote } from '../modules/ssh/directory';
 import { list, readText, saveText } from '../modules/project-files/text';
 import { changes, versions } from '../modules/project-files/versions';
 import { modify } from '../modules/project-files/tree';
+import { saveAs } from '../modules/project-files/save-as';
 import { checkRoot } from '../modules/project-files/root';
 import { officeCopies, preview } from '../modules/project-files/office';
 
@@ -409,6 +412,7 @@ let eventBusCleanups: (() => void)[] = [];
 let updateIpcDispose: (() => void) | null = null;
 
 export function registerIpcHandlers(mainWindow: BrowserWindow): void {
+  registerScreenLock(mainWindow);
 // 精确清理上次注册的 EventBus 监听器
   for (const cleanup of eventBusCleanups) {
     cleanup();
@@ -2301,6 +2305,19 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     if (event.senderFrame !== mainWindow.webContents.mainFrame) return 'failed';
     return checkProjectSsh(target);
   });
+  const selectSsh = (event: Electron.IpcMainEvent, target: unknown) => {
+    if (event.senderFrame === mainWindow.webContents.mainFrame) selectProjectSsh(target);
+  };
+  ipcMain.on(IPC_SSH.SELECT_PROJECT, selectSsh);
+  const releaseSsh = () => selectProjectSsh();
+  mainWindow.webContents.on('did-start-navigation', event => {
+    if (event.isMainFrame && !event.isSameDocument) releaseSsh();
+  });
+  mainWindow.webContents.on('render-process-gone', releaseSsh);
+  mainWindow.webContents.once('destroyed', () => {
+    ipcMain.off(IPC_SSH.SELECT_PROJECT, selectSsh);
+    releaseSsh();
+  });
 
   const { createCopy, saveCopy } = officeCopies(async (name, extension) => {
     const result = await dialog.showSaveDialog(mainWindow, {
@@ -2315,10 +2332,15 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     });
   }
   handleFile(IPC_PROJECT_FILES.LIST, list);
+  handleFile(IPC_PROJECT_FILES.REFRESH_REMOTE, refreshRemote);
   handleFile(IPC_PROJECT_FILES.CHECK_ROOT, checkRoot);
   handleFile(IPC_PROJECT_FILES.VERSIONS, versions);
   handleFile(IPC_PROJECT_FILES.CHANGES, changes);
   handleFile(IPC_PROJECT_FILES.MODIFY, modify);
+  handleFile(IPC_PROJECT_FILES.SAVE_AS, saveAs(async defaultPath => {
+    const result = await dialog.showSaveDialog(mainWindow, { title: '另存为', defaultPath });
+    return result.canceled ? undefined : result.filePath;
+  }));
   handleFile(IPC_PROJECT_FILES.READ, readText);
   handleFile(IPC_PROJECT_FILES.SAVE, saveText);
   handleFile(IPC_PROJECT_FILES.PREVIEW, preview);

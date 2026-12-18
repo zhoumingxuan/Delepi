@@ -15,6 +15,7 @@ const { outputFiles } = await build({
       export { runDelegatedTask, writeTaskLog, authoritativeBriefRead, authoritativeBriefWrite } from './executor-agent';
       export { getExecutorOpenAITools, executeToolCall } from '../../tools/executor-registry';
       export { mcpInventory } from '../../tools/role-mcp';
+      export { readTools, missingFile } from '../../../shared/role-tools';
       export { buildExecutorSystemPrompt } from './executor-system-prompt';
       export { deliverBriefDiff } from './brief-diff';
       export { buildMainSystemPrompt, buildMainTools, MAIN_TOOLS } from '../main-agent/prompt';
@@ -50,7 +51,10 @@ const { outputFiles } = await build({
         export const initAdapterWithFallback = async () => ({adapter:fixture.adapter, protocol:'cc'});
         export const warnCodingPlanMismatch = () => {};
         export const toolsForExecutor = () => fixture.roleTools ?? [];
-        export const runRoleScript = async (_script, argv) => ({ returncode: 0, stdout: JSON.stringify(argv), stderr: '' });
+        export const runRoleScript = async (script, argv) => {
+          fixture.lastScript = script;
+          return { returncode: 0, stdout: JSON.stringify(argv), stderr: '' };
+        };
         export const getTeamMemberByNickname = nickname => nickname === '小林' ? {nickname,skillTags:[],profession:'审校'} : null;
         export function unused() { throw new Error('unexpected dependency'); }
         function localTool(input,context) {
@@ -65,7 +69,7 @@ const { outputFiles } = await build({
   }],
 });
 const {
-  getExecutorOpenAITools, executeToolCall, mcpInventory, buildExecutorSystemPrompt, deliverBriefDiff, authoritativeBriefRead, authoritativeBriefWrite,
+  getExecutorOpenAITools, executeToolCall, mcpInventory, readTools, missingFile, buildExecutorSystemPrompt, deliverBriefDiff, authoritativeBriefRead, authoritativeBriefWrite,
   fixture, snapshotTarget, buildMainSystemPrompt, buildMainTools, MAIN_TOOLS, runDelegatedTask, writeTaskLog, readTaskLogBlock, TASK_LOG_FILENAME,
   decideExecutorContextCompression: decide, createExecutorContextCompressionRunner: createRunner,
 } = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
@@ -88,6 +92,28 @@ test('角色 MCP 仅完整工具可见，清单不携带协议和脚本', async 
   const call = JSON.stringify({ operation:'发起调用', tool_name:'count', args:'--text "年度 报告"' });
   const { result } = await executeToolCall('mcp',call,'c',context);
   assert.deepEqual(JSON.parse(result.data.stdout), ['--text', '年度 报告']);
+});
+test('角色 MCP 同包多接口按名称分发，草稿不影响完整接口', async () => {
+  const files = {
+    yaml: '- name: alpha\n  applicable_conditions: 甲\n- name: beta\n  applicable_conditions: 乙',
+    json: JSON.stringify({ beta: { script: 'b.py' }, alpha: { script: 'a.py', parameters: { n: { type: 'integer' } } } }),
+    scripts: { 'a.py': 'print(1)', 'b.py': 'print(2)' },
+  };
+  const roleTools = readTools(files);
+  assert.deepEqual(roleTools.map(tool => tool.name), ['alpha', 'beta']);
+  for (const [tool_name, script, args] of [['alpha','a.py','--n 3'], ['beta','b.py',undefined]]) {
+    const invoke = async (operation, args) => (await executeToolCall('mcp',
+      JSON.stringify({operation, tool_name, args}), 'id', {roleTools})).result;
+    assert.deepEqual((await invoke('查询协议')).data, JSON.parse(files.json)[tool_name]);
+    assert.ok((await invoke('发起调用',args)).success);
+    assert.equal(path.basename(fixture.lastScript),script);
+  }
+  const partial = readTools({...files, scripts:{'b.py':'print(2)'}});
+  assert.deepEqual(partial.filter(item => !missingFile(item)).map(item => item.name), ['beta']);
+  assert.ok(readTools({...files,json:''}).every(missingFile));
+  assert.throws(() => readTools({...files,yaml:files.yaml.replace('beta','alpha')}),/重复/);
+  assert.throws(() => readTools({...files,json:files.json.replace('beta','unknown')}),/unknown/);
+  assert.equal(readTools({...files,yaml:'name: alpha\napplicable_conditions: 甲',json:'{"script":"a.py"}'})[0].protocol.script,'a.py');
 });
 test('本机环境信息紧跟执行者角色定义，仅远端另列目标环境', () => {
   for (const executionTarget of [{kind:'local'}, {kind:'ssh',ssh:{host:'build.example',username:'dev',port:22,directory:'/repo'}}]) {

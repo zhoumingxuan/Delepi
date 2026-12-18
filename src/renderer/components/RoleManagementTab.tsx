@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { App, Button, Dropdown, Flex, Input, Modal, Select, Spin } from 'antd';
 import { MoreOutlined, PlusOutlined, ToolOutlined } from '@ant-design/icons';
-import { missingFile, readTool, type RoleAction, type RoleView, type ToolFiles } from '@shared/role-tools';
+import { missingFile, readTools, type RoleAction, type RoleView, type ToolFiles } from '@shared/role-tools';
 import { ToolPackageEditor } from './ToolPackageEditor';
 import '../styles/role-tools.css';
 
@@ -35,10 +35,11 @@ export function RoleManagementTab({ active }: { active: boolean }) {
     if (active) void update({ action: 'tools', id: current.current });
   }, [active]);
 
-  function confirmDelete(name?: string) {
+  function confirmDelete(name?: string, count = 1) {
     if (!role) return;
     modal.confirm({
-      title: name ? '移除工具「' + name + '」？' : '删除角色「' + role.name + '」？',
+      title: count > 1 ? '移除「' + name + '」等 ' + count + ' 个接口？' :
+        name ? '移除工具「' + name + '」？' : '删除角色「' + role.name + '」？',
       content: name ? '该角色的成员将在下次任务中失去此工具。' : '该角色的工具与草稿也会删除。',
       okText: name ? '移除' : '删除', cancelText: '取消', okButtonProps: { danger: true },
       onOk: () => update(name ? { action: 'deleteTool', id: role.id, name } : { action: 'deleteRole', id: role.id }),
@@ -71,20 +72,23 @@ export function RoleManagementTab({ active }: { active: boolean }) {
             <strong>MCP 工具</strong>{add}
           </Flex>
           {view.tools.map(files => {
-            const tool = readTool(files);
-            const missing = missingFile(tool);
-            return <div className="role-tool-row" key={tool.name}>
+            const tools = readTools(files);
+            const { name } = tools[0];
+            return <div className="role-tool-row" key={name}>
               <div>
-                <strong>{tool.name}</strong>
-                {missing && <span className="role-draft">草稿 · {missing}</span>}
-                <p>{tool.conditions}</p>
+                {tools.map(tool => <section key={tool.name}>
+                  <strong>{tool.name}</strong>
+                  {missingFile(tool) && <span className="role-draft">草稿 · {missingFile(tool)}</span>}
+                  <p>{tool.conditions}</p>
+                </section>)}
               </div>
-              <Button size="small" type="link" onClick={() => edit({ original: tool.name, files })}>
-                {missing ? '补齐' : '编辑'}
+              <Button size="small" type="link" onClick={() => edit({ original: name, files })}>
+                {tools.some(missingFile) ? '补齐' : '编辑'}
               </Button>
               <Dropdown trigger={['click']} menu={{
-                items: [{ key: 'remove', label: '移除工具', danger: true }], onClick: () => confirmDelete(tool.name),
-              }}><Button size="small" type="text" aria-label={tool.name + '的操作'} icon={<MoreOutlined />} /></Dropdown>
+                items: [{ key: 'remove', label: tools.length > 1 ? '移除工具包' : '移除工具', danger: true }],
+                onClick: () => confirmDelete(name, tools.length),
+              }}><Button size="small" type="text" aria-label={name + '的操作'} icon={<MoreOutlined />} /></Dropdown>
             </div>;
           })}
         </> : <div className="role-empty">
@@ -106,7 +110,7 @@ export function RoleManagementTab({ active }: { active: boolean }) {
         onClose={() => edit(undefined)} onSave={async files => {
           if (await update({ action: 'saveTool', id: role.id, original: editing.original, files })) {
             edit(undefined);
-            message.success(missingFile(readTool(files)) ? '已保存草稿' : '已保存，下次委派生效');
+            message.success(readTools(files).every(missingFile) ? '已保存草稿' : '已保存，下次委派生效');
           }
         }} />}
     </div>

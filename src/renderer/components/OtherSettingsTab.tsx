@@ -36,6 +36,7 @@ import { QuestionCircleOutlined } from '@ant-design/icons';
 import { UPDATE_BASE_URL_SOURCE_DEFAULT } from '@shared/update-constants';
 import { useSettings } from '../hooks/useSettings';
 import { useUpdateState } from '../hooks/useUpdateState';
+import { ScreenLockSettings } from './ScreenLock';
 
 const { Title, Text, Paragraph } = Typography;
 
@@ -781,6 +782,8 @@ export function OtherSettingsTab() {
 
       <Divider style={{ margin: '8px 0 16px' }} />
 
+      <ScreenLockSettings />
+      <Divider style={{ margin: '8px 0 16px' }} />
       {/* ===== 总开关（真实启停 watch:start / watch:stop） ===== */}
       <div style={fieldGap}>
         <div style={{ display: 'flex', alignItems: 'center', gap: token.paddingSM }}>

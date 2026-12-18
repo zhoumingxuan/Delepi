@@ -45,19 +45,42 @@ window.testSignal=(id,status='running',name='模块'+id,timing={})=>{
   window.signal({conversationId:'c2',delegateCallId:id,latestSeq:r.latestSeq,status:r.status})
 }
 window.electronAPI={
+ screenLock:{
+  request:async input=>{
+   const enabled=()=>sessionStorage.hasOwnProperty('passcode')
+   const state=()=>({enabled:enabled(),locked:sessionStorage.locked==='1'})
+   if(input.action==='configure'){
+    if(enabled() && sessionStorage.passcode!==input.current)return {error:'原口令不正确'}
+    if(input.next===null) sessionStorage.removeItem('passcode')
+    else sessionStorage.passcode=input.next
+   }
+   if(input.action==='unlock'){
+    if(sessionStorage.passcode!==input.password)return {error:'口令不正确，请重试'}
+    sessionStorage.removeItem('locked')
+   }
+   return state()
+  },
+  onChange:listener=>{
+   window.lockForTest=()=>{
+    if(sessionStorage.passcode){ sessionStorage.locked='1'; listener({enabled:true,locked:true}) }
+   }
+   return ()=>{delete window.lockForTest}
+  },
+ },
  ssh:{check: async target=>{
    events.push({ssh: structuredClone(target)})
    if(window.pauseSsh) return new Promise(resolve=>{window.finishSsh=resolve})
    return window.sshResult || 'connected'
  }},
  projectFiles:{
+  saveAs:async file=>{events.push({saveAs:structuredClone(file)});return window.saveAsResult??null},
   checkRoot:async target=>{
     events.push({rootCheck:structuredClone(target)})
     return window.rootProblem?{error:window.rootProblem}:null
   },
   changes:async target=>{
     events.push({changes:target})
-    return {files:[{relative:'预算.json',status:'M'},{relative:'资料/说明.md',status:'A'},{relative:'旧版.txt',status:'D'}]}
+    return {last:'abcd001',files:[{relative:'预算.json',status:'M'},{relative:'资料/说明.md',status:'A'},{relative:'旧版.txt',status:'D'}]}
   },
   versions:async request=>{
     events.push({versions:request})
@@ -65,7 +88,7 @@ window.electronAPI={
     const file=request.relative
     const history=[{id:'abcd001',time:Date.now(),message:'核对金额'},{id:'abcd000',time:Date.now()-3600000,message:'初稿'}]
     const view={history,ref:request.ref||history[0].id,version:'v1',last:'abcd001',changed:true}
-    if(request.action==='save')return {...view,changed:false,notice:'已提交至本机仓库'}
+    if(request.action==='save'||request.action==='saveBatch')return {...view,changed:false,notice:'已提交至本机仓库'}
     if(file.endsWith('.docx'))return {...view,notice:'已修改Word 文档，暂不支持内容对比'}
     return {...view,patch:'--- a/'+file+'\n+++ b/'+file+'\n@@ -1,1 +1,1 @@\n-'+(request.ref?'初稿':'上次内容')+'\n+'+file+' 当前内容\n'}
   },

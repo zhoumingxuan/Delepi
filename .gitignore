@@ -19,6 +19,7 @@ scripts/.build/
 scripts/release-win10.cjs
 
 # Database
+/.lock
 data/*.db
 data/*.db-wal
 data/*.db-shm

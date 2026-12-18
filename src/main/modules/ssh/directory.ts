@@ -3,7 +3,7 @@ import type { SFTPWrapper } from 'ssh2';
 import { posix } from 'node:path';
 import { promisify } from 'node:util';
 import { projectSsh } from '../../../shared/project-ssh';
-import type { DirectoryEntry, DirectoryListing } from '../../../shared/project-files';
+import type { DirectoryEntry, DirectoryListing, ProjectFiles } from '../../../shared/project-files';
 import { remotePath, SshError, withProjectSftp } from './client';
 
 const validName = (name: string) => !!name && name !== '.' && name !== '..' && !/[/\0\r\n]/.test(name);
@@ -31,16 +31,42 @@ export async function withProjectPath<T>(
   }
 }
 
-// 目录树一次只读一层，不进入符号链接，不走模型工具的输出截断。
+async function readDirectory(sftp: SFTPWrapper, directory: string, mtime?: number) {
+  const rows = await promisify(sftp.readdir.bind(sftp))(directory);
+  const entries: DirectoryEntry[] = [];
+  for (const { filename: name, attrs } of rows) {
+    if (!validName(name)) continue;
+    entries.push({ name, type: attrs.isDirectory() ? 'directory' : attrs.isSymbolicLink() ? 'link' : 'file' });
+  }
+  entries.sort(compareEntries);
+  return { directory, entries, mtime };
+}
+
 export function listProjectDirectory(input: unknown, relative: unknown): Promise<DirectoryListing> {
-  return withProjectPath(input, relative, '无法读取目录，请检查路径或权限', async (sftp, directory) => {
-    const rows = await promisify(sftp.readdir.bind(sftp))(directory);
-    const entries: DirectoryEntry[] = [];
-    for (const { filename: name, attrs } of rows) {
-      if (!validName(name)) continue;
-      entries.push({ name, type: attrs.isDirectory() ? 'directory' : attrs.isSymbolicLink() ? 'link' : 'file' });
-    }
-    entries.sort(compareEntries);
-    return { directory, entries };
+  return withProjectPath(input, relative, '无法读取目录，请检查路径或权限', async (sftp, path) => {
+    const attrs = await promisify(sftp.stat.bind(sftp))(path).catch(() => undefined);
+    return readDirectory(sftp, path, attrs?.mtime);
   });
 }
+
+// 一轮共用一个 SFTP 通道，只检查展开的目录，未变化时不传文件列表。
+export const refreshRemote: ProjectFiles['refreshRemote'] = (target, folders) =>
+  withProjectPath(target, '', '暂时无法刷新目录', async (sftp, root) => {
+    const realpath = promisify(sftp.realpath.bind(sftp));
+    const stat = promisify(sftp.stat.bind(sftp));
+    const updates: { relative: string; listing: DirectoryListing }[] = [];
+    for (const { relative, mtime } of folders) {
+      if (typeof relative !== 'string' || (relative && !relative.split('/').every(validName))) continue;
+      const path = posix.join(root, relative);
+      try {
+        if (relative && await realpath(path) !== path) continue;
+        const attrs = await stat(path);
+        if (mtime !== undefined && attrs.mtime === mtime) continue;
+        updates.push({ relative, listing: await readDirectory(sftp, path, attrs.mtime) });
+      } catch (error) {
+        if (!relative) throw error;
+        // 子目录可能刚被移走，父目录的结果会移除对应节点。
+      }
+    }
+    return updates;
+  });

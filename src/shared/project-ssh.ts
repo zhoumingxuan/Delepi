@@ -45,7 +45,7 @@ export const sshStatus = {
 export type SshStatus = keyof typeof sshStatus;
 
 
-export type ExecutionTarget = { kind: 'local'; projectDirectory?: string } | { kind: 'ssh'; projectId: string; ssh: ProjectSsh };
+export type ExecutionTarget = { kind: 'local'; projectId?: string; projectDirectory?: string } | { kind: 'ssh'; projectId: string; ssh: ProjectSsh };
 export const localTarget = { kind: 'local' } as const;
 
 export function isAbsoluteDirectory(path: string, remote = false) {
@@ -66,7 +66,8 @@ export function snapshotTarget(input: unknown): ExecutionTarget {
     if (typeof obj.projectDirectory !== 'string' || !isAbsoluteDirectory(obj.projectDirectory)) {
       throw new Error('请填写本机项目目录的绝对路径');
     }
-    return Object.freeze({ kind: 'local', projectDirectory: obj.projectDirectory });
+    const projectId = typeof obj.projectId === 'string' && /^[\w-]{1,128}$/.test(obj.projectId) ? obj.projectId : undefined;
+    return Object.freeze({ kind: 'local', projectId, projectDirectory: obj.projectDirectory });
   }
   if (obj?.kind === 'ssh' && typeof obj.projectId === 'string' && /^[\w-]{1,128}$/.test(obj.projectId)) {
     const ssh = projectSsh(obj.ssh);
@@ -104,13 +105,14 @@ export function buildTargetEnvironmentBlock(target?: ExecutionTarget) {
 `;
 }
 
-export function buildProjectDirectoryBlock(target?: ExecutionTarget) {
+export function buildProjectInfoBlock(target?: ExecutionTarget) {
   const directory = projectDirectory(target);
   if (!directory) return '';
   return `
-# 项目主目录
+# 项目信息
 \`\`\`
-${directory}
+- 项目ID：${target?.projectId ?? ''}
+- 项目主目录：${directory}
 \`\`\`
 `;
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Drawer, Input, Select, Spin } from 'antd';
+import { Alert, App, Button, Checkbox, Drawer, Input, Modal, Select, Spin } from 'antd';
 import { BranchesOutlined, FileOutlined, ReloadOutlined, RightOutlined, SearchOutlined } from '@ant-design/icons';
 import type { ChangeList, FileError, VersionRequest, VersionSource, VersionView } from '@shared/project-files';
 import { usePaneSide } from './DockLayout';
@@ -20,12 +20,67 @@ export function VersionButton({ source, disabled, className }: {
 
 const statusLabels = { A: '新增', D: '删除', M: '修改' };
 
+function BatchCommit({ target, list, close, onSaved }: {
+  target: VersionSource['target']; list: ChangeList; close: () => void; onSaved: () => void;
+}) {
+  const { message } = App.useApp();
+  const [checked, setChecked] = useState(new Set<string>());
+  const [summary, setSummary] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const available = list.files.filter(file => !file.staged);
+  const all = available.length > 0 && checked.size === available.length;
+  async function submit() {
+    if (busy || !checked.size) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await window.electronAPI.projectFiles.versions({
+        action: 'saveBatch', target, last: list.last, message: summary,
+        files: available.filter(file => checked.has(file.relative)),
+      });
+      if (!result || 'error' in result) return setError(result?.error || '提交失败');
+      message.success(`已将 ${checked.size} 个文件提交到本机仓库`);
+      onSaved();
+    } catch { setError('无法提交，请刷新后重试'); }
+    finally { setBusy(false); }
+  }
+  return <Modal open centered title="批量提交" width={500} onCancel={() => { if (!busy) close(); }}
+    okText={checked.size ? `提交 ${checked.size} 个文件` : '提交'} okButtonProps={{ disabled: !checked.size }}
+    onOk={submit} confirmLoading={busy} closable={!busy} keyboard={!busy} cancelButtonProps={{ disabled: busy }}>
+    <div className="batch-commit">
+      <Checkbox checked={all} indeterminate={!all && checked.size > 0} disabled={busy || !available.length}
+        onChange={e => setChecked(new Set(e.target.checked ? available.map(file => file.relative) : []))}>
+        全选（{available.length}）
+      </Checkbox>
+      <div className="batch-files">
+        {list.files.map(({ relative, status, staged }) =>
+          <Checkbox key={relative} disabled={busy || staged} checked={checked.has(relative)}
+            onChange={e => {
+              const next = new Set(checked);
+              if (e.target.checked) next.add(relative);
+              else next.delete(relative);
+              setChecked(next);
+            }}>
+            <span>{relative}</span>
+            {staged ? <small>已暂存</small> : <b data-kind={status} title={statusLabels[status]}>{status}</b>}
+          </Checkbox>)}
+      </div>
+      <Input aria-label="批量提交说明" placeholder="提交说明（选填）" value={summary} maxLength={120}
+        disabled={busy} onChange={e => setSummary(e.target.value)} />
+      {typeof target !== 'string' && <small>提交到本机版本库，远端文件保持不变。</small>}
+      {error && <Alert type="error" title={error} />}
+    </div>
+  </Modal>;
+}
+
 export function ProjectChanges({ target, revision, selected, select }: {
   target: VersionSource['target']; revision: number; selected: string; select: (file: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [data, setData] = useState<ChangeList | FileError>();
   const [filter, setFilter] = useState('');
+  const [batch, setBatch] = useState<ChangeList>();
   const [refresh, reload] = useState(0);
   useEffect(() => {
     if (!open) return;
@@ -39,11 +94,17 @@ export function ProjectChanges({ target, revision, selected, select }: {
   const list = data && 'files' in data ? data : undefined;
   const rows = list?.files.filter(f => f.relative.toLowerCase().includes(filter.toLowerCase())) ?? [];
   return <div className="project-changes" data-open={open}>
-    <button className="changes-heading" aria-expanded={open} aria-label={open ? '收起更改' : '查看更改'}
-      title="Git 更改" onClick={() => { setOpen(!open); select(''); }}>
-      <RightOutlined rotate={open ? 90 : 0} /><BranchesOutlined />更改
-      {open && <span>{list?.files.length}</span>}
-    </button>
+    <div className="changes-toolbar">
+      <button className="changes-heading" aria-expanded={open} aria-label={open ? '收起更改' : '查看更改'}
+        title="Git 更改" onClick={() => { setOpen(!open); select(''); }}>
+        <RightOutlined rotate={open ? 90 : 0} /><BranchesOutlined />更改
+        {open && <span>{list?.files.length}</span>}
+      </button>
+      {open && list && rows.length > 0 && <Button type="link" size="small" disabled={!rows.some(file => !file.staged)}
+        onClick={() => setBatch({ ...list, files: rows })}>批量提交</Button>}
+    </div>
+    {batch && <BatchCommit target={target} list={batch} close={() => setBatch(undefined)}
+      onSaved={() => { setBatch(undefined); select(''); reload(n => n + 1); }} />}
     {open && <>
     {list && (list.files.length > 8 || filter) && <Input size="small" prefix={<SearchOutlined />} allowClear
       placeholder="筛选文件" value={filter} onChange={e => setFilter(e.target.value)} />}

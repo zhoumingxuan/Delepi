@@ -1,0 +1,19 @@
+.screen-lock[open], .lock-failure {
+  display: grid; place-content: center; gap: 16px; text-align: center;
+  width: 100%; height: 100dvh; max-width: none; max-height: none;
+  margin: 0; padding: 24px; border: 0; color: #192d48;
+  background: radial-gradient(ellipse at 50% 40%, #fff 15%, #eff5fc 100%);
+}
+.screen-lock::backdrop { background: #f1f6fb; }
+.screen-lock form { width: min(320px, 85vw); }
+.screen-lock .lock-symbol {
+  padding: 14px; font-size: 28px; border-radius: 18px; color: #166ade; background: #eaf3ff;
+}
+.screen-lock h1 { margin: 18px 0 24px; font-size: 21px; font-weight: 600; }
+.screen-lock form .ant-btn { margin-top: 16px; }
+.lock-error { color: #bf352e; text-align: left; font-size: 13px; margin-top: 6px; }
+.screen-lock-settings { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+.screen-lock-settings > div { margin-right: auto; }
+.screen-lock-settings p { margin: 4px 0 0; color: #64748b; font-size: 12px; }
+.lock-fields { display: grid; gap: 12px; padding: 12px 0; }
+.lock-fields .lock-error { margin: 0; }

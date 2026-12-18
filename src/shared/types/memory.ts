@@ -20,6 +20,8 @@ export interface MemoryRelatedItem {
 /** 记忆读取视图（memory:list / memory:query 的 records 元素；不返回最近查询时间） */
 export interface MemoryRecordView {
   id: number;
+  project_id: string | null;
+  conversation_id: string | null;
   type: MemoryType;
   title: string;
   content: string;
@@ -39,15 +41,7 @@ export interface MemoryRecordInput {
 }
 
 /** 新增成功回显的记忆条目（与仓储 MemoryRecordView 同源） */
-export interface MemoryRecordItem {
-  id: number;
-  type: MemoryType;
-  title: string;
-  content: string;
-  applicable_scenes: string;
-  related_memories: MemoryRelatedItem[];
-  created_at: string;
-}
+export type MemoryRecordItem = MemoryRecordView;
 
 /** 排序方向：desc = 创建时间（录入时间）从新到旧（默认），asc = 从旧到新 */
 export type MemorySortDirection = 'desc' | 'asc';

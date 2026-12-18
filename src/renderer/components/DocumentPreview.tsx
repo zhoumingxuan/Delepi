@@ -27,17 +27,17 @@ const markdownStyles = `
 `;
 
 function previewDocument(source: string, format: PreviewFormat) {
-  // 只在离线文档中解析，移除跳转入口后交给无权限的沙箱展示。
+  // 在离线文档中解析，脚本只在独立来源的预览框内执行。
   const page = document.implementation.createHTMLDocument('');
   page.documentElement.innerHTML = format === 'markdown' ? marked.parse(source, { async: false }) : source;
-  page.querySelectorAll('script,base,meta,link,iframe,object,embed').forEach(node => node.remove());
+  page.querySelectorAll('base,meta,link,iframe,object,embed').forEach(node => node.remove());
   page.querySelectorAll('a,area').forEach(node => {
     node.removeAttribute('href');
     node.removeAttribute('xlink:href');
   });
   const policy = page.createElement('meta');
   policy.httpEquiv = 'Content-Security-Policy';
-  policy.content = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'";
+  policy.content = "default-src 'none'; script-src 'unsafe-inline' data: blob:; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'";
   page.head.prepend(policy);
   if (format === 'markdown') {
     const style = page.createElement('style');
@@ -49,7 +49,8 @@ function previewDocument(source: string, format: PreviewFormat) {
 
 export const DocumentPreview = memo(function DocumentPreview({ format, doc }: { format: PreviewFormat; doc: Text }) {
   try {
-    return <iframe title="文件预览" sandbox="" referrerPolicy="no-referrer" srcDoc={previewDocument(doc.toString(), format)} />;
+    return <iframe title="文件预览" sandbox="allow-scripts"
+      referrerPolicy="no-referrer" srcDoc={previewDocument(doc.toString(), format)} />;
   } catch {
     return <div role="alert" className="editor-error">无法预览此文件，可返回编辑查看原文。</div>;
   }

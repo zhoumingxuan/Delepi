@@ -77,34 +77,42 @@ export async function openStore(target: ProjectRoot, create = false, signal?: Ab
   }
 
   // 用独立的临时索引生成提交，只包含用户确认的文件。更新分支时同时核对原 HEAD。
-  async function save(file: string, bytes: Buffer | undefined, message: string) {
-    const name = prefix + file;
+  async function saveMany(files: string[], message: string, readFile: (file: string) => Promise<Buffer | undefined>) {
     const dir = await text('rev-parse', '--absolute-git-dir');
     const index = path.join(dir, 'delepi-' + randomUUID());
+    const paths = Buffer.from(files.join('\0') + '\0');
+    const pathspec = ['--pathspec-from-file=-', '--pathspec-file-nul'];
     const checkStaged = async () => {
-      const staged = await text('diff', '--cached', '--name-only', '--', file);
-      if (staged) throw new ProjectFileError('该文件已有暂存修改，请先在原仓库处理');
+      const staged = new Set((await git(['diff', '--cached', '--no-renames', '--name-only', '-z'])).toString().split('\0'));
+      const conflict = files.find(file => staged.has(prefix + file));
+      if (conflict) throw new ProjectFileError(conflict + ' 已有暂存修改，请先在原仓库处理');
     };
-    if (!remote) {
-      await checkStaged();
-      if (bytes && !head && !(await text('ls-files', '--others', '--exclude-standard', '--', file))) {
-        throw new ProjectFileError('该文件已被 Git 忽略');
-      }
-    }
+    if (!remote) await checkStaged();
     try {
       if (head) await git(['read-tree', head], undefined, index);
       if (!remote) {
-        await git(['add', '--', file], undefined, index);
-        const entry = (await git(['ls-files', '--stage', '-z', '--', file], undefined, index)).toString();
-        const oid = bytes && (await git(['hash-object', '--path=' + file, '--stdin'], bytes)).toString().trim();
-        if (oid ? !/^100(?:644|755) /.test(entry) || !entry.endsWith(' ' + oid + ' 0\t' + file + '\0') : !!entry) {
+        await git(['add', ...pathspec], paths, index);
+        const staged = (await git(['diff', '--cached', '--no-renames', '--name-only', '-z'], undefined, index))
+          .toString().split('\0').filter(Boolean);
+        const selected = new Set(files.map(file => prefix + file));
+        if (staged.length !== selected.size || staged.some(file => !selected.has(file))) {
           throw new ProjectFileError('文件已变化，请刷新后重新核对');
         }
-      } else if (bytes) {
-        const oid = (await git(['hash-object', '-w', '--stdin'], bytes)).toString().trim();
-        await git(['update-index', '--add', '--cacheinfo', '100644', oid, name], undefined, index);
-      } else {
-        await git(['update-index', '-z', '--index-info'], Buffer.from('0 ' + '0'.repeat(head.length) + '\t' + name + '\0'), index);
+      }
+      for (const file of files) {
+        const bytes = await readFile(file);
+        if (!remote) {
+          const entry = (await git(['ls-files', '--stage', '-z', '--', file], undefined, index)).toString();
+          const oid = bytes && (await git(['hash-object', '--path=' + file, '--stdin'], bytes)).toString().trim();
+          if (oid ? !/^100(?:644|755) /.test(entry) || !entry.endsWith(' ' + oid + ' 0\t' + file + '\0') : !!entry) {
+            throw new ProjectFileError(file + ' 文件已变化，请刷新后重新核对');
+          }
+        } else if (bytes) {
+          const oid = (await git(['hash-object', '-w', '--stdin'], bytes)).toString().trim();
+          await git(['update-index', '--add', '--cacheinfo', '100644', oid, file], undefined, index);
+        } else {
+          await git(['update-index', '-z', '--index-info'], Buffer.from('0 ' + '0'.repeat(head.length) + '\t' + file + '\0'), index);
+        }
       }
       const tree = (await git(['write-tree'], undefined, index)).toString().trim();
       if (head && tree === await text('rev-parse', 'HEAD^{tree}')) throw new ProjectFileError('内容未变，无需重复提交');
@@ -114,13 +122,15 @@ export async function openStore(target: ProjectRoot, create = false, signal?: Ab
         'commit-tree', tree, ...(head ? ['-p', head] : []), '-m', message);
       if (!remote) await checkStaged();
       await git(['update-ref', '-m', 'commit: ' + message, 'HEAD', id, head || '0'.repeat(id.length)]);
-      if (!remote) await git(['reset', '-q', id, '--', file]);
+      if (!remote) await git(['reset', '-q', id, ...pathspec], paths);
       return id;
     } finally {
       await unlink(index).catch(() => {});
     }
   }
-  return { git, text, cwd, head, history, read, save };
+  const save = (file: string, bytes: Buffer | undefined, message: string) =>
+    saveMany([file], message, async () => bytes);
+  return { git, text, cwd, head, history, read, save, saveMany };
 }
 
 export type Store = Awaited<ReturnType<typeof openStore>>;

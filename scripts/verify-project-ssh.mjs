@@ -3,7 +3,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac, randomBytes } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -16,10 +16,11 @@ const home = await mkdtemp(path.join(tmpdir(), 'delepi-sftp-'));
 const { outputFiles } = await build({
   stdin: { resolveDir: fileURLToPath(new URL('../src/main/tools/', import.meta.url)),
     contents: `
-      export {checkProjectSsh} from '../modules/ssh/client';
-      export {listProjectDirectory} from '../modules/ssh/directory';
+      export {checkProjectSsh,selectProjectSsh} from '../modules/ssh/client';
+      export {listProjectDirectory,refreshRemote} from '../modules/ssh/directory';
       export {list,readText,saveText} from '../modules/project-files/text';
       export {officeCopies,preview} from '../modules/project-files/office';
+      export {saveAs} from '../modules/project-files/save-as';
       export {versions,changes} from '../modules/project-files/versions';
       export {modify} from '../modules/project-files/tree';
       export {checkRoot} from '../modules/project-files/root';
@@ -156,6 +157,7 @@ function serve(sftp, client) {
   });
   sftp.on('CLOSE',(id,h)=>{handles.delete(h.toString());sftp.status(id,C.OK);});
 }
+let lastClient;
 const server = new Server({hostKeys:[serverKey.private]}, client => {
   client.on('error',()=>{});
   client.on('authentication',ctx=>{
@@ -167,7 +169,7 @@ const server = new Server({hostKeys:[serverKey.private]}, client => {
     }
     ctx.reject(['publickey']);
   });
-  client.on('ready',()=>{logins++;});
+  client.on('ready',()=>{logins++; lastClient=client;});
   client.on('session',accept=>{
     accept().on('sftp',(open,reject)=>{
       if(client.user==='nosftp') return reject();
@@ -211,6 +213,37 @@ test('指定端口、散列主机名、账号及目录验证，共用一个连�
   const count=logins;
   assert.equal(await checkProjectSsh(target),'connected');
   assert.equal(logins,count+1);
+});
+
+test('选中项目复用 SSH，批量刷新展开目录，断线重连、取消选择后释放', {timeout:15000}, async()=>{
+  const {selectProjectSsh,refreshRemote}=mod.exports;
+  await trust(serverKey.public);
+  const before=logins;
+  const file=root+'/sub/新增.txt';
+  try {
+    selectProjectSsh(target);
+    const [parent,sub]=await Promise.all(['','sub'].map(dir=>listProjectDirectory(target,dir)));
+    assert.equal(parent.directory,root);
+    assert.equal(sub.directory,root+'/sub');
+    const probes=[{relative:''},{relative:'sub'}];
+    const first=await refreshRemote(target,probes);
+    const stamps=first.map(({relative,listing})=>({relative,mtime:listing.mtime}));
+    assert.equal(stamps.length,2);
+    assert.deepEqual(await refreshRemote(target,stamps),[]);
+    files.set(file,Buffer.from('new'));
+    const changed=await refreshRemote(target,[stamps[0],{relative:'sub',mtime:0},{relative:'../other'}]);
+    assert.equal(changed.length,1);
+    assert.ok(changed[0].listing.entries.some(e=>e.name==='新增.txt'));
+    assert.equal(logins,before+1);
+    const closed=new Promise(resolve=>lastClient.once('close',resolve));
+    lastClient.end();
+    await closed;
+    assert.equal(await checkRoot(target),null);
+    assert.equal(logins,before+2);
+    const released=new Promise(resolve=>lastClient.once('close',resolve));
+    selectProjectSsh();
+    await released;
+  } finally {files.delete(file);selectProjectSsh();}
 });
 
 test('远端目录、详情与搜索共用 POSIX 路径，递归搜索只连接一次', async()=>{
@@ -335,6 +368,35 @@ test('追加前被其他进程改动时拒绝写入',{timeout:10000},async()=>{
 });
 
 const remote = relative => ({kind:'ssh', target, relative});
+test('项目文件另存为：本机、远端、取消、原件保护和传输中断', {timeout:15000}, async()=>{
+  await trust(serverKey.public);
+  const folder=await mkdtemp(path.join(home,'save-as-'));
+  const relative='演示.bin', source=path.join(folder,relative), output=path.join(folder,'副本.bin');
+  const local={target:folder,relative}, ssh={target,relative};
+  const bytes=Buffer.from([0,255,2,129]);
+  await writeFile(source,bytes);
+  const save=mod.exports.saveAs(async name=>{assert.equal(name,relative);return output});
+  const before=logins;
+  assert.equal(await mod.exports.saveAs(async()=>undefined)(ssh),null);
+  assert.ok((await mod.exports.saveAs(async()=>source)(local)).error);
+  assert.ok((await save({...local,relative:'../演示.bin'})).error);
+  assert.deepEqual(await save(local),{path:output});
+  assert.deepEqual(await readFile(output),bytes);
+  assert.equal(logins,before);
+  const key=root+'/'+relative, data=randomBytes(140000), originalWrites=writes;
+  files.set(key,data);
+  try {
+    onRead=client=>client.end();
+    assert.ok((await save(ssh)).error);
+    onRead=undefined;
+    assert.deepEqual(await readFile(output),bytes);
+    assert.deepEqual(await save(ssh),{path:output});
+    assert.deepEqual(await readFile(output),data);
+    assert.deepEqual(await readFile(source),bytes);
+    assert.equal(writes,originalWrites);
+    assert.deepEqual((await readdir(folder)).sort(),[relative,'副本.bin'].sort());
+  } finally { onRead=undefined; files.delete(key); }
+});
 test('在本机项目打开并保存，保留换行和 BOM，拦截同长度冲突', async()=>{
   const file={kind:'local',path:path.join(home,'财务 计划.csv')};
   await writeFile(file.path,'\uFEFF原文\r\n');
@@ -515,6 +577,38 @@ test('Word 版本变更仅报告状态，正文不作为代码差异，已有版
   assert.equal(changed.changed,true);
   assert.deepEqual(await (await openStore(project)).read(source.relative,saved.last),original);
   assert.deepEqual(await readFile(file),updated);
+});
+
+test('本机与 SSH 勾选多项只生成一次提交，不带入其他暂存文件', {timeout:45000},async()=>{
+  await trust(serverKey.public);
+  const folder=await mkdtemp(path.join(home,'batch-'));
+  const names=['文件 1.txt','文件 2.txt'];
+  const before=writes;
+  for(const project of [folder,{...target,directory:target.directory+'/sub'}]) {
+    const repo=await openStore(project,true);
+    const local=typeof project==='string';
+    if(local) {
+      await writeFile(path.join(folder,'other'),'保留暂存');
+      await repo.git(['add','--','other']);
+    }
+    try {
+      for (const name of names) {
+        if(local) await writeFile(path.join(folder,name),name);
+        else files.set(root+'/sub/'+name,Buffer.from(name));
+      }
+      const list=await changes(project);
+      const request={action:'saveBatch',target:project,last:list.last,message:'一起提交',
+        files:list.files.filter(f=>names.includes(f.relative))};
+      assert.equal(request.files.length,2);
+      const saved=await versions(request);
+      assert.ok(saved?.last,JSON.stringify(saved));
+      assert.deepEqual((await repo.text('diff-tree','--root','-r','--no-commit-id','--name-only',saved.last)).split('\n'),names);
+      assert.equal(await repo.text('rev-list','--count',repo.head?repo.head+'..HEAD':'HEAD'),'1');
+      if(local) assert.equal(await repo.text('diff','--cached','--name-only'),'other');
+      assert.ok((await versions(request)).error);
+    } finally { if(!local) for(const name of names) files.delete(root+'/sub/'+name); }
+  }
+  assert.equal(writes,before);
 });
 
 test('子项目复用父仓库，确认后的改写和已有暂存均不会进入新提交', {timeout:30000}, async()=>{

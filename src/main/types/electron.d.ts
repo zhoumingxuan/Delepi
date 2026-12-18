@@ -6,6 +6,7 @@
 
 /** 通过 contextBridge 暴露给渲染进程的 API */
 export interface ElectronAPI {
+  screenLock: import('@shared/screen-lock').ScreenLockApi;
   roles: import('@shared/role-tools').RoleApi;
   chat: {
     send: (params: import('./ipc').ChatSendParams) => Promise<import('./ipc').ChatSendResult>;
@@ -98,6 +99,7 @@ export interface ElectronAPI {
   };
   projectFiles: import('@shared/project-files').ProjectFiles;
   ssh: {
+    selectProject: (target?: import('@shared/project-ssh').ProjectSsh) => void;
     check: (target: import('@shared/project-ssh').ProjectSsh) => Promise<import('@shared/project-ssh').SshStatus>;
   };
   python: {

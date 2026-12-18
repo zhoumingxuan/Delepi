@@ -9,6 +9,7 @@ import {
 
 import type { ProjectSsh } from '@shared/project-ssh';
 import type { RootAccess } from '../hooks/useProjectRoot';
+import { useDirectoryRefresh } from '../hooks/useDirectoryRefresh';
 import type { DirectoryEntry, DirectoryListing } from '@shared/project-files';
 import { useFileViewer } from './FileViewer';
 import { ProjectChanges } from './ProjectVersions';
@@ -28,7 +29,7 @@ const icons = {
 
 function QuoteIcon() {
   return (
-    <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+    <svg aria-hidden="true" width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
       <path d="M3 5h7v7c0 4-2 6.5-6 8l-1-2.5c2.5-1 3.8-2.5 4-5H3zm11 0h7v7c0 4-2 6.5-6 8l-1-2.5c2.5-1 3.8-2.5 4-5h-4z" />
     </svg>
   );
@@ -62,6 +63,7 @@ function FileRow({ entry, path, onInsert, target, relative }: BrowserProps & {
 }
 
 type BranchProps = BrowserProps & {
+  subscribe: ReturnType<typeof useDirectoryRefresh>;
   onFailure?: () => void;
   relative: string;
   revision: number;
@@ -70,8 +72,7 @@ type BranchProps = BrowserProps & {
 
 const pageSize = 80;
 
-// 收起时保留这一层的结果，切换目标或关闭面板时由 React 卸载整棵树。
-function Branch({ target, onInsert, relative, revision, folder, onFailure }: BranchProps) {
+function Branch({ target, onInsert, relative, revision, folder, onFailure, subscribe }: BranchProps) {
   const [open, setOpen] = useState(!folder);
   const [limit, setLimit] = useState(pageSize);
   const [result, setResult] = useState<{ revision: number; data: DirectoryListing }>();
@@ -98,10 +99,22 @@ function Branch({ target, onInsert, relative, revision, folder, onFailure }: Bra
     return () => { active = false; };
   }, [target, relative, revision, pending, location]);
 
+  useEffect(() => {
+    if (!open || pending || !data || 'error' in data) return;
+    return subscribe(relative, { path: data.directory, mtime: data.mtime, update: listing => {
+      if ('error' in listing || (data.directory === listing.directory && data.entries.length === listing.entries.length &&
+        data.entries.every((item, i) => item.name === listing.entries[i].name && item.type === listing.entries[i].type))) return;
+      setResult({ revision, data: listing });
+    } });
+  }, [open, pending, data, subscribe, relative, revision]);
+
   const directory = data && 'directory' in data ? data.directory : location;
   return <>
     {folder ? <ProjectTreeRow className="remote-row remote-folder" directory relative={relative} expand={() => setOpen(true)}>
-      <button className="remote-name" title={folder.path} aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button className="remote-name" title={folder.path} aria-expanded={open} onClick={() => {
+        if (open) setResult(undefined);
+        setOpen(!open);
+      }}>
         {pending ? <LoadingOutlined className="remote-arrow" /> : <RightOutlined className="remote-arrow" rotate={open ? 90 : 0} />}
         {open ? <FolderOpenFilled /> : <FolderFilled />}<span dir="auto">{folder.name}</span>
       </button>
@@ -125,7 +138,7 @@ function Branch({ target, onInsert, relative, revision, folder, onFailure }: Bra
           const child = relative ? `${relative}/${item.name}` : item.name;
           return item.type === 'directory'
             ? <Branch key={item.name} target={target} onInsert={onInsert} folder={{ name: item.name, path }}
-                relative={child} revision={revision} onFailure={onFailure} />
+                relative={child} revision={revision} onFailure={onFailure} subscribe={subscribe} />
             : <FileRow key={item.name} target={target} relative={child} entry={item} path={path} onInsert={onInsert} />;
         })}
         {limit < data.entries.length && <Button type="link" size="small" onClick={() => setLimit(n => n + pageSize)}>
@@ -140,6 +153,7 @@ export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
   target, onSelectMode, onInsert, access, onEdit,
 }: BrowserProps & { onSelectMode?: (remote: boolean) => void; access: RootAccess; onEdit: () => void }) {
   const [revision, setRevision] = useState(0);
+  const subscribe = useDirectoryRefresh(target, access);
   const [actions, setActions] = useState<HTMLSpanElement | null>(null);
   const [selection, select] = useState('');
   const local = typeof target === 'string';
@@ -179,7 +193,7 @@ export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
       if ((e.target as Element).closest('.remote-file, .remote-root, .remote-folder')) select('');
     }}>
       <TreeContext.Provider value={{ target, actions, history: select, refresh: () => setRevision(n => n + 1) }}>
-        <Branch target={target} revision={revision} relative="" onInsert={onInsert} onFailure={access.check} />
+        <Branch target={target} revision={revision} relative="" onInsert={onInsert} onFailure={access.check} subscribe={subscribe} />
       </TreeContext.Provider>
     </div>
     <ProjectChanges target={target} revision={revision} selected={selection} select={select} />

@@ -48,6 +48,7 @@
 .remote-row .remote-action { opacity: 0; width: 0; padding: 0; overflow: hidden; }
 .remote-row:hover .remote-action, .remote-row:focus-within .remote-action { width: 24px; }
 .remote-row:hover .remote-action, .remote-row:focus-within .remote-action { opacity: 1; }
+.remote-row .remote-action.ant-btn-loading { width: 24px; opacity: 1; }
 .remote-state { padding: 9px 12px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .remote-state[role=alert] { color: #a34335; }
 .compose-bar .ant-btn[aria-pressed=true] { background: #edf4ff; color: #215eb7; }

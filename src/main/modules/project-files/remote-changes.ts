@@ -9,7 +9,7 @@ import { ProjectFileError, textLimit } from './common';
 import type { Store } from './version-store';
 
 // 只在用户查看更改或执行 Git 查询时遍历。新增文件只读取名称，已纳入版本的文件才读取正文。
-export async function remoteChanges(store: Store, target: ProjectSsh): Promise<ChangeList> {
+export async function remoteChanges(store: Store, target: ProjectSsh): Promise<Omit<ChangeList, 'last'>> {
   const ssh = projectSsh(target);
   if (!ssh) throw new ProjectFileError('远端项目目录无效');
   const tracked = new Map<string, string>();
@@ -54,7 +54,7 @@ export async function remoteChanges(store: Store, target: ProjectSsh): Promise<C
         const snapshot = await readSnapshot(sftp, name, textLimit);
         const hash = createHash(oid.length === 64 ? 'sha256' : 'sha1')
           .update('blob ' + snapshot.bytes.length + '\0').update(snapshot.bytes).digest('hex');
-        if (hash !== oid) files.push({ relative, status: 'M' });
+        if (hash !== oid) files.push({ relative, status: 'M', version: snapshot.version });
       }
     }
     // 只有整个目录树都成功读完，剩余项才可视为删除。

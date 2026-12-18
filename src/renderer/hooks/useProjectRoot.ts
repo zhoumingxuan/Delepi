@@ -40,7 +40,7 @@ export function useProjectRoot(root?: Root) {
     const probe = () => { if (visible()) void check(); };
     window.addEventListener('focus', probe);
     document.addEventListener('visibilitychange', probe);
-    // 远端每次检查都需要认证。连接失败后只在用户回到窗口或主动重试时复查。
+    // 远端连接失败后只在用户回到窗口或主动重试时复查。
     const timer = typeof root !== 'string' && problem ? undefined :
       window.setInterval(probe, typeof root === 'string' ? 5000 : 60000);
     return () => {

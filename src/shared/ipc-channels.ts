@@ -196,13 +196,16 @@ export const IPC_FILE = {
 
 export const IPC_SSH = {
   CHECK: 'ssh:check',
+  SELECT_PROJECT: 'ssh:select-project',
 } as const;
 
 export const IPC_PROJECT_FILES = {
+  REFRESH_REMOTE: 'project-files:refresh-remote',
   CHECK_ROOT: 'project-files:check-root',
   VERSIONS: 'project-files:versions',
   CHANGES: 'project-files:changes',
   MODIFY: 'project-files:modify',
+  SAVE_AS: 'project-files:save-as',
   LIST: 'project-files:list', READ: 'project-files:read', SAVE: 'project-files:save',
   PREVIEW: 'project-files:preview', COPY: 'project-files:copy', SAVE_COPY: 'project-files:save-copy',
 } as const;

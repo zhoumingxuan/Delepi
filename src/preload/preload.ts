@@ -6,8 +6,11 @@
  */
 
 import { contextBridge, ipcRenderer } from 'electron';
+import { realpathSync, watch } from 'node:fs';
+import { isAbsolute } from 'node:path';
 import { IPC_CHAT, IPC_CONFIG, IPC_CONV, IPC_EXECUTOR, IPC_FILE, IPC_SSH, IPC_PROJECT_FILES, IPC_PYTHON, IPC_DIALOG, IPC_SKILLS, IPC_TEAM, IPC_MEMORY, IPC_LOG, IPC_WATCH, IPC_UPDATE } from '@shared/ipc-channels';
 import { GET_LAST_ACTIVE_CONVERSATION } from '@shared/last-active-conversation';
+import { screenLockChanged, screenLockChannel, type ScreenLockApi } from '@shared/screen-lock';
 import type { ConversationCleanupOptions } from '@shared/types/conversation-cleanup';
 import type {
   UpdateCheckParams,
@@ -24,6 +27,14 @@ import type {
 } from '@shared/types/memory';
 
 const electronAPI = {
+  screenLock: {
+    request: input => ipcRenderer.invoke(screenLockChannel, input),
+    onChange: listener => {
+      const handler = (_event: Electron.IpcRendererEvent, state: Parameters<typeof listener>[0]) => listener(state);
+      ipcRenderer.on(screenLockChanged, handler);
+      return () => { ipcRenderer.removeListener(screenLockChanged, handler); };
+    },
+  } satisfies ScreenLockApi,
   chat: {
     send: (params: unknown) => ipcRenderer.invoke(IPC_CHAT.SEND, params),
     abort: (conversationId: string) => ipcRenderer.send(IPC_CHAT.ABORT, conversationId),
@@ -210,12 +221,28 @@ const electronAPI = {
     }) => ipcRenderer.invoke(IPC_EXECUTOR.SEND_TASK_MESSAGE, params),
   },
   ssh: {
+    selectProject: (target?: import('@shared/project-ssh').ProjectSsh) =>
+      ipcRenderer.send(IPC_SSH.SELECT_PROJECT, target),
     check: (target: import('@shared/project-ssh').ProjectSsh) =>
       ipcRenderer.invoke(IPC_SSH.CHECK, target),
   },
   projectFiles: {
+    refreshRemote: (target, folders) => ipcRenderer.invoke(IPC_PROJECT_FILES.REFRESH_REMOTE, target, folders),
+    watchDirectory: (directory, changed) => {
+      if (!process.isMainFrame || !isAbsolute(directory)) return;
+      try {
+        // Windows 短路径与变动通知返回的长路径可能不同，先统一路径再监听。
+        const path = process.platform === 'win32' && directory.includes('~') ? realpathSync.native(directory) : directory;
+        const watcher = watch(path, { persistent: false }, event => {
+          if (event === 'rename') changed();
+        });
+        watcher.on('error', () => { watcher.close(); changed(); });
+        return () => { watcher.close(); };
+      } catch { return; }
+    },
     checkRoot: target => ipcRenderer.invoke(IPC_PROJECT_FILES.CHECK_ROOT, target),
     modify: request => ipcRenderer.invoke(IPC_PROJECT_FILES.MODIFY, request),
+    saveAs: file => ipcRenderer.invoke(IPC_PROJECT_FILES.SAVE_AS, file),
     changes: target => ipcRenderer.invoke(IPC_PROJECT_FILES.CHANGES, target),
     versions: request => ipcRenderer.invoke(IPC_PROJECT_FILES.VERSIONS, request),
     list: file => ipcRenderer.invoke(IPC_PROJECT_FILES.LIST, file),

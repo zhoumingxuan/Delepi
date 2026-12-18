@@ -127,6 +127,10 @@ export function ChatShell() {
   const workspace = useProjects(conversationId);
   const { assign, filter, setFilter, forget, conversationFor } = workspace;
   const browsing = workspace.projects.find(p => p.id === filter);
+  useLayoutEffect(() => {
+    window.electronAPI?.ssh?.selectProject?.(browsing?.ssh);
+    return () => window.electronAPI?.ssh?.selectProject?.();
+  }, [browsing?.id, browsing?.ssh]);
   const project = conversationId ? workspace.owner.get(conversationId) : browsing;
   const execution = useExecutionTarget(conversationId, project);
   const { target, remote, select, draftKey } = execution;

@@ -15,6 +15,9 @@
 .directory-tree { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .project-changes { display: flex; flex-direction: column; padding: 4px 10px; border-top: 1px solid #dfe6ee; }
 .project-changes[data-open=true] { max-height: 45%; min-height: 36px; padding-bottom: 8px; gap: 3px; }
+.changes-toolbar { display: flex; align-items: center; gap: 5px; }
+.changes-toolbar .ant-btn { font-size: 12px; }
+.workspace .changes-toolbar .changes-heading { flex: 1; }
 .workspace .changes-heading { display: flex; flex: none; align-items: center; gap: 6px; padding: 5px 7px;
   height: 30px; border-radius: 6px; font-weight: 600; color: #354864; font-size: 13px; }
 .changes-heading:hover { background: #e9eff6; }
@@ -28,7 +31,14 @@
 .change-file span:nth-child(2), .change-file small { display: block; flex: 1; min-width: 0; overflow: hidden;
   white-space: nowrap; text-overflow: ellipsis; }
 .change-file small { color: #63738c; font-size: 12px; line-height: 16px; }
-.change-file b { flex: 0 0 16px; text-align: center; font: 600 13px/20px "Segoe UI", sans-serif; color: #9a5900; }
-.change-file[data-kind=A] b { color: #147563; }
-.change-file[data-kind=D] b { color: #b63838; }
+.change-file b, .batch-files b { flex: 0 0 16px; text-align: center; font: 600 13px/20px "Segoe UI", sans-serif; color: #9a5900; }
+.change-file[data-kind=A] b, .batch-files b[data-kind=A] { color: #147563; }
+.change-file[data-kind=D] b, .batch-files b[data-kind=D] { color: #b63838; }
+.batch-commit { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; }
+.batch-files { max-height: 38vh; overflow: auto; border-block: 1px solid #e1e8f2; padding-block: 5px; }
+.batch-files .ant-checkbox-wrapper { display: flex; align-items: center; padding: 6px 0; }
+.batch-files .ant-checkbox-wrapper:hover { background: #f2f6fb; }
+.batch-files .ant-checkbox-wrapper > span:last-child { display: flex; align-items: center; justify-content: space-between;
+  flex: 1; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.batch-commit small { color: #63738c; flex: none; font-size: 12px; }
 .project-versions .preview-actions { position: sticky; top: 0; background: #f7f9fc; z-index: 1; }

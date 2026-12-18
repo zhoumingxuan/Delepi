@@ -2282,7 +2282,7 @@ def preview_draft():
     p.evaluate("""() => {
         electronAPI.projectFiles.list=async f=>({directory:f.path,
           entries:['报告.md','首页.HTML','预算.json'].map(name=>({name,type:'file'}))})
-        window.edited={'/work/首页.HTML':{text:'<style>h1{color:#1258bc}</style><h1>年度报告</h1><script>document.body.remove()</script>'}}
+        window.edited={'/work/首页.HTML':{text:'<style>h1{color:#1258bc}</style><h1>加载中</h1><noscript>浏览器已禁用脚本</noscript><button onclick="this.textContent=42">计算</button><script>document.querySelector("h1").textContent="年度报告"</script>'}}
     }""")
     choose_project('年报')
     files=l('.remote-list')
@@ -2295,18 +2295,26 @@ def preview_draft():
     menu.filter(has_text='预览').click()
     frame=p.frame_locator('iframe[title="文件预览"]:visible')
     expect(frame.locator('h1')).to_have_text('本月计划')
+    expect(l('iframe[title="文件预览"]:visible')).to_have_attribute('sandbox','allow-scripts')
     button('返回编辑').click()
     code=l('.cm-content:visible')
     code.press('Control+End')
-    p.keyboard.insert_text('\n\n## 收支明细\n\n| 项目 | 金额 |\n|---|---:|\n| 差旅 | 1,200 |\n\n> 金额单位为元')
+    p.keyboard.insert_text('\n\n## 收支明细\n\n| 项目 | 金额 |\n|---|---:|\n| 差旅 | 1,200 |\n\n> 金额单位为元'
+        '\n\n<output>加载中</output>\n\n<script>document.querySelector("output").textContent="已计算"</script>'
+        '\n\n```html\n<script>document.body.remove()</script>\n```')
     files.get_by_text('首页.HTML').click()
     l('.editor-tab .editor-preview-toggle').click()
     expect(frame.locator('h1')).to_have_css('color','rgb(18, 88, 188)')
-    expect(frame.locator('script')).to_have_count(0)
-    expect(l('iframe[title="文件预览"]:visible')).to_have_attribute('sandbox','')
+    expect(l('iframe[title="文件预览"]:visible')).to_have_attribute('sandbox','allow-scripts')
+    expect(frame.locator('h1')).to_have_text('年度报告')
+    expect(frame.locator('noscript')).not_to_be_visible()
+    frame.locator('button').click()
+    expect(frame.locator('button')).to_have_text('42')
     p.get_by_role('tab',name='报告.md').click(button='right')
     menu.filter(has_text='预览').click()
     expect(frame.locator('td').last).to_have_text('1,200')
+    expect(frame.locator('output')).to_have_text('已计算')
+    expect(frame.locator('pre code').last).to_contain_text('document.body.remove()')
     expect(l('.editor-tab[data-dirty=true]')).to_have_count(1)
     shot('markdown-preview')
     files.get_by_text('报告.md').click()
@@ -2315,7 +2323,7 @@ def preview_draft():
     p.get_by_role('tab',name='首页.HTML').click()
     expect(frame.locator('h1')).to_have_text('年度报告')
     assert len(calls('readText'))==2 and not calls('savedText')
-    return '单文件与多标签预览，草稿与撤销保留，HTML 样式与脚本隔离，普通文件不显示入口'
+    return 'HTML 与 Markdown 脚本可用，代码块仅展示，草稿与撤销保留'
 
 
 @case('W60')
@@ -2330,6 +2338,73 @@ def preview_remote():
     expect(l('.cm-content')).to_contain_text('# 本月计划')
     assert [f['kind'] for f in calls('readText')]==['ssh']
     return '远端文件从更多菜单直接预览，返回源码无重复读取'
+
+
+@case('W61')
+def screen_lock():
+    p.evaluate('lockForTest()')
+    expect(l('dialog.screen-lock')).to_have_count(0)
+    draft().fill('保留草稿')
+    text('设置').click()
+    p.get_by_role('tab',name='其他设置').click()
+    button('设置口令').click()
+    p.get_by_placeholder('新口令',exact=True).fill('demo')
+    p.get_by_placeholder('再次输入新口令').fill('wrong')
+    p.keyboard.press('Enter')
+    expect(text('两次输入的口令不一致')).to_be_visible()
+    p.get_by_placeholder('再次输入新口令').fill('demo')
+    p.keyboard.press('Enter')
+    expect(button('修改口令')).to_be_visible()
+    p.evaluate('lockForTest()')
+    field=p.get_by_placeholder('输入锁屏口令')
+    expect(field).to_be_focused()
+    p.keyboard.press('Escape')
+    expect(field).to_be_visible()
+    field.fill('wrong')
+    field.press('Enter')
+    expect(text('口令不正确，请重试')).to_be_visible()
+    field.fill('demo')
+    field.press('Enter')
+    expect(field).to_have_count(0)
+    expect(draft()).to_have_value('保留草稿')
+    p.evaluate('lockForTest()')
+    p.reload()
+    expect(field).to_be_visible()
+    expect(draft()).to_have_count(0)
+    field.fill('demo')
+    field.press('Enter')
+    expect(draft()).to_be_visible()
+    p.reload()
+    expect(draft()).to_be_visible()
+    expect(field).to_have_count(0)
+    return '未配置不锁，设置与错误提示，锁定保留草稿，锁住重启需口令，解锁重启直达工作区'
+
+
+@case('W62')
+def project_save_as():
+    ssh=dict(host='linux.example',port=22,username='dev',directory='/srv/report')
+    project_set(dict(id='a',name='月报',path='/work',ids=['c1']),
+                dict(id='b',name='远端月报',path='',ssh=ssh,ids=['c2']))
+    choose_project('月报')
+    menu=l('.ant-dropdown-menu-item:visible').filter(has_text='另存为')
+    l('.remote-list').get_by_text('月报.xlsx').click(button='right')
+    menu.click()
+    assert calls('saveAs')==[dict(target='/work',relative='月报.xlsx')]
+    expect(l('.ant-message-notice')).to_have_count(0)
+    choose_project('远端月报')
+    button('docs的文件操作').click()
+    expect(l('.ant-dropdown-menu-item:visible').filter(has_text='新建文件夹')).to_be_visible()
+    expect(menu).to_have_count(0)
+    l('.remote-root').click()
+    l('.remote-list').get_by_text('docs',exact=True).click()
+    p.evaluate("window.saveAsResult={path:'D:/使用说明.docx'}")
+    button('使用说明.docx的文件操作').click()
+    menu.click()
+    expect(text('已保存到本机')).to_be_visible()
+    saved=calls('saveAs')[-1]
+    assert saved['relative']=='docs/使用说明.docx' and saved['target']['host']==ssh['host']
+    assert not calls('officeCopy') and not calls('savedText')
+    return '本机另存取消，目录不提供另存，远端子目录文件另存到本机'
 
 
 if __name__ == '__main__':

@@ -2,7 +2,7 @@ import { realpath, lstat } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import { formatPatch, structuredPatch } from 'diff';
-import type { ProjectFiles, VersionSource, VersionView, ProjectChange } from '../../../shared/project-files';
+import type { ProjectFiles, VersionRequest, VersionSource, VersionView, ProjectChange } from '../../../shared/project-files';
 import { readSnapshot } from '../ssh/project-file';
 import { remotePath, withProjectSftp } from '../ssh/client';
 import { projectSsh } from '../../../shared/project-ssh';
@@ -65,7 +65,8 @@ async function localChanges(store: Store) {
   for (const row of lines) {
     const flags = row.slice(0, 2);
     const relative = row.slice(3 + prefix.length);
-    files.push({ relative, status: flags === '??' || flags.includes('A') ? 'A' : flags.includes('D') ? 'D' : 'M' });
+    files.push({ relative, status: flags === '??' || flags.includes('A') ? 'A' : flags.includes('D') ? 'D' : 'M',
+      staged: flags[0] !== ' ' && flags[0] !== '?' });
     if (files.length >= 2000) break;
   }
   return { files, notice: lines.length > files.length ? '仅显示前 2000 项' : undefined };
@@ -73,7 +74,8 @@ async function localChanges(store: Store) {
 
 export const changes: ProjectFiles['changes'] = target => fileOperation('无法核对项目更改，请检查连接与目录权限', async () => {
   const store = await openStore(target, true);
-  return typeof target === 'string' ? localChanges(store) : remoteChanges(store, target);
+  const list = await (typeof target === 'string' ? localChanges(store) : remoteChanges(store, target));
+  return { ...list, last: store.head };
 });
 
 const pending = new Map<string, Promise<unknown>>();
@@ -85,10 +87,35 @@ async function exclusive<T>(target: ProjectRoot, run: () => Promise<T>) {
   finally { if (pending.get(key) === result) pending.delete(key); }
 }
 
+async function saveBatch(store: Store, request: Extract<VersionRequest, { action: 'saveBatch' }>): Promise<VersionView> {
+  const { target, files, last } = request;
+  if (last !== store.head) throw new ProjectFileError('版本已更新，请刷新后重新核对');
+  if (!Array.isArray(files) || !files.length) throw new ProjectFileError('请选择要提交的文件');
+  const selected = new Map<string, ProjectChange>();
+  for (const file of files) {
+    validateRelative(file.relative);
+    if (selected.has(file.relative) || file.staged || !['A', 'M', 'D'].includes(file.status)) {
+      throw new ProjectFileError('选择的文件无效，请刷新后重试');
+    }
+    selected.set(file.relative, file);
+  }
+  const message = request.message.trim().slice(0, 120) || `更新 ${selected.size} 个文件`;
+  const id = await store.saveMany([...selected.keys()], message, async relative => {
+    const file = selected.get(relative)!;
+    const bytes = await currentFile({ target, relative });
+    if ((file.status === 'D') !== !bytes || (file.version && (!bytes || digest(bytes) !== file.version))) {
+      throw new ProjectFileError(relative + ' 已变化，请刷新后重新核对');
+    }
+    return bytes;
+  });
+  return { history: [], version: '', last: id, ref: id, changed: false };
+}
+
 export const versions: ProjectFiles['versions'] = request => fileOperation('无法访问文件或项目版本库', () =>
   exclusive(request.target, async (): Promise<VersionView | null> => {
     const store = await openStore(request.target, true);
     if (request.action === 'init') return null;
+    if (request.action === 'saveBatch') return saveBatch(store, request);
     if (request.action !== 'compare' && request.action !== 'save') throw new ProjectFileError('操作无效');
     const { relative } = request;
     validateRelative(relative);

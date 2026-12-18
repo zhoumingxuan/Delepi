@@ -1,4 +1,4 @@
-import { missingFile, readTool, type RoleAction, type RoleView, type TeamRole, type ToolFiles } from '@shared/role-tools';
+import { missingFile, readTools, type RoleAction, type RoleView, type TeamRole, type ToolFiles } from '@shared/role-tools';
 import { getDb } from '../sqlite-adapter';
 
 function filesForRole(id: number): ToolFiles[] {
@@ -10,8 +10,7 @@ export function toolsForExecutor(role?: number | null) {
   if (!role) return [];
   return filesForRole(role).flatMap(files => {
     try {
-      const tool = readTool(files);
-      return missingFile(tool) ? [] : [tool];
+      return readTools(files).filter(tool => !missingFile(tool));
     } catch {
       return [];
     }
@@ -45,10 +44,15 @@ export function manageRoles(request: RoleAction): RoleView {
         id = undefined;
         break;
       case 'saveTool': {
-        const { name, yaml, json, scripts } = readTool(request.files);
+        const tools = readTools(request.files);
+        const { name, yaml, json, scripts } = tools[0];
         const data = JSON.stringify({ yaml, json, scripts });
-        if (name !== request.original && db.prepare('SELECT 1 FROM role_tools WHERE role_id = ? AND name = ?').get(id, name)) {
-          throw Error('该角色已有同名工具，请修改接口名或编辑已有工具');
+        const names = new Set(tools.map(tool => tool.name));
+        for (const files of filesForRole(id!)) {
+          const existing = readTools(files);
+          if (existing[0].name === request.original) continue;
+          const conflict = existing.find(item => names.has(item.name));
+          if (conflict) throw Error('该角色已有同名接口 ' + conflict.name);
         }
         if (request.original) {
           const result = db.prepare('UPDATE role_tools SET name = ?, files = ? WHERE role_id = ? AND name = ?')

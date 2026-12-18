@@ -17,6 +17,9 @@
 .tool-editor .ant-tabs-nav { margin-bottom: 12px; }
 .tool-editor small { font-size: 12px; color: #647794; }
 .tool-editor fieldset { border: 0; padding: 1px 3px; margin: 0; min-width: 0; display: grid; gap: 12px; }
+.tool-interface { display: grid; gap: 8px; }
+.tool-interface + .tool-interface { border-top: 1px solid #e1e8f2; padding-top: 12px; }
+.tool-example > div + div, .role-tool-row section + section { margin-top: 8px; }
 .tool-editor label { display: grid; gap: 5px; color: #263b58; }
 .tool-editor textarea.tool-source { min-height: clamp(160px, 30vh, 310px); font: 13px/1.65 Consolas, Menlo, monospace; }
 .tool-example, .tool-error { margin: 14px 2px 0; padding: 8px 12px; background: #f3f7fd; border-radius: 7px; }

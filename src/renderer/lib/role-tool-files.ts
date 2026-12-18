@@ -15,6 +15,21 @@ print(len(args.text))
 ` },
 };
 
+export const exampleMultiTool: ToolFiles = {
+  yaml: `- name: word_count
+  applicable_conditions: 统计一段文字的字符数
+- name: line_count
+  applicable_conditions: 统计一段文字的行数`,
+  json: JSON.stringify({
+    word_count: JSON.parse(exampleTool.json),
+    line_count: { script: 'lines.py', parameters: { text: { type: 'string', required: true } } },
+  }, null, 2),
+  scripts: {
+    ...exampleTool.scripts,
+    'lines.py': exampleTool.scripts['count.py'].replace('len(args.text)', 'len(args.text.splitlines())'),
+  },
+};
+
 export async function importToolFiles(files: File[], current: ToolFiles) {
   const next = { ...current, scripts: { ...current.scripts } };
   const seen = new Set<string>();

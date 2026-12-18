@@ -1,7 +1,7 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Button, Dropdown, Input, Modal, type InputRef, type MenuProps } from 'antd';
-import { BranchesOutlined, CheckOutlined, CloseOutlined, DeleteOutlined, EditOutlined, EyeOutlined, FileAddOutlined, FolderAddOutlined, MoreOutlined } from '@ant-design/icons';
+import { App, Button, Dropdown, Input, Modal, type InputRef, type MenuProps } from 'antd';
+import { BranchesOutlined, CheckOutlined, CloseOutlined, DeleteOutlined, EditOutlined, EyeOutlined, FileAddOutlined, FolderAddOutlined, MoreOutlined, SaveOutlined } from '@ant-design/icons';
 import type { TreeAction, VersionSource } from '@shared/project-files';
 import { EditingFiles } from './EditorWorkspace';
 
@@ -19,6 +19,7 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
   relative: string; directory: boolean; className: string; expand?: () => void; children: ReactNode; link?: boolean;
 }) {
   const { target, refresh, actions, history } = useContext(TreeContext);
+  const { message } = App.useApp();
   const editors = useContext(EditingFiles);
   const [action, setAction] = useState<TreeAction>();
   const [value, setValue] = useState('');
@@ -75,10 +76,25 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
     finally { setPending(false); }
   }
 
+  async function saveAs() {
+    if (pending) return;
+    setPending(true);
+    try {
+      const result = await window.electronAPI.projectFiles.saveAs({ target, relative });
+      if (!result) return;
+      if ('error' in result) message.error(result.error);
+      else message.success('已保存到本机');
+    } catch { message.error('另存为失败，请重试'); }
+    finally { setPending(false); }
+  }
+
   const menu: MenuProps = {
     items: [
       ...(onPreview ? [{ key: 'preview', label: '预览', icon: <EyeOutlined /> }] : []),
-      ...(!directory ? [{ key: 'history', label: '版本记录', icon: <BranchesOutlined /> }] : []),
+      ...(!directory ? [
+        { key: 'saveAs', label: '另存为…', icon: <SaveOutlined /> },
+        { key: 'history', label: '版本记录', icon: <BranchesOutlined /> },
+      ] : []),
       ...(directory ? [
         { key: 'newFile', label: labels.newFile, icon: <FileAddOutlined /> },
         { key: 'newFolder', label: labels.newFolder, icon: <FolderAddOutlined /> },
@@ -91,6 +107,7 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
     onClick: ({ key }) => {
       setContext(false);
       if (key === 'preview') onPreview?.();
+      else if (key === 'saveAs') void saveAs();
       else if (key === 'history') history(relative);
       else start(key as TreeAction);
     },
@@ -127,9 +144,9 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
         {editable && (root ? actions && createPortal(<>
           <Button type="text" size="small" title="新建文件" aria-label="新建文件" onClick={() => start('newFile')} icon={<FileAddOutlined />} />
           <Button type="text" size="small" title="新建文件夹" aria-label="新建文件夹" onClick={() => start('newFolder')} icon={<FolderAddOutlined />} />
-        </>, actions) : <Dropdown trigger={['click']} menu={menu}>
+        </>, actions) : <Dropdown trigger={['click']} menu={menu} disabled={pending}>
           <Button type="text" size="small" className="remote-action" aria-label={name + '的文件操作'}
-            title={inUse && !onPreview ? '请先关闭相关编辑器' : '更多操作'} icon={<MoreOutlined />} />
+            title="更多操作" loading={pending && !action} icon={<MoreOutlined />} />
         </Dropdown>)}
       </div>
     </Dropdown>

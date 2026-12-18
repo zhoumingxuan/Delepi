@@ -23,7 +23,24 @@ function object(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
-export function readTool(files: ToolFiles): RoleTool {
+const validScript = (name: string) => pythonName.test(name) && name.length <= 128 &&
+  !/^(con|prn|aux|nul|com\d|lpt\d)(?:\.| )/i.test(name);
+
+function readInfo(info: unknown) {
+  if (!object(info) || typeof info.name !== 'string' || !identifier.test(info.name)) {
+    throw Error('用途 YAML 的 name 请输入 1 至 64 位中英文、数字、下划线、点或短横线，开头不能用点或短横线');
+  }
+  const conditions = info.applicable_conditions;
+  if (typeof conditions !== 'string' || !conditions.trim() || conditions.trim().length > 500) {
+    throw Error(info.name + ' 的适用条件不能为空或超过 500 字');
+  }
+  if (Object.keys(info).some(key => !['name', 'applicable_conditions'].includes(key))) {
+    throw Error('用途 YAML 只需 name 和 applicable_conditions');
+  }
+  return { name: info.name, conditions: conditions.trim() };
+}
+
+export function readTools(files: ToolFiles): RoleTool[] {
   const { yaml, json, scripts } = files;
   if (typeof yaml !== 'string' || typeof json !== 'string' || !object(scripts)) throw Error('工具文件格式不正确');
   if (Object.values(scripts).some(value => typeof value !== 'string')) throw Error('脚本内容应为文本');
@@ -33,30 +50,44 @@ export function readTool(files: ToolFiles): RoleTool {
   let info;
   try { info = load(yaml, { schema: JSON_SCHEMA, maxAliases: 0, maxDepth: 3 }); }
   catch (error) { throw Error('用途 YAML 格式有误，' + (error as Error).message); }
-  if (!object(info) || typeof info.name !== 'string' || !identifier.test(info.name)) {
-    throw Error('用途 YAML 的 name 请输入 1 至 64 位中英文、数字、下划线、点或短横线，开头不能用点或短横线');
-  }
-  const conditions = info.applicable_conditions;
-  if (typeof conditions !== 'string' || !conditions.trim() || conditions.trim().length > 500) {
-    throw Error('用途 YAML 的 applicable_conditions 请填写适用条件，限 500 字');
-  }
-  if (Object.keys(info).some(key => !['name', 'applicable_conditions'].includes(key))) {
-    throw Error('用途 YAML 只需 name 和 applicable_conditions');
+  const interfaces = (Array.isArray(info) ? info : [info]).map(readInfo);
+  if (!interfaces.length) throw Error('用途 YAML 至少需要一个接口');
+  const keys = new Set<string>();
+  for (const { name } of interfaces) {
+    if (keys.has(name)) throw Error('接口名称重复，' + name);
+    keys.add(name);
   }
   const names = Object.keys(scripts);
   if (names.length > 64) throw Error('每个工具最多支持 64 个脚本');
-  const validScript = (name: string) => pythonName.test(name) && name.length <= 128 &&
-    !/^(con|prn|aux|nul|com\d|lpt\d)(?:\.| )/i.test(name);
   for (const name of names) {
     if (!validScript(name) || !scripts[name].trim()) {
       throw Error('请检查脚本文件名和内容，' + name);
     }
   }
   if (new Set(names.map(n => n.toLowerCase())).size !== names.length) throw Error('脚本文件名重复');
-  const tool: RoleTool = { yaml, json, scripts, name: info.name, conditions: conditions.trim() };
-  if (!json.trim()) return tool;
-  let protocol;
-  try { protocol = JSON.parse(json); } catch (error) { throw Error('参数 JSON 格式有误，' + (error as Error).message); }
+  const tools: RoleTool[] = interfaces.map(item => ({ ...item, yaml, json, scripts }));
+  if (!json.trim()) return tools;
+  let protocols: unknown;
+  try { protocols = JSON.parse(json); } catch (error) { throw Error('参数 JSON 格式有误，' + (error as Error).message); }
+  if (!object(protocols)) throw Error('参数 JSON 应为对象');
+  // 原有单接口协议可直接填写 script。多接口按名称匹配，顺序无关。
+  if (typeof protocols.script === 'string') {
+    if (tools.length !== 1) throw Error('多个接口请在参数 JSON 中按接口名称分别填写协议');
+    tools[0].protocol = readProtocol(protocols);
+  } else {
+    for (const name of Object.keys(protocols)) {
+      if (!keys.has(name)) throw Error('用途 YAML 中没有接口 ' + name);
+    }
+    for (const tool of tools) {
+      if (!Object.hasOwn(protocols, tool.name)) continue;
+      try { tool.protocol = readProtocol(protocols[tool.name]); }
+      catch (error) { throw Error(tool.name + ' · ' + (error as Error).message); }
+    }
+  }
+  return tools;
+}
+
+function readProtocol(protocol: unknown): Protocol {
   if (!object(protocol) || typeof protocol.script !== 'string' || !validScript(protocol.script)) {
     throw Error('参数 JSON 的 script 请填写包内的 .py 文件名，例如 count.py');
   }
@@ -69,8 +100,7 @@ export function readTool(files: ToolFiles): RoleTool {
       throw Error('请检查参数 ' + name + ' 的 type、required 和 description');
     }
   }
-  tool.protocol = protocol as Protocol;
-  return tool;
+  return protocol as Protocol;
 }
 
 export function missingFile(tool: RoleTool) {
