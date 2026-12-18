@@ -59,7 +59,7 @@ class UnknownHost extends SshError {
   constructor(readonly fingerprint: string) { super('unknown'); }
 }
 
-async function connect(input: SshTarget, signal: AbortSignal, disconnected: () => void, draft?: unknown): Promise<Client> {
+export async function connectSsh(input: SshTarget, signal: AbortSignal, disconnected: () => void, draft?: unknown): Promise<Client> {
   const target = sshTarget(input);
   if (!target || (target.host.includes(':') && isIP(target.host) !== 6)) throw new SshError('invalid');
   signal.throwIfAborted();
@@ -114,7 +114,7 @@ class ProjectConnection {
   ready() {
     if (!this.pending) {
       const clear = () => { if (this.pending === pending) this.pending = undefined; };
-      const pending = connect(this.target, this.controller.signal, clear, this.draft);
+      const pending = connectSsh(this.target, this.controller.signal, clear, this.draft);
       this.pending = pending;
       pending.catch(clear);
     }

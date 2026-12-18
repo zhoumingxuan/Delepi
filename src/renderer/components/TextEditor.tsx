@@ -4,6 +4,7 @@ import { CloseOutlined, ExpandOutlined, LayoutOutlined, MinusOutlined, CopyOutli
 import { basicSetup } from 'codemirror';
 import { DocumentPreview } from './DocumentPreview';
 import { DockTitle } from './DockLayout';
+import { usePanelDocument } from './PanelWindow';
 import { VersionButton } from './ProjectVersions';
 import { acceptCompletion, autocompletion, startCompletion } from '@codemirror/autocomplete';
 import { Compartment, EditorState, Prec, type Text } from '@codemirror/state';
@@ -36,13 +37,15 @@ const suggestions = [
 ];
 
 type Props = {
+  windowButton?: ReactNode;
   file: WorkspaceFile; onClose: () => void; docked: boolean; wide: boolean; onToggle: () => void;
   guard: RefObject<((action: () => void) => void) | null>;
   visible?: boolean; group?: number; tabs?: ReactNode; heading: ReactNode; preview?: PreviewFormat;
   onMinimize?: () => void; onActivate?: () => void; onDirty?: (value: boolean) => void;
 };
 export default function TextEditor({ file, onClose, guard, docked, wide, onToggle, visible = true, group,
-  tabs, heading, preview, onMinimize, onActivate, onDirty }: Props) {
+  tabs, heading, preview, onMinimize, onActivate, onDirty, windowButton }: Props) {
+  const panelDocument = usePanelDocument();
   const { modal } = App.useApp();
   const [written, setWritten] = useState(false);
   const [canUndo, setCanUndo] = useState(false);
@@ -62,11 +65,12 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
   const path = file.remote ? file.target : displayPath(file.target);
 
   useEffect(() => {
+    editor.current?.setRoot(panelDocument);
     if (visible && !loading && !preview) {
       editor.current?.requestMeasure();
       editor.current?.focus();
     }
-  }, [visible, loading, preview]);
+  }, [panelDocument, visible, loading, preview]);
   const lastDirty = useRef(false);
   useLayoutEffect(() => {
     if (lastDirty.current !== dirty) {
@@ -92,7 +96,7 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
       if (!active || !mount.current) return;
       if ('error' in result) return setError(result.error);
       const view = new EditorView({
-        parent: mount.current, doc: result.text,
+        parent: mount.current, root: mount.current.ownerDocument, doc: result.text,
         extensions: [
           basicSetup, phrases, editorColors, mode.extension, keymap.of([indentWithTab]),
           result.readOnly || mode === plain ? noSuggestions : suggestions,
@@ -152,7 +156,7 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
     if (saving.current) return;
     if (!dirty) return action();
     modal.confirm({ title: '放弃未保存的修改？', content: address + ' · ' + path, okText: '放弃修改', cancelText: '继续编辑',
-      okButtonProps: { danger: true }, autoFocusButton: 'cancel', onOk: action });
+      getContainer: panelDocument.body, okButtonProps: { danger: true }, autoFocusButton: 'cancel', onOk: action });
   }
   useLayoutEffect(() => {
     guard.current = discard;
@@ -187,6 +191,7 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
         icon={docked ? <ExpandOutlined /> : <LayoutOutlined />} onClick={onToggle} />}
       {!wide && onMinimize && <Button type="text" title="收起编辑器" aria-label="收起编辑器"
         icon={<MinusOutlined />} onClick={onMinimize} />}
+      {windowButton}
       <Button type="text" icon={<CloseOutlined />} aria-label="关闭编辑器" disabled={pending} onClick={() => discard(onClose)} />
     </DockTitle>
     {tabs}

@@ -1,3 +1,4 @@
+.panel-window { height: 100dvh; margin: 0; overflow: hidden; }
 .workspace-content { display: flex; flex: 1; min-width: 0; min-height: 0; }
 .workspace-layout[data-sidebar=right] .workspace,
 .workspace-layout[data-inspector=left] .workspace-content,

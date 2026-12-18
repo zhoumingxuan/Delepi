@@ -20,8 +20,8 @@ export function useExecutionTarget(id: string | null, project?: Project) {
   }) : undefined, [project]);
   const local = useMemo(() => !project ? localTarget : isAbsoluteDirectory(project.path)
     ? snapshotTarget({ kind: 'local', projectId: project.id, projectDirectory: project.path }) : undefined, [project]);
-  // 目标变更、删除和移动均须重选。侧栏筛选不参与已有会话的路由。
-  const target = saved === 'local' || (!saved && !remote) ? local :
+  // 未选过环境时跟随项目。已保存的远端目标发生变化时仍须重选。
+  const target = !saved ? remote ?? local : saved === 'local' ? local :
     remote && saved === targetKey(remote) ? remote : undefined;
   const select = useCallback((next: ExecutionTarget, conversationId = id) => {
     const value = targetKey(next);

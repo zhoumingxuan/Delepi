@@ -64,7 +64,7 @@ export function createScreenLock(directory: string, credential: string) {
   return { request, lock };
 }
 
-export function registerScreenLock(window: BrowserWindow) {
+export function registerScreenLock(window: BrowserWindow, onLock: (locked: boolean) => void) {
   const screen = createScreenLock(
     app.isPackaged ? path.dirname(app.getPath('exe')) : process.cwd(),
     path.join(app.getPath('userData'), app.isPackaged ? 'screen-lock' : 'screen-lock-dev'),
@@ -73,7 +73,9 @@ export function registerScreenLock(window: BrowserWindow) {
   ipcMain.removeHandler(screenLockChannel);
   ipcMain.handle(screenLockChannel, async (event, input: LockRequest) => {
     if (event.senderFrame !== contents.mainFrame) throw Error('无法操作锁屏');
-    return screen.request(input);
+    const state = await screen.request(input);
+    if (!('error' in state)) onLock(state.locked);
+    return state;
   });
   contents.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown' || !input.control || input.shift || input.alt || input.meta ||
@@ -82,6 +84,7 @@ export function registerScreenLock(window: BrowserWindow) {
       const state = screen.lock();
       if (!state) return;
       event.preventDefault();
+      onLock(true);
       contents.send(screenLockChanged, state);
     } catch {
       contents.send(screenLockChanged, { error: '锁屏失败，请检查程序目录的写入权限' });

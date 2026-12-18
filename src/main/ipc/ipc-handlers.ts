@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { IPC_CHAT, IPC_CONFIG, IPC_CONV, IPC_EXECUTOR, IPC_FILE, IPC_SSH, IPC_PROJECT_FILES, IPC_PYTHON, IPC_DIALOG, IPC_SKILLS, IPC_TEAM, IPC_MEMORY, IPC_LOG, IPC_WATCH, IPC_UPDATE } from '@shared/ipc-channels';
 import { GET_LAST_ACTIVE_CONVERSATION } from '@shared/last-active-conversation';
 import { registerScreenLock } from '../modules/screen-lock';
+import { registerWorkspacePanels } from './workspace-panels';
 import type {
   ChatSendFileInput,
   ChatSendParams,
@@ -414,7 +415,7 @@ let eventBusCleanups: (() => void)[] = [];
 let updateIpcDispose: (() => void) | null = null;
 
 export function registerIpcHandlers(mainWindow: BrowserWindow): void {
-  registerScreenLock(mainWindow);
+  registerScreenLock(mainWindow, registerWorkspacePanels(mainWindow));
 // 精确清理上次注册的 EventBus 监听器
   for (const cleanup of eventBusCleanups) {
     cleanup();
@@ -1198,7 +1199,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     if (!profile) {
       return { ok: false, error: '方案不存在或已被删除' };
     }
-    const win = BrowserWindow.getAllWindows()[0];
+    const win = mainWindow;
     if (!win || win.isDestroyed()) {
       return { ok: false, error: '窗口不可用，无法导出' };
     }
@@ -2417,7 +2418,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
 
   // 文件选择对话框
   ipcMain.handle(IPC_DIALOG.SHOW_OPEN, async (_event, options: Electron.OpenDialogOptions) => {
-    const win = BrowserWindow.getAllWindows()[0];
+    const win = mainWindow;
     if (!win || win.isDestroyed()) {
       return { canceled: true, filePaths: [] };
     }

@@ -158,6 +158,9 @@
 .chat-message-list .ant-think .ant-think-status-text { overflow: hidden; }
 .chat-message-list .ant-think .ant-think-content { box-sizing: border-box; overflow-wrap: anywhere; }
 .chat-rich-markdown { max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
+.chat-rich-markdown a.patch-link { color: #155bb8; background: #eef5ff; padding: 2px 6px; border-radius: 5px; }
+.chat-rich-markdown a.patch-link:hover { background: #deecff; }
+.patch-link .anticon { margin-right: 5px; }
 .chat-rich-markdown :is(pre, table), .file-preview pre { max-width: 100%; overflow: auto; }
 .chat-rich-markdown table { display: block; width: fit-content; }
 .chat-rich-markdown :is(code,pre), .diff-view pre, .file-preview pre { font-family: Consolas, 'DejaVu Sans Mono', monospace; font-size: 13px; }
@@ -205,6 +208,7 @@
   .workspace-main + .pane-divider:has(+ .workspace-inspector) { display: none; }
 }
 @container (max-width: 700px) {
+  .workspace-header .terminal-label { display: none; }
   .workspace-header { gap: 1px; padding: 0 10px; }
   .model-switch { max-width: 21%; }
   .panel-actions .ant-btn { padding: 0 6px; }

@@ -428,7 +428,8 @@ test('多次委派分别计算目录，显式位置不改项目，SSH 不使用�
   for (const [target,requested,expected] of [
     [undefined,undefined,output],[undefined,'   ',output],[local,undefined,project],
     [local,override,override],[local,undefined,project],[ssh,undefined,'/work/repo'],
-    [ssh,'/work/交付 结果','/work/交付 结果'],[home,undefined,'~'],[home,'~/成果',null],
+    [ssh,'/work/交付 结果','/work/交付 结果'],[home,undefined,'~/'],[home,'~/成果','~/成果'],
+    [ssh,'~','~'],[ssh,'~/','~/'],[local,'~/成果',null],
     [ssh,'D:\\local',null],[local,'relative',null],[ssh,'dir',null],[local,123,null],
     [ssh,'/bad\n# 目录',null],
   ]) {

@@ -18,6 +18,7 @@ import oneDark from 'react-syntax-highlighter/dist/esm/styles/prism/one-dark';
 import {
   CheckOutlined,
   CopyOutlined,
+  DiffOutlined,
 } from '@ant-design/icons';
 import Latex from '@ant-design/x-markdown/plugins/Latex';
 import type { ComponentProps } from '@ant-design/x-markdown';
@@ -182,11 +183,16 @@ function CodeRenderer({
   const specialLang = rawLang.toLowerCase();
   const forceHorizontalScrollbar = specialLang === 'json';
 
+  const isPatch = specialLang === 'diff' || specialLang === 'patch';
+  if (!block || isPatch) {
+    const file = patchFile(code.trim());
+    if (file) return <PatchLink file={file} />;
+  }
   if (!block) {
     return <code style={inlineCodeStyle}>{children}</code>;
   }
 
-  if (specialLang === 'diff' || specialLang === 'patch') return <DiffView patch={code} />;
+  if (isPatch) return <DiffView patch={code} />;
 
   if (specialLang === 'mermaid') {
     return (
@@ -308,6 +314,8 @@ function CodeRenderer({
 
 function ImageRenderer({ src, alt }: ComponentProps) {
   const source = typeof src === 'string' ? src : '';
+  const file = patchFile(source);
+  if (file) return <PatchLink file={file} />;
   return <PreviewImage src={localUrl(source) ?? source} alt={typeof alt === 'string' ? alt : '图片'} />;
 }
 
@@ -343,6 +351,21 @@ function getUrlFileName(urlText: string): string | undefined {
   }
 }
 
+function patchFile(value: string) {
+  if (!/^file:\/\/[^\r\n]+$/i.test(value)) return;
+  const name = getUrlFileName(value);
+  if (name && /\.(patch|diff)$/i.test(name)) return { target: value, name };
+}
+
+function PatchLink({ file, children }: { file: { name: string; target: string }; children?: ReactNode }) {
+  const view = useFileViewer();
+  const label = nodeToText(children).trim();
+  return <a className="patch-link" href={file.target} title={'查看差异 · ' + file.name}
+    onClick={event => { event.preventDefault(); view(file); }}>
+    <DiffOutlined />{label && !/^file:\/\//i.test(label) ? children : file.name}
+  </a>;
+}
+
 function LinkRenderer({
   children,
   domNode: _domNode,
@@ -358,6 +381,8 @@ function LinkRenderer({
     ? localUrl(rawHref) ?? rawHref
     : rawHref;
   const isLocalFile = typeof href === 'string' && isLocalFileUrl(href);
+  const patch = href && patchFile(href);
+  if (patch) return <PatchLink file={patch}>{children}</PatchLink>;
   const title = isLocalFile && typeof href === 'string'
     ? `打开 ${getUrlFileName(href) ?? '本地文件'}`
     : undefined;

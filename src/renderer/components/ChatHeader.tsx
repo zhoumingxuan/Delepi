@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ResumeEditor } from './EditorWorkspace';
 import { Button, Input, Modal } from 'antd';
 import {
-  ApartmentOutlined, DownOutlined, MenuFoldOutlined,
+  ApartmentOutlined, CodeOutlined, DownOutlined, MenuFoldOutlined,
   MenuUnfoldOutlined, PlusOutlined, SearchOutlined, SettingOutlined,
 } from '@ant-design/icons';
 import type { SidebarConversation } from './Sidebar';
@@ -14,6 +14,7 @@ interface HeaderProps {
   title: string;
   project: string;
   onProject: () => void;
+  onOpenTerminal?: () => void;
   model: string;
   isRunning: boolean;
   collapsed: boolean;
@@ -44,6 +45,8 @@ export function ChatHeader(props: HeaderProps) {
       onClick={props.onSettingsClick}><span>{model}</span><DownOutlined /></Button>}
     <div className="panel-actions">
       <ResumeEditor />
+      {props.onOpenTerminal && <Button type="text" title="打开终端窗口" aria-label="打开终端窗口"
+        icon={<CodeOutlined />} onClick={props.onOpenTerminal}><span className="terminal-label">打开终端窗口</span></Button>}
       <Button type="text" aria-pressed={panel === 'tasks'} icon={<ApartmentOutlined />}
         onClick={() => onPanel('tasks')}>任务</Button>
       {collapsed && <Button type="text" icon={<SettingOutlined />} aria-label="设置" title="设置" onClick={props.onSettingsClick} />}

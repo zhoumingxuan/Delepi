@@ -187,7 +187,7 @@ export const Sidebar = memo(function Sidebar({
       {!project ? history : <Tabs className="project-tabs" size="small" centered
         activeKey={directory ? 'directory' : 'history'}
         onChange={key => key === 'history' ? onHistory() :
-          onBrowse(project.id, !!project.ssh && (!hasLocal || activeMode === 'ssh' && project.ids.includes(activeConversationId ?? '')))}
+          onBrowse(project.id, !!project.ssh && (!hasLocal || activeMode !== 'local'))}
         items={[
           { key: 'history', label: '历史对话', children: history },
           { key: 'directory', label: '项目文件', children: folder

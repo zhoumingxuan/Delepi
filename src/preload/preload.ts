@@ -221,6 +221,16 @@ const electronAPI = {
     }) => ipcRenderer.invoke(IPC_EXECUTOR.SEND_TASK_MESSAGE, params),
   },
   ssh: {
+    terminal: {
+      send: (id, request) => ipcRenderer.send(IPC_SSH.TERMINAL, id, request),
+      listen: (id, listener) => {
+        const handler = (_event: Electron.IpcRendererEvent, key: string, data: Parameters<typeof listener>[0]) => {
+          if (key === id) listener(data);
+        };
+        ipcRenderer.on(IPC_SSH.TERMINAL_EVENT, handler);
+        return () => { ipcRenderer.off(IPC_SSH.TERMINAL_EVENT, handler); };
+      },
+    } satisfies import('@shared/ssh-terminal').TerminalApi,
     selectProject: (target?: import('@shared/project-ssh').ProjectSsh) =>
       ipcRenderer.send(IPC_SSH.SELECT_PROJECT, target),
     check: (target: unknown, draft?: unknown) => ipcRenderer.invoke(IPC_SSH.CHECK, target, draft),
@@ -354,6 +364,8 @@ const electronAPI = {
   },
 };
 
-contextBridge.exposeInMainWorld('electronAPI', electronAPI);
+if (!window.opener) {
+  contextBridge.exposeInMainWorld('electronAPI', electronAPI);
+}
 
 export type ElectronAPI = typeof electronAPI;

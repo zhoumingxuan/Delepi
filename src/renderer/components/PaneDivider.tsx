@@ -5,12 +5,14 @@ const panes = {
   sidebar: { label: '对话导航宽度', min: 210, max: 420 },
   inspector: { label: '详情栏宽度', min: 280, max: 740 },
   editor: { label: '编辑区宽度', min: 440, max: 1800 },
+  terminal: { label: '终端宽度', min: 300, max: 1800 },
 };
 
-export function PaneDivider({ pane }: { pane: keyof typeof panes }) {
+export function PaneDivider({ pane, side: override }: { pane: keyof typeof panes; side?: ReturnType<typeof usePaneSide> }) {
   const divider = useRef<HTMLDivElement>(null);
   const drag = useRef<{ start: number; width: number } | null>(null);
-  const side = usePaneSide(pane);
+  const preferred = usePaneSide(pane);
+  const side = override ?? preferred;
   const vertical = side === 'top' || side === 'bottom';
   const before = side === 'left' || side === 'top';
   const { variable, key } = paneSize(pane, vertical);

@@ -28,6 +28,7 @@ import { ChatHeader, QuickOpen, type Panel } from './ChatHeader';
 import { FileViewer } from './FileViewer';
 import { WorkspaceInspector } from './WorkspaceInspector';
 import { PaneDivider } from './PaneDivider';
+import { TerminalWorkspace, useTerminals } from './TerminalWorkspace';
 import { useProjects } from '../hooks/useProjects';
 import '../styles/workspace.css';
 import { ConfigDrawer } from './ConfigDrawer';
@@ -133,7 +134,9 @@ export function ChatShell() {
   }, [browsing?.id, browsing?.ssh]);
   const project = conversationId ? workspace.owner.get(conversationId) : browsing;
   const execution = useExecutionTarget(conversationId, project);
-  const { target, remote, select, draftKey } = execution;
+  const { target, select, draftKey } = execution;
+  const terminals = useTerminals(target?.kind === 'ssh' ? target.ssh : undefined);
+  const openTerminal = terminals.open;
   const [directoryMode, setDirectory] = useState<'auto' | 'local' | 'ssh' | null>(null);
   const directory = directoryMode === 'auto'
     ? (browsing?.ssh && (!isAbsoluteDirectory(browsing.path) || target?.kind === 'ssh') ? 'ssh' : 'local')
@@ -144,13 +147,17 @@ export function ChatShell() {
   const carryDraftTo = useRef<string | null>(null);
   const currentDraft = useRef(draftKey);
   currentDraft.current = draftKey;
-  const createConversation = useCallback(async (profileId?: string) => {
+  const createConversation = useCallback(async (profileId?: string, fromDraft = true) => {
     if (currentDraft.current !== draftKey) return null;
     return createChat(profileId, (id, stillHere) => {
       if (filter && filter !== 'none' && !assign(id, filter)) return false;
       const activate = stillHere && currentDraft.current === draftKey;
+      // 从已有对话新建时按选中的项目确定环境，直发和添加附件保留草稿中的手动选择。
+      if (browsing?.ssh) {
+        const next = fromDraft && !conversationId && target ? target : { kind: 'ssh' as const, projectId: browsing.id, ssh: browsing.ssh };
+        select(next, id);
+      }
       if (!conversationId) {
-        if (remote && target) select(target, id);
         if (activate) carryDraftTo.current = id;
         else {
           const text = draftsRef.current.get(draftKey);
@@ -160,7 +167,7 @@ export function ChatShell() {
       }
       return activate;
     });
-  }, [createChat, assign, filter, conversationId, remote, target, select, draftKey]);
+  }, [createChat, assign, filter, conversationId, browsing, target, select, draftKey]);
 
   // 当前会话错误统一提示一次。
   const shownErrorRef = useRef<string | null>(null);
@@ -662,7 +669,7 @@ const { check } = useConfigReadiness();
       if (!choice) {
         return;
       }
-      const created = await createConversation(choice.kind === 'profile' ? choice.profileId : undefined);
+      const created = await createConversation(choice.kind === 'profile' ? choice.profileId : undefined, false);
       if (created) setDirectory(null);
     } finally {
       newChatPrecheckInFlightRef.current = false;
@@ -875,11 +882,13 @@ const { check } = useConfigReadiness();
           onRename={renameConversation} onCleanupClick={openCleanup} />
       </div>
       {!collapsed && <PaneDivider pane="sidebar" />}
+      <TerminalWorkspace workspace={terminals}>
       <div className="workspace-content">
       <main className="workspace-main" onPointerDown={e => {
         if (overlay && !(e.target as HTMLElement).closest('.workspace-header')) setOverlayOpen(false);
       }}>
         <ChatHeader title={activeConversation?.title || '新对话'} project={project?.name ?? ''}
+          onOpenTerminal={openTerminal}
           onProject={() => project && browseProject(project.id, target?.kind === 'ssh' || (!project.path && !!project.ssh))}
           isRunning={showCancel} collapsed={collapsed} panel={recordOpen ? 'tasks' : panel}
           model={conversationReadiness?.profileName || (conversationModelReady && configConfigured ? '模型方案' : '配置模型')}
@@ -912,6 +921,7 @@ const { check } = useConfigReadiness();
         onSelect={id => { setFilter(''); showHistory(); handleSwitchConversation(id); }} onClose={() => setQuick(false)}
         commands={[
           { label: '新建对话', run: handleNewChat },
+          ...(openTerminal ? [{ label: '打开终端窗口', run: openTerminal }] : []),
           ...(project?.path ? [{ label: '浏览本机目录', run: () => browseProject(project.id, false) }] : []),
           ...(project?.ssh ? [{ label: '浏览远端目录', run: () => browseProject(project.id, true) }] : []),
           { label: '会话任务', run: () => { closePanel(); setPanel('tasks'); } },
@@ -968,6 +978,7 @@ const { check } = useConfigReadiness();
         /></>
       ) : null}
       </div>
+      </TerminalWorkspace>
     </div>
     </FileViewer>
   );
