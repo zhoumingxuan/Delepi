@@ -150,8 +150,8 @@ function Branch({ target, onInsert, relative, revision, folder, onFailure, subsc
 }
 
 export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
-  target, onSelectMode, onInsert, access, onEdit,
-}: BrowserProps & { onSelectMode?: (remote: boolean) => void; access: RootAccess; onEdit: () => void }) {
+  projectId, target, onSelectMode, onInsert, access, onEdit,
+}: BrowserProps & { projectId: string; onSelectMode?: (remote: boolean) => void; access: RootAccess; onEdit: () => void }) {
   const [revision, setRevision] = useState(0);
   const subscribe = useDirectoryRefresh(target, access);
   const [actions, setActions] = useState<HTMLSpanElement | null>(null);
@@ -196,7 +196,7 @@ export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
         <Branch target={target} revision={revision} relative="" onInsert={onInsert} onFailure={access.check} subscribe={subscribe} />
       </TreeContext.Provider>
     </div>
-    <ProjectChanges target={target} revision={revision} selected={selection} select={select} />
+    <ProjectChanges projectId={projectId} target={target} revision={revision} selected={selection} select={select} />
     </>}
   </section>;
 });

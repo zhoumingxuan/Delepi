@@ -204,6 +204,7 @@ export const IPC_PROJECT_FILES = {
   CHECK_ROOT: 'project-files:check-root',
   VERSIONS: 'project-files:versions',
   CHANGES: 'project-files:changes',
+  TASK_ENDED: 'project-files:task-ended',
   MODIFY: 'project-files:modify',
   SAVE_AS: 'project-files:save-as',
   LIST: 'project-files:list', READ: 'project-files:read', SAVE: 'project-files:save',

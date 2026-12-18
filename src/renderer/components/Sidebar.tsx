@@ -191,7 +191,7 @@ export const Sidebar = memo(function Sidebar({
         items={[
           { key: 'history', label: '历史对话', children: history },
           { key: 'directory', label: '项目文件', children: folder
-            ? <ProjectDirectoryPanel key={JSON.stringify([project.id, folder])} target={folder}
+            ? <ProjectDirectoryPanel key={JSON.stringify([project.id, folder])} projectId={project.id} target={folder}
                 access={access} onEdit={() => setEditor(project)}
                 onInsert={onInsert} onSelectMode={hasLocal && project.ssh ? mode => onBrowse(project.id, mode) : undefined} />
             : <Button type="link" onClick={() => setEditor(project)}>设置项目目录</Button> },

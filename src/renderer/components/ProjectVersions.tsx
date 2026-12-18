@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, App, Button, Checkbox, Drawer, Input, Modal, Select, Spin } from 'antd';
 import { BranchesOutlined, FileOutlined, ReloadOutlined, RightOutlined, SearchOutlined } from '@ant-design/icons';
 import type { ChangeList, FileError, VersionRequest, VersionSource, VersionView } from '@shared/project-files';
+import { IPC_PROJECT_FILES } from '@shared/ipc-channels';
+import { targetKey, type ExecutionTarget } from '@shared/project-ssh';
 import { usePaneSide } from './DockLayout';
 import { DiffView } from './DiffView';
 import '../styles/project-versions.css';
@@ -74,8 +76,8 @@ function BatchCommit({ target, list, close, onSaved }: {
   </Modal>;
 }
 
-export function ProjectChanges({ target, revision, selected, select }: {
-  target: VersionSource['target']; revision: number; selected: string; select: (file: string) => void;
+export function ProjectChanges({ projectId, target, revision, selected, select }: {
+  projectId: string; target: VersionSource['target']; revision: number; selected: string; select: (file: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [data, setData] = useState<ChangeList | FileError>();
@@ -84,8 +86,22 @@ export function ProjectChanges({ target, revision, selected, select }: {
   const [refresh, reload] = useState(0);
   useEffect(() => {
     if (!open) return;
+    let timer: number | undefined;
+    const stop = window.electronAPI.on(IPC_PROJECT_FILES.TASK_ENDED, payload => {
+      const task = payload as ExecutionTarget;
+      if (task.projectId !== projectId) return;
+      if (typeof target === 'string'
+        ? task.kind !== 'local' || task.projectDirectory !== target
+        : task.kind !== 'ssh' || targetKey(task) !== targetKey({ kind: 'ssh', projectId, ssh: target })) return;
+      // 并行任务连续结束时合并刷新，避免重复遍历远端目录。
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => reload(n => n + 1), 250);
+    });
+    return () => { stop(); window.clearTimeout(timer); };
+  }, [open, projectId, target]);
+  useEffect(() => {
+    if (!open) return;
     let active = true;
-    setData(undefined);
     window.electronAPI.projectFiles.changes(target).then(result => {
       if (active) setData(result);
     }, () => { if (active) setData({ error: '无法查看更改' }); });

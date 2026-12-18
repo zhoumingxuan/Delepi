@@ -442,6 +442,13 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     }
 
     const messageId = uuidv4();
+    let stopWatchingTasks: (() => void) | undefined;
+    let taskEnded = false;
+    const notifyProject = () => {
+      if (mainWindow.isDestroyed()) return;
+      try { mainWindow.webContents.send(IPC_PROJECT_FILES.TASK_ENDED, executionTarget); }
+      catch { /* 窗口已关闭，不影响任务收尾 */ }
+    };
 
     // AbortController 已由 beginConversationRun 创建
 
@@ -481,6 +488,14 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
         setConversationRunning(conversationId, true),
       );
 
+      // 使用发送时的项目快照，切换会话或环境不改变刷新目标。
+      if (executionTarget.projectId) {
+        stopWatchingTasks = eventBus.on(EXECUTOR_RECORD_SIGNAL_EVENT, signal => {
+          if (signal.conversationId !== conversationId || signal.status === 'running') return;
+          taskEnded = true;
+          notifyProject();
+        });
+      }
       // 启动主智能体
       const result = await runMainAgent({
         executionTarget,
@@ -548,6 +563,8 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
 
       throw error;
     } finally {
+      stopWatchingTasks?.();
+      if (stopWatchingTasks && !taskEnded) notifyProject();
       // 闸门释放与 is_running 复位收敛到 run 真实 settle 出口，
       //   且以实例归属校验为前置——runMainAgent 返回/抛出（含 ERR_ABORTED）后
       //   finally 才执行，此处即本 run 的真实退出点；finishConversationRun 返回
