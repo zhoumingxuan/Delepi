@@ -51,7 +51,7 @@ function FileRow({ entry, path, onInsert, target, relative }: BrowserProps & {
   });
   return <ProjectTreeRow className="remote-row remote-file" relative={relative} directory={false} link={kind === 'link'}
     onPreview={format ? () => open(format) : undefined}>
-    <button className="remote-name" title={kind === 'link' ? '链接仅支持复制路径或引用' : path}
+    <button className="remote-name" data-ignored={entry.ignored || entry.name === '.git'} title={kind === 'link' ? '链接仅支持复制路径或引用' : path}
       disabled={kind === 'link'} onClick={() => open()}>
       <Icon data-kind={kind} /><span dir="auto">{entry.name}</span>
     </button>
@@ -67,7 +67,7 @@ type BranchProps = BrowserProps & {
   onFailure?: () => void;
   relative: string;
   revision: number;
-  folder?: { name: string; path: string };
+  folder?: { name: string; path: string; ignored?: boolean };
 };
 
 const pageSize = 80;
@@ -103,7 +103,8 @@ function Branch({ target, onInsert, relative, revision, folder, onFailure, subsc
     if (!open || pending || !data || 'error' in data) return;
     return subscribe(relative, { path: data.directory, mtime: data.mtime, update: listing => {
       if ('error' in listing || (data.directory === listing.directory && data.entries.length === listing.entries.length &&
-        data.entries.every((item, i) => item.name === listing.entries[i].name && item.type === listing.entries[i].type))) return;
+        data.entries.every((item, i) => item.name === listing.entries[i].name && item.type === listing.entries[i].type &&
+          item.ignored === listing.entries[i].ignored))) return;
       setResult({ revision, data: listing });
     } });
   }, [open, pending, data, subscribe, relative, revision]);
@@ -111,7 +112,7 @@ function Branch({ target, onInsert, relative, revision, folder, onFailure, subsc
   const directory = data && 'directory' in data ? data.directory : location;
   return <>
     {folder ? <ProjectTreeRow className="remote-row remote-folder" directory relative={relative} expand={() => setOpen(true)}>
-      <button className="remote-name" title={folder.path} aria-expanded={open} onClick={() => {
+      <button className="remote-name" data-ignored={folder.ignored} title={folder.path} aria-expanded={open} onClick={() => {
         if (open) setResult(undefined);
         setOpen(!open);
       }}>
@@ -137,9 +138,9 @@ function Branch({ target, onInsert, relative, revision, folder, onFailure, subsc
           const path = data.directory + (data.directory.endsWith(separator) ? '' : separator) + item.name;
           const child = relative ? `${relative}/${item.name}` : item.name;
           return item.type === 'directory'
-            ? <Branch key={item.name} target={target} onInsert={onInsert} folder={{ name: item.name, path }}
+            ? <Branch key={item.name} target={target} onInsert={onInsert} folder={{ name: item.name, path, ignored: folder?.ignored || item.ignored || item.name === '.git' }}
                 relative={child} revision={revision} onFailure={onFailure} subscribe={subscribe} />
-            : <FileRow key={item.name} target={target} relative={child} entry={item} path={path} onInsert={onInsert} />;
+            : <FileRow key={item.name} target={target} relative={child} entry={folder?.ignored ? { ...item, ignored: true } : item} path={path} onInsert={onInsert} />;
         })}
         {limit < data.entries.length && <Button type="link" size="small" onClick={() => setLimit(n => n + pageSize)}>
           显示更多（剩余 {data.entries.length - limit}）
@@ -156,6 +157,7 @@ export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
   const subscribe = useDirectoryRefresh(target, access);
   const [actions, setActions] = useState<HTMLSpanElement | null>(null);
   const [selection, select] = useState('');
+  const [repository, setRepository] = useState<{ folder: string }>();
   const local = typeof target === 'string';
   const host = local ? '' : target.host.includes(':') ? `[${target.host}]` : target.host;
   const address = local ? '本机目录' : `${target.username}@${host}${target.port === 22 ? '' : ':' + target.port}`;
@@ -192,11 +194,13 @@ export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
     <div className="directory-tree" onClickCapture={e => {
       if ((e.target as Element).closest('.remote-file, .remote-root, .remote-folder')) select('');
     }}>
-      <TreeContext.Provider value={{ target, actions, history: select, refresh: () => setRevision(n => n + 1) }}>
+      <TreeContext.Provider value={{ target, actions, history: select, repository: folder => setRepository({ folder }),
+        refresh: () => setRevision(n => n + 1) }}>
         <Branch target={target} revision={revision} relative="" onInsert={onInsert} onFailure={access.check} subscribe={subscribe} />
       </TreeContext.Provider>
     </div>
-    <ProjectChanges projectId={projectId} target={target} revision={revision} selected={selection} select={select} />
+    <ProjectChanges projectId={projectId} target={target} revision={revision} selected={selection} select={select}
+      repository={repository} refreshTree={() => setRevision(n => n + 1)} />
     </>}
   </section>;
 });

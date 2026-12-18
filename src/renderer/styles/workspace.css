@@ -48,7 +48,12 @@
 .project-tabs .ant-tabs-body { height: 100%; }
 .project-tabs .ant-tabs-content-active { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .project-tabs .history-heading { padding: 8px 16px 0; }
-.project-form { display: grid; gap: 14px; padding: 10px 0; }
+.project-form { display: grid; gap: 12px; padding: 10px 4px 10px 0; max-height: calc(100vh - 160px); overflow-y: auto; }
+.project-ssh-host .ant-segmented { margin-top: 6px; }
+.project-key { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 12px; }
+.project-key button span { overflow: hidden; text-overflow: ellipsis; }
+.project-fingerprint { background: #f2f7ff; padding: 10px; border-radius: 8px; font-size: 13px; }
+.project-fingerprint code { display: block; margin: 5px 0 8px; overflow-wrap: anywhere; }
 .project-form label > .ant-input, .project-form .ant-space-compact, .project-form .ant-input-number { margin-top: 6px; }
 .project-ssh-toggle, .project-ssh-test { display: flex; align-items: center; gap: 12px; }
 .project-ssh-toggle { justify-content: space-between; border-top: 1px solid #e6edf4; padding-top: 14px; }

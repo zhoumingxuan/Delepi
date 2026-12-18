@@ -100,7 +100,11 @@ export interface ElectronAPI {
   projectFiles: import('@shared/project-files').ProjectFiles;
   ssh: {
     selectProject: (target?: import('@shared/project-ssh').ProjectSsh) => void;
-    check: (target: import('@shared/project-ssh').ProjectSsh) => Promise<import('@shared/project-ssh').SshStatus>;
+    check: (target: import('@shared/project-ssh').ProjectSsh, draft?: import('@shared/project-ssh').SshCredentials) =>
+      Promise<import('@shared/project-ssh').SshCheck>;
+    save: (target: import('@shared/project-ssh').ProjectSsh, draft: import('@shared/project-ssh').SshCredentials) =>
+      Promise<{ authId: string; authType: import('@shared/project-ssh').SshCredentials['type'] } | { error: string }>;
+    forget: (target: import('@shared/project-ssh').ProjectSsh) => Promise<void>;
   };
   python: {
     /** 下载/安装 Python */

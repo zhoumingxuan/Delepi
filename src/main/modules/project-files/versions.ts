@@ -12,7 +12,7 @@ import { decode } from './text';
 import { openStore, type ProjectRoot, type Store } from './version-store';
 import { remoteChanges } from './remote-changes';
 
-async function currentFile({ target, relative }: VersionSource) {
+export async function currentFile({ target, relative }: VersionSource) {
   if (typeof target !== 'string') {
     const ssh = projectSsh(target);
     if (!ssh) throw new ProjectFileError('远端项目目录无效');
@@ -42,7 +42,7 @@ async function currentFile({ target, relative }: VersionSource) {
   }
 }
 
-function compare(relative: string, previous?: Buffer, current?: Buffer) {
+export function compare(relative: string, previous?: Buffer, current?: Buffer) {
   if (!previous && !current) return { notice: '该版本中也没有此文件' };
   if (current && previous?.equals(current)) return { notice: '与所选版本一致' };
   if (/\.(docx|xlsx)$/i.test(relative)) {
@@ -79,7 +79,7 @@ export const changes: ProjectFiles['changes'] = target => fileOperation('无法�
 });
 
 const pending = new Map<string, Promise<unknown>>();
-async function exclusive<T>(target: ProjectRoot, run: () => Promise<T>) {
+export async function exclusive<T>(target: ProjectRoot, run: () => Promise<T>) {
   const key = JSON.stringify(target);
   const result = (pending.get(key) ?? Promise.resolve()).then(run, run);
   pending.set(key, result);

@@ -1,3 +1,4 @@
+import { markIgnored } from '../project-files/git-worktree';
 import { compareEntries, ProjectFileError } from '../project-files/common';
 import type { SFTPWrapper } from 'ssh2';
 import { posix } from 'node:path';
@@ -31,7 +32,7 @@ export async function withProjectPath<T>(
   }
 }
 
-async function readDirectory(sftp: SFTPWrapper, directory: string, mtime?: number) {
+async function readDirectory(sftp: SFTPWrapper, directory: string, target: unknown, mtime?: number) {
   const rows = await promisify(sftp.readdir.bind(sftp))(directory);
   const entries: DirectoryEntry[] = [];
   for (const { filename: name, attrs } of rows) {
@@ -39,13 +40,15 @@ async function readDirectory(sftp: SFTPWrapper, directory: string, mtime?: numbe
     entries.push({ name, type: attrs.isDirectory() ? 'directory' : attrs.isSymbolicLink() ? 'link' : 'file' });
   }
   entries.sort(compareEntries);
+  const ssh = projectSsh(target);
+  if (ssh) await markIgnored({ ...ssh, directory }, entries);
   return { directory, entries, mtime };
 }
 
 export function listProjectDirectory(input: unknown, relative: unknown): Promise<DirectoryListing> {
   return withProjectPath(input, relative, '无法读取目录，请检查路径或权限', async (sftp, path) => {
     const attrs = await promisify(sftp.stat.bind(sftp))(path).catch(() => undefined);
-    return readDirectory(sftp, path, attrs?.mtime);
+    return readDirectory(sftp, path, input, attrs?.mtime);
   });
 }
 
@@ -62,7 +65,7 @@ export const refreshRemote: ProjectFiles['refreshRemote'] = (target, folders) =>
         if (relative && await realpath(path) !== path) continue;
         const attrs = await stat(path);
         if (mtime !== undefined && attrs.mtime === mtime) continue;
-        updates.push({ relative, listing: await readDirectory(sftp, path, attrs.mtime) });
+        updates.push({ relative, listing: await readDirectory(sftp, path, target, attrs.mtime) });
       } catch (error) {
         if (!relative) throw error;
         // 子目录可能刚被移走，父目录的结果会移除对应节点。

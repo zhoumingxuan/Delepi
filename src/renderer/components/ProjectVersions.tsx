@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, App, Button, Checkbox, Drawer, Input, Modal, Select, Spin } from 'antd';
-import { BranchesOutlined, FileOutlined, ReloadOutlined, RightOutlined, SearchOutlined } from '@ant-design/icons';
-import type { ChangeList, FileError, VersionRequest, VersionSource, VersionView } from '@shared/project-files';
+import { BranchesOutlined, CompressOutlined, ExpandOutlined, FileOutlined, ReloadOutlined, RightOutlined, SearchOutlined } from '@ant-design/icons';
+import type { ChangeList, FileError, GitState, VersionRequest, VersionSource, VersionView } from '@shared/project-files';
+import { GitPanel } from './GitPanel';
 import { IPC_PROJECT_FILES } from '@shared/ipc-channels';
 import { targetKey, type ExecutionTarget } from '@shared/project-ssh';
 import { usePaneSide } from './DockLayout';
@@ -76,14 +77,30 @@ function BatchCommit({ target, list, close, onSaved }: {
   </Modal>;
 }
 
-export function ProjectChanges({ projectId, target, revision, selected, select }: {
+export function ProjectChanges({ projectId, target, revision, selected, select, repository, refreshTree }: {
   projectId: string; target: VersionSource['target']; revision: number; selected: string; select: (file: string) => void;
+  repository?: { folder: string }; refreshTree: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [data, setData] = useState<ChangeList | FileError>();
+  const [data, setData] = useState<ChangeList | FileError | GitState>();
+  const [folder, setFolder] = useState<string | null>('');
+  const [repositories, setRepositories] = useState<string[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState('');
+  const [expanded, setExpanded] = useState(false);
   const [batch, setBatch] = useState<ChangeList>();
   const [refresh, reload] = useState(0);
+  function choose(value: string | null) {
+    if (busy) return;
+    setOpen(true);
+    setFolder(value);
+    setData(undefined);
+    setFilter('');
+    select('');
+    reload(n => n + 1);
+  }
+  useEffect(() => { if (repository) choose(repository.folder); }, [repository]);
   useEffect(() => {
     if (!open) return;
     let timer: number | undefined;
@@ -102,32 +119,66 @@ export function ProjectChanges({ projectId, target, revision, selected, select }
   useEffect(() => {
     if (!open) return;
     let active = true;
-    window.electronAPI.projectFiles.changes(target).then(result => {
-      if (active) setData(result);
-    }, () => { if (active) setData({ error: '无法查看更改' }); });
+    setLoading(true);
+    const api = window.electronAPI.projectFiles;
+    async function load() {
+      if (folder !== null && api.git) {
+        const result = await api.git({ action: 'status', target, folder });
+        if ('error' in result || 'root' in result) return result;
+        if (!('cache' in result)) return { error: '无法读取仓库状态' };
+      }
+      return api.changes(target);
+    }
+    load().then(result => {
+      if (!active) return;
+      if ('root' in result) setRepositories(previous => folder
+        ? [...new Set([...previous, folder, ...result.repositories])] : result.repositories);
+      setData(result);
+    }, () => { if (active) setData({ error: '无法查看更改' }); })
+      .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [open, target, revision, refresh]);
-  const list = data && 'files' in data ? data : undefined;
+  }, [open, target, folder, revision, refresh]);
+  const native = data && 'root' in data ? data : undefined;
+  const list = data && 'last' in data ? data : undefined;
   const rows = list?.files.filter(f => f.relative.toLowerCase().includes(filter.toLowerCase())) ?? [];
-  return <div className="project-changes" data-open={open}>
+  const remote = typeof target !== 'string';
+  const choices = [...new Set(['', ...repositories, ...(folder ? [folder] : [])])];
+  const project = remote ? target.directory : target;
+  const rootLabel = native?.prefix ? '上级仓库 · ' + native.root.split('/').at(-1) :
+    (remote ? '远端 · ' : '') + (project.split(/[\\/]/).filter(Boolean).at(-1) || project);
+  const cache = remote && (list || folder === null);
+  const expandLabel = expanded ? '恢复目录和更改' : '展开更改面板';
+  return <div className="project-changes" data-open={open} data-expanded={open && expanded}>
     <div className="changes-toolbar">
       <button className="changes-heading" aria-expanded={open} aria-label={open ? '收起更改' : '查看更改'}
-        title="Git 更改" onClick={() => { setOpen(!open); select(''); }}>
+        title="Git 更改" disabled={busy} onClick={() => { setOpen(!open); select(''); }}>
         <RightOutlined rotate={open ? 90 : 0} /><BranchesOutlined />更改
-        {open && <span>{list?.files.length}</span>}
+        {open && <span>{native ? new Set(native.files.map(f => f.relative)).size : list?.files.length}</span>}
       </button>
+      {open && loading && <Spin size="small" />}
+      {open && (remote || choices.length > 1 || native?.prefix) &&
+        <Select size="small" variant="borderless" aria-label="选择 Git 仓库" disabled={busy} className="git-repository"
+          popupMatchSelectWidth={240}
+          value={cache ? 'cache' : 'repo:' + folder} onChange={key => choose(key === 'cache' ? null : key.slice(5))}
+          options={[...choices.map(name => ({ value: 'repo:' + name, label: name || rootLabel })),
+            ...(remote ? [{ value: 'cache', label: '本机缓存' }] : [])]} />}
+      {open && native && <Button size="small" type="text" title={expandLabel} aria-label={expandLabel}
+        icon={expanded ? <CompressOutlined /> : <ExpandOutlined />} onClick={() => setExpanded(value => !value)} />}
       {open && list && rows.length > 0 && <Button type="link" size="small" disabled={!rows.some(file => !file.staged)}
         onClick={() => setBatch({ ...list, files: rows })}>批量提交</Button>}
     </div>
     {batch && <BatchCommit target={target} list={batch} close={() => setBatch(undefined)}
       onSaved={() => { setBatch(undefined); select(''); reload(n => n + 1); }} />}
-    {open && <>
+    {open && native && <GitPanel key={native.root + native.branch} target={target} folder={folder ?? ''} state={native}
+      busy={busy} setBusy={setBusy} loading={loading} historyOpen={!!selected}
+      refresh={tree => tree ? refreshTree() : reload(n => n + 1)} />}
+    {open && !native && <>
     {list && (list.files.length > 8 || filter) && <Input size="small" prefix={<SearchOutlined />} allowClear
       placeholder="筛选文件" value={filter} onChange={e => setFilter(e.target.value)} />}
-    {!data ? <Spin /> : 'error' in data ? <div role="alert" className="remote-state">{data.error}</div> :
+    {data && 'error' in data ? <div role="alert" className="remote-state">{data.error}</div> : list &&
       <div className="changes-scroll">
-        {data.notice && <div className="remote-state">{data.notice}</div>}
-        {!rows.length && !data.notice && <div className="history-empty">{filter ? '无匹配文件' : '暂无更改'}</div>}
+        {list.notice && <div className="remote-state">{list.notice}</div>}
+        {!rows.length && !list.notice && <div className="history-empty">{filter ? '无匹配文件' : '暂无更改'}</div>}
         {rows.map(({ relative, status }) => {
           const split = relative.lastIndexOf('/');
           return <button className="change-file" key={relative} title={relative} data-kind={status}

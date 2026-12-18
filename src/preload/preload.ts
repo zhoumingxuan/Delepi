@@ -223,8 +223,9 @@ const electronAPI = {
   ssh: {
     selectProject: (target?: import('@shared/project-ssh').ProjectSsh) =>
       ipcRenderer.send(IPC_SSH.SELECT_PROJECT, target),
-    check: (target: import('@shared/project-ssh').ProjectSsh) =>
-      ipcRenderer.invoke(IPC_SSH.CHECK, target),
+    check: (target: unknown, draft?: unknown) => ipcRenderer.invoke(IPC_SSH.CHECK, target, draft),
+    save: (target: unknown, draft: unknown) => ipcRenderer.invoke(IPC_SSH.SAVE, target, draft),
+    forget: (target: unknown) => ipcRenderer.invoke(IPC_SSH.FORGET, target),
   },
   projectFiles: {
     refreshRemote: (target, folders) => ipcRenderer.invoke(IPC_PROJECT_FILES.REFRESH_REMOTE, target, folders),
@@ -244,6 +245,7 @@ const electronAPI = {
     modify: request => ipcRenderer.invoke(IPC_PROJECT_FILES.MODIFY, request),
     saveAs: file => ipcRenderer.invoke(IPC_PROJECT_FILES.SAVE_AS, file),
     changes: target => ipcRenderer.invoke(IPC_PROJECT_FILES.CHANGES, target),
+    git: request => ipcRenderer.invoke(IPC_PROJECT_FILES.GIT, request),
     versions: request => ipcRenderer.invoke(IPC_PROJECT_FILES.VERSIONS, request),
     list: file => ipcRenderer.invoke(IPC_PROJECT_FILES.LIST, file),
     readText: file => ipcRenderer.invoke(IPC_PROJECT_FILES.READ, file),

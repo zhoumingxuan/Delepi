@@ -96,11 +96,17 @@ export function useProjects(conversationId: string | null) {
     const next = id ? items.map(p => p.id === id ? { ...p, name, path, ssh } : p)
       : [...items, { id: target, name, path, ssh, ids: [] }];
     if (!save(next)) return false;
+    const previous = items.find(p => p.id === id)?.ssh;
+    if (previous?.authId && previous.authId !== ssh?.authId) void window.electronAPI.ssh.forget(previous);
     return target;
   }, [message, save]);
 
   const remove = useCallback((id: string) => {
-    if (save((current.current ?? []).filter(p => p.id !== id))) setFilter('');
+    const ssh = current.current?.find(p => p.id === id)?.ssh;
+    if (save((current.current ?? []).filter(p => p.id !== id))) {
+      if (ssh?.authId) void window.electronAPI.ssh.forget(ssh);
+      setFilter('');
+    }
   }, [save]);
 
   return useMemo(() => ({ projects: projects ?? [], owner, conversationFor, filter, setFilter, assign, update, remove, forget, unavailable: projects === null }),

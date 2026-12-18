@@ -25,6 +25,31 @@
 .changes-heading > span:not(.anticon) { color: #6a7891; font-weight: 400; margin-left: auto; }
 .project-changes .history-empty { padding: 12px 0; }
 .changes-scroll { min-height: 0; overflow: auto; }
+.project-changes[data-open=true]:has(.git-panel) { max-height: min(68%, max(262px, 52%)); }
+.project-changes[data-expanded=true]:has(.git-panel) { flex: 1; max-height: none; }
+.remote-panel:has(.project-changes[data-expanded=true] .git-panel) .directory-tree { display: none; }
+.changes-toolbar:has(.git-repository) { gap: 1px; }
+.workspace .changes-toolbar:has(.git-repository) .changes-heading { flex: none; padding-inline: 3px; }
+.changes-toolbar:has(.git-repository) .changes-heading > .anticon:nth-child(2) { display: none; }
+.git-repository { min-width: 0; flex: 1; font-size: 12px; }
+.git-panel { overflow: auto; min-height: 0; }
+.git-line { display: flex; align-items: center; min-width: 0; gap: 4px; }
+.git-line > .ant-btn { flex: none; gap: 3px; }
+.git-line > .ant-btn:disabled { color: #91a0b7; }
+.git-branch, .git-heading { color: #516681; font-size: 12px; padding: 2px 0 2px 6px; }
+.git-branch > span:nth-child(2), .git-heading > span { flex: 1; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.git-commit { margin: 3px 0 6px; }
+.git-commit input { min-width: 0; font-size: 13px; }
+.git-group { border-top: 1px solid #e2e9f3; }
+.git-heading { position: sticky; top: 0; background: #f5f8fc; z-index: 1; }
+.git-heading strong { font-weight: 500; }
+.git-file { gap: 0; border-radius: 6px; }
+.workspace .git-file .change-file { min-width: 0; padding: 4px 3px 4px 6px; text-align: left; }
+.git-line:not(:hover):not(:focus-within) .git-restore { width: 0; padding: 0; opacity: 0; overflow: hidden; }
+.git-restore-paths { max-height: 30vh; margin-bottom: 10px; overflow: auto; overflow-wrap: anywhere; color: #526681; }
+.git-file:hover, .git-file[data-active=true] { background: #e3eefc; }
+.git-file [data-kind=U] b { color: #147563; }
+.git-file [data-kind=C] b { color: #b63838; }
 .workspace .change-file { display: flex; align-items: center; gap: 8px; width: 100%; font-size: 13px;
   padding: 7px 8px; border-radius: 6px; color: #32435e; line-height: 20px; }
 .change-file:hover { background: #eaf0f9; }

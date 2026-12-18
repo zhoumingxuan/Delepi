@@ -108,7 +108,7 @@ export const gitTool = {
     name: 'git', displayName: 'Git 版本管理',
     buildDescription: (remote: boolean) => `
     - Git 版本管理工具
-    - a.可查询项目状态、差异与历史。
+    - a.可查询项目状态、差异与历史，拉取和提交等等所有Git命令。
     - b.若有明确发起 Git 提交需求或得到Git 提交授权，则允许发起提交；否则禁止自行发起提交。
     ${remote ? '- 项目文件位于【目标环境】，Git 仓库位于【本机环境】。' : ''}
     `,

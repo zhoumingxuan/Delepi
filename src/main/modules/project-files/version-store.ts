@@ -11,7 +11,7 @@ import { digest, ProjectFileError } from './common';
 
 export type ProjectRoot = VersionSource['target'];
 
-function gitAt(cwd: string, signal?: AbortSignal) {
+export function gitAt(cwd: string, signal?: AbortSignal) {
   const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
   const { gitLocation, env } = setupEnvironment({
     LOCAL_GIT_DIRECTORY: app.isPackaged ? path.join(process.resourcesPath, 'git') : path.resolve('node_modules/dugite/git'),
@@ -21,14 +21,15 @@ function gitAt(cwd: string, signal?: AbortSignal) {
   return (args: string[], input?: Buffer, index?: string) => new Promise<Buffer>((resolve, reject) => {
     const child = execFile(gitLocation, ['--no-pager', '-c', 'core.quotepath=false',
       '-c', 'core.fsmonitor=false', '-c', 'color.ui=false', ...args], {
-      cwd, env: index ? { ...env, GIT_INDEX_FILE: index } : env, signal, windowsHide: true,
-      timeout: 20000, maxBuffer: 8 * 1024 * 1024, encoding: 'buffer',
+      cwd, env: index ? { ...env, GIT_INDEX_FILE: index } : args[0] === 'check-ignore' ? { ...env, GIT_LITERAL_PATHSPECS: '0' } : env,
+      signal, windowsHide: true,
+      timeout: ['fetch', 'pull', 'push'].includes(args[0]) ? 90000 : 20000, maxBuffer: 8 * 1024 * 1024, encoding: 'buffer',
     }, (error, stdout, stderr) => {
-      if (!error) return resolve(stdout);
+      if (!error || (args[0] === 'check-ignore' && error.code === 1)) return resolve(stdout);
       const reason = stderr.toString().trim();
       reject(new ProjectFileError(signal?.aborted ? '已取消' :
         error.code === 'ENOENT' ? '未找到内置 Git 或项目目录' :
-          reason.slice(0, 420) || 'Git 操作未完成，请刷新后重试'));
+          reason.replace(/(https?:\/\/)[^\s/]+@/gi, '$1').slice(0, 420) || 'Git 操作未完成，请刷新后重试'));
     });
     child.stdin?.on('error', () => {}).end(input);
   });

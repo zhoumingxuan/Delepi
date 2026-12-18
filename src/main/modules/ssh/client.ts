@@ -1,17 +1,13 @@
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
 import { promisify } from 'node:util';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { Client, type AnyAuthMethod, type ServerHostKeyAlgorithm, type SFTPWrapper } from 'ssh2';
-import { projectSsh, sshStatus, sshTarget, type SshStatus, type SshTarget } from '../../../shared/project-ssh';
-
-export class SshError extends Error {
-  constructor(readonly status: SshStatus) {
-    super(sshStatus[status]);
-  }
-}
+import { Client, type ServerHostKeyAlgorithm, type SFTPWrapper } from 'ssh2';
+import { projectSsh, sshTarget, type SshCheck, type SshStatus, type SshTarget } from '../../../shared/project-ssh';
+import { loginCredentials, SshError } from './credentials';
+export { SshError } from './credentials';
 
 // OpenSSH 默认端口使用主机名，其他端口使用 [host]:port。兼容 HashKnownHosts。
 function matchesHost(entry: string, host: string): boolean {
@@ -46,36 +42,32 @@ async function knownHosts(directory: string, target: SshTarget) {
     } else continue;
     keys.add(key);
   }
-  if (!keys.size) throw new SshError('unknown');
+
   return {
-    algorithms: { serverHostKey: [...algorithms] },
+    algorithms: keys.size ? { serverHostKey: [...algorithms] } : undefined,
+    unknown: !keys.size && !target.fingerprint,
     verify: (key: Buffer) => {
       const encoded = key.toString('base64');
-      return keys.has(encoded) && !revoked.has(encoded);
+      return !revoked.has(encoded) && (!keys.size || keys.has(encoded)) &&
+        (!target.fingerprint || target.fingerprint === fingerprint(key));
     },
   };
 }
 
-async function authMethods(directory: string, username: string) {
-  const methods: AnyAuthMethod[] = [];
-  const agent = process.env.SSH_AUTH_SOCK ||
-    (process.platform === 'win32' ? '\\\\.\\pipe\\openssh-ssh-agent' : '');
-  if (agent) methods.push({ type: 'agent', username, agent });
-  for (const name of ['id_ed25519', 'id_ecdsa', 'id_rsa']) {
-    const key = await readFile(path.join(directory, name)).catch(() => undefined);
-    if (key) methods.push({ type: 'publickey', username, key });
-  }
-  if (!methods.length) throw new SshError('auth');
-  return methods;
+const fingerprint = (key: Buffer) => 'SHA256:' + createHash('sha256').update(key).digest('base64').replace(/=+$/, '');
+class UnknownHost extends SshError {
+  constructor(readonly fingerprint: string) { super('unknown'); }
 }
 
-async function connect(input: SshTarget, signal: AbortSignal, disconnected: () => void): Promise<Client> {
+async function connect(input: SshTarget, signal: AbortSignal, disconnected: () => void, draft?: unknown): Promise<Client> {
   const target = sshTarget(input);
   if (!target || (target.host.includes(':') && isIP(target.host) !== 6)) throw new SshError('invalid');
   signal.throwIfAborted();
   const directory = path.join(homedir(), '.ssh');
   const known = await knownHosts(directory, target);
-  const authHandler = await authMethods(directory, target.username);
+  const credentials = await loginCredentials(target, draft);
+  const auth = credentials.type === 'password' ? { password: credentials.password }
+    : { privateKey: credentials.privateKey, passphrase: credentials.passphrase };
   signal.throwIfAborted();
 
   const client = new Client();
@@ -94,9 +86,14 @@ async function connect(input: SshTarget, signal: AbortSignal, disconnected: () =
       client.once('close', () => { disconnected(); reject(new SshError('failed')); });
       client.once('ready', () => resolve(client));
       client.connect({
-        ...target, authHandler, algorithms: known.algorithms,
+        host: target.host, port: target.port, username: target.username, ...auth, algorithms: known.algorithms,
+        authHandler: credentials.type === 'password' ? ['password'] : ['publickey'],
         hostVerifier: (key: Buffer) => {
           mismatch = !known.verify(key);
+          if (!mismatch && known.unknown) {
+            reject(new UnknownHost(fingerprint(key)));
+            return false;
+          }
           return !mismatch;
         },
         readyTimeout: 15000, keepaliveInterval: 15000, keepaliveCountMax: 3,
@@ -112,12 +109,12 @@ class ProjectConnection {
   private pending?: Promise<Client>;
   private readonly controller = new AbortController();
   private users = 0;
-  constructor(readonly target: SshTarget) {}
+  constructor(readonly target: SshTarget, private readonly draft?: unknown) {}
 
   ready() {
     if (!this.pending) {
       const clear = () => { if (this.pending === pending) this.pending = undefined; };
-      const pending = connect(this.target, this.controller.signal, clear);
+      const pending = connect(this.target, this.controller.signal, clear, this.draft);
       this.pending = pending;
       pending.catch(clear);
     }
@@ -130,7 +127,11 @@ class ProjectConnection {
     this.pending?.then(client => client.end(), () => {});
   }
 
-  async run<T>(run: (sftp: SFTPWrapper) => Promise<T>, signal?: AbortSignal) {
+  run<T>(run: (sftp: SFTPWrapper) => Promise<T>, signal?: AbortSignal) {
+    return this.use(client => openChannel(client, run, signal), signal);
+  }
+
+  async use<T>(run: (client: Client) => Promise<T>, signal?: AbortSignal) {
     signal?.throwIfAborted();
     this.users++;
     let cancel: (() => void) | undefined;
@@ -142,7 +143,7 @@ class ProjectConnection {
       })]) : await pending;
       if (cancel) signal?.removeEventListener('abort', cancel);
       signal?.throwIfAborted();
-      return await openChannel(client, run, signal);
+      return await run(client);
     } finally {
       if (cancel) signal?.removeEventListener('abort', cancel);
       this.users--;
@@ -154,7 +155,8 @@ class ProjectConnection {
 let selected: ProjectConnection | undefined;
 function matches(target: SshTarget) {
   const active = selected?.target;
-  return active && active.host === target.host && active.port === target.port && active.username === target.username;
+  return active && active.host === target.host && active.port === target.port && active.username === target.username &&
+    active.authId === target.authId && active.authType === target.authType && active.fingerprint === target.fingerprint;
 }
 
 export function selectProjectSsh(input?: unknown) {
@@ -172,11 +174,11 @@ export function remotePath(home: string, directory: string, file = '.') {
   return path.posix.resolve(home, expand(directory), expand(file));
 }
 
-export async function checkProjectSsh(input: unknown): Promise<SshStatus> {
+export async function checkProjectSsh(input: unknown, draft?: unknown): Promise<SshCheck> {
   const target = projectSsh(input);
   if (!target) return 'invalid';
   try {
-    return await new ProjectConnection(target).run(async (sftp): Promise<SshStatus> => {
+    return await new ProjectConnection(target, draft).run(async (sftp): Promise<SshStatus> => {
       const home = await promisify(sftp.realpath.bind(sftp))('.');
       try {
         const dir = await promisify(sftp.opendir.bind(sftp))(remotePath(home, target.directory));
@@ -187,6 +189,7 @@ export async function checkProjectSsh(input: unknown): Promise<SshStatus> {
       }
     });
   } catch (error) {
+    if (error instanceof UnknownHost) return { fingerprint: error.fingerprint };
     return error instanceof SshError ? error.status : 'failed';
   }
 }
@@ -196,6 +199,11 @@ export function withProjectSftp<T>(
 ): Promise<T> {
   const connection = selected && matches(target) ? selected : new ProjectConnection(target);
   return connection.run(run, signal);
+}
+
+export function withProjectClient<T>(target: SshTarget, run: (client: Client) => Promise<T>) {
+  const connection = selected && matches(target) ? selected : new ProjectConnection(target);
+  return connection.use(run);
 }
 
 // 每次操作独占 SFTP 通道，取消一个任务不关闭其它通道。

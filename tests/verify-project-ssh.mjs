@@ -1,4 +1,4 @@
-// node --test scripts/verify-project-ssh.mjs
+// node --test tests/verify-project-ssh.mjs
 // 临时主目录 + 一次性密钥 + 内存文件系统。只监听回环地址，不启动 shell 或 Python。
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,6 +16,7 @@ const home = await mkdtemp(path.join(tmpdir(), 'delepi-sftp-'));
 const { outputFiles } = await build({
   stdin: { resolveDir: fileURLToPath(new URL('../src/main/tools/', import.meta.url)),
     contents: `
+      export {saveCredentials,forgetCredentials} from '../modules/ssh/credentials';
       export {checkProjectSsh,selectProjectSsh} from '../modules/ssh/client';
       export {listProjectDirectory,refreshRemote} from '../modules/ssh/directory';
       export {list,readText,saveText} from '../modules/project-files/text';
@@ -36,7 +37,15 @@ const { outputFiles } = await build({
   define: { 'process.env.SSH_AUTH_SOCK': '""', 'process.platform': '"linux"' },
   plugins:[{name:'isolate-home', setup(b) {
     b.onResolve({filter:/^electron$/}, () => ({path:'electron', namespace:'fixture'}));
-    b.onLoad({filter:/^electron$/,namespace:'fixture'}, () => ({contents:'export const app = {getPath: () => process.cwd()}; export const dialog={showMessageBox: async()=>({response:globalThis.gitResponse??0})}; export const shell={trashItem:p=>globalThis.testTrash(p)}'}));
+    b.onLoad({filter:/^electron$/,namespace:'fixture'}, () => ({contents:`
+      export const app = {getPath: () => ${JSON.stringify(home)}};
+      export const safeStorage = {
+        isAsyncEncryptionAvailable: async()=>true, getSelectedStorageBackend: ()=>'test',
+        encryptStringAsync: async s=>Buffer.from(s), decryptStringAsync: async b=>({result:b.toString()}),
+      };
+      export const dialog={showMessageBox: async()=>({response:globalThis.gitResponse??0})};
+      export const shell={trashItem:p=>globalThis.testTrash(p)};
+    `}));
     b.onResolve({filter:/utils\/storage-paths$/}, () => ({path:'storage',namespace:'fixture'}));
     b.onLoad({filter:/^storage$/,namespace:'fixture'}, () => ({contents:'export const resolveClientBinDir = () => '+JSON.stringify(home)}));
     b.onResolve({filter:/^node:os$/}, () => ({path:'os', namespace:'fixture'}));
@@ -167,7 +176,8 @@ const server = new Server({hostKeys:[serverKey.private]}, client => {
       client.user=ctx.username;
       return ctx.accept();
     }
-    ctx.reject(['publickey']);
+    if (ctx.method==='password' && ctx.username==='dev' && ctx.password==='fixture-pass') return ctx.accept();
+    ctx.reject(['publickey','password']);
   });
   client.on('ready',()=>{logins++; lastClient=client;});
   client.on('session',accept=>{
@@ -190,6 +200,8 @@ before(async()=>{
   await writeFile(path.join(home,'.ssh','id_ed25519'),clientKey.private,{mode:0o600});
   await new Promise(resolve=>server.listen(0,target.host,resolve));
   target.port=server.address().port;
+  Object.assign(target,await mod.exports.saveCredentials(target, {type:'privateKey',privateKey:clientKey.private}));
+  assert.ok(target.authId);
 });
 after(async()=>{
   server.close();
@@ -199,7 +211,9 @@ after(async()=>{
 test('无效目标、未知主机和变更的密钥不进入登录', async()=>{
   for(const fields of [{host:'bad@host'},{host:'host:22'},{port:0},{port:65536},{username:''},{directory:'C:/work'}])
     assert.equal(await checkProjectSsh({...target,...fields}),'invalid');
-  assert.equal(await checkProjectSsh(target),'unknown');
+  const first=await checkProjectSsh(target);
+  assert.match(first.fingerprint,/^SHA256:/);
+  assert.equal(logins,0);
   await trust(utils.generateKeyPairSync('ed25519').public);
   assert.equal(await checkProjectSsh(target),'changed');
   assert.equal(logins,0);
@@ -207,8 +221,18 @@ test('无效目标、未知主机和变更的密钥不进入登录', async()=>{
 
 test('指定端口、散列主机名、账号及目录验证，共用一个连接', async()=>{
   await trust(serverKey.public,true);
-  assert.equal(await checkProjectSsh({...target,username:'denied'}),'auth');
-  assert.equal(await checkProjectSsh({...target,username:'nosftp'}),'sftp');
+  const draft={type:'privateKey',privateKey:clientKey.private};
+  // 即使临时主目录有可登录的 id_ed25519，缺失凭据或密码错误也不得自动回退。
+  assert.equal(await checkProjectSsh({...target,authId:undefined}),'credentials');
+  assert.equal(await checkProjectSsh({...target,username:'denied'}),'credentials');
+  assert.equal(await checkProjectSsh({...target,username:'denied'},draft),'auth');
+  assert.equal(await checkProjectSsh(target,{type:'password',password:'wrong'}),'auth');
+  assert.equal(await checkProjectSsh(target,{type:'privateKey',privateKey:clientKey.public}),'key');
+  const password={...target,...await mod.exports.saveCredentials(target,{type:'password',password:'fixture-pass'})};
+  assert.equal(await checkProjectSsh(password),'connected');
+  await mod.exports.forgetCredentials(password);
+  assert.equal(await checkProjectSsh(password),'credentials');
+  assert.equal(await checkProjectSsh({...target,username:'nosftp'},draft),'sftp');
   assert.equal(await checkProjectSsh({...target,directory:'/missing'}),'directory');
   const count=logins;
   assert.equal(await checkProjectSsh(target),'connected');

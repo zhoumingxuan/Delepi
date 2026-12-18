@@ -23,6 +23,7 @@
 .remote-list { flex: 1; min-height: 0; padding: 4px 10px 20px; overflow: auto; }
 .remote-row { height: 34px; border-radius: 6px; padding-right: 4px; color: #32435e; }
 .remote-row[hidden] { display: none; }
+.remote-row:not(:hover):not(:focus-within) .remote-name[data-ignored=true] { opacity: .56; }
 .root-actions { display: flex; align-items: center; }
 .remote-panel .root-actions .ant-btn { color: #40658e; font-size: 14px; }
 .tree-form { padding: 5px 0 5px 8px; }

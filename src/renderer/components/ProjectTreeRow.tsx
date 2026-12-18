@@ -8,8 +8,9 @@ import { EditingFiles } from './EditorWorkspace';
 export const TreeContext = createContext<{
   target: VersionSource['target']; refresh: () => void; actions?: HTMLElement | null;
   history: (relative: string) => void;
+  repository: (relative: string) => void;
 }>({
-  target: '', refresh: () => {}, history: () => {},
+  target: '', refresh: () => {}, history: () => {}, repository: () => {},
 });
 
 const labels = { newFile: '新建文件', newFolder: '新建文件夹', rename: '重命名', delete: '删除' };
@@ -18,7 +19,7 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
   onPreview?: () => void;
   relative: string; directory: boolean; className: string; expand?: () => void; children: ReactNode; link?: boolean;
 }) {
-  const { target, refresh, actions, history } = useContext(TreeContext);
+  const { target, refresh, actions, history, repository } = useContext(TreeContext);
   const { message } = App.useApp();
   const editors = useContext(EditingFiles);
   const [action, setAction] = useState<TreeAction>();
@@ -98,6 +99,7 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
       ...(directory ? [
         { key: 'newFile', label: labels.newFile, icon: <FileAddOutlined /> },
         { key: 'newFolder', label: labels.newFolder, icon: <FolderAddOutlined /> },
+        { key: 'repository', label: '查看 Git 仓库', icon: <BranchesOutlined /> },
       ] : []),
       ...(!root ? [
         { key: 'rename', label: labels.rename, icon: <EditOutlined />, extra: 'F2', disabled: inUse },
@@ -109,6 +111,7 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
       if (key === 'preview') onPreview?.();
       else if (key === 'saveAs') void saveAs();
       else if (key === 'history') history(relative);
+      else if (key === 'repository') repository(relative);
       else start(key as TreeAction);
     },
   };

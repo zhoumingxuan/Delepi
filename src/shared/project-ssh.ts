@@ -2,7 +2,15 @@ export interface SshTarget {
   host: string;
   port: number;
   username: string;
+  authId?: string;
+  authType?: SshCredentials['type'];
+  fingerprint?: string;
 }
+
+export type SshCredentials =
+  | { type: 'password'; password: string }
+  | { type: 'privateKey'; privateKey: string; passphrase?: string };
+export type SshCheck = SshStatus | { fingerprint: string };
 
 export interface ProjectSsh extends SshTarget {
   directory: string;
@@ -17,7 +25,14 @@ export function sshTarget(value: unknown): SshTarget | undefined {
   const user = username.trim();
   if (!/^[\w.-]{1,253}$/.test(server) && !/^[a-f0-9:.]*:[a-f0-9:.]*:[a-f0-9:.]*$/i.test(server)) return;
   if (!/^[a-zA-Z0-9_.-]{1,128}$/.test(user) || !Number.isInteger(port) || port < 1 || port > 65535) return;
-  return { host: server, port, username: user };
+  const { authId, authType, fingerprint } = value as SshTarget;
+  const result: SshTarget = { host: server, port, username: user };
+  if (authId && /^[a-f0-9-]{36}$/.test(authId) && (authType === 'password' || authType === 'privateKey')) {
+    result.authId = authId;
+    result.authType = authType;
+  }
+  if (fingerprint && /^SHA256:[A-Za-z0-9+/]{43}$/.test(fingerprint)) result.fingerprint = fingerprint;
+  return result;
 }
 
 const remoteHome = '~/';
@@ -36,9 +51,11 @@ export const sshStatus = {
   directory: '已登录，请检查远端目录和访问权限',
   sftp: '已登录，无法打开 SFTP 服务',
   invalid: '请检查主机、用户名和端口',
-  unknown: '本机尚未信任此主机，请先核实主机指纹并配置 known_hosts',
-  changed: '主机密钥与 known_hosts 不一致，已停止连接',
-  auth: '登录失败，请检查用户名和本机 SSH 密钥或代理',
+  unknown: '请在项目设置中测试连接并核对主机指纹',
+  changed: '主机指纹已变更，已停止连接',
+  credentials: '请在项目设置中配置 SSH 密码或私钥',
+  key: '私钥格式或口令不正确',
+  auth: '登录失败，请检查用户名和密码或私钥',
   timeout: '连接超时，请检查网络及端口',
   failed: '无法建立 SSH 连接，请检查地址、端口和 SSH 服务',
 } as const;

@@ -217,6 +217,7 @@ export const Sidebar = memo(function Sidebar({
             setEditor(null);
             setRunningOnly(false);
           }
+          return !!id;
         }} />}
       <Modal title="重命名对话" open={Boolean(renameId)} okText="保存" cancelText="取消"
         okButtonProps={{ disabled: !title.trim() }} onOk={rename} onCancel={() => setRenameId('')} destroyOnHidden>

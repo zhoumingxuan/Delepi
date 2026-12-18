@@ -1,3 +1,4 @@
+import { markIgnored } from './git-worktree';
 import { randomUUID } from 'node:crypto';
 import { lstat, open, readdir, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
@@ -19,6 +20,7 @@ export async function listLocal(input: unknown): Promise<DirectoryListing> {
     name: row.name, type: row.isDirectory() ? 'directory' as const : row.isFile() ? 'file' as const : 'link' as const,
   }));
   entries.sort(compareEntries);
+  await markIgnored(directory, entries);
   return { directory, entries };
 }
 

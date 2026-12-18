@@ -91,10 +91,12 @@ import {
 } from '../modules/config/conversation-model-profile';
 import { pythonManager, type SystemPythonInfo } from '../modules/python';
 import { snapshotTarget } from '../../shared/project-ssh';
+import { saveCredentials, forgetCredentials } from '../modules/ssh/credentials';
 import { checkProjectSsh, selectProjectSsh } from '../modules/ssh/client';
 import { refreshRemote } from '../modules/ssh/directory';
 import { list, readText, saveText } from '../modules/project-files/text';
 import { changes, versions } from '../modules/project-files/versions';
+import { projectGit } from '../modules/project-files/git';
 import { modify } from '../modules/project-files/tree';
 import { saveAs } from '../modules/project-files/save-as';
 import { checkRoot } from '../modules/project-files/root';
@@ -2318,9 +2320,16 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   // SSH 连接测试与 Python 环境处理器
   // ================================================================
 
-  ipcMain.handle(IPC_SSH.CHECK, (event, target: unknown) => {
+  ipcMain.handle(IPC_SSH.SAVE, (event, target: unknown, draft: unknown) => {
+    if (event.senderFrame !== mainWindow.webContents.mainFrame) return { error: '无法保存凭据' };
+    return saveCredentials(target, draft);
+  });
+  ipcMain.handle(IPC_SSH.FORGET, (event, target: unknown) => {
+    if (event.senderFrame === mainWindow.webContents.mainFrame) return forgetCredentials(target);
+  });
+  ipcMain.handle(IPC_SSH.CHECK, (event, target: unknown, draft: unknown) => {
     if (event.senderFrame !== mainWindow.webContents.mainFrame) return 'failed';
-    return checkProjectSsh(target);
+    return checkProjectSsh(target, draft);
   });
   const selectSsh = (event: Electron.IpcMainEvent, target: unknown) => {
     if (event.senderFrame === mainWindow.webContents.mainFrame) selectProjectSsh(target);
@@ -2353,6 +2362,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   handleFile(IPC_PROJECT_FILES.CHECK_ROOT, checkRoot);
   handleFile(IPC_PROJECT_FILES.VERSIONS, versions);
   handleFile(IPC_PROJECT_FILES.CHANGES, changes);
+  handleFile(IPC_PROJECT_FILES.GIT, projectGit);
   handleFile(IPC_PROJECT_FILES.MODIFY, modify);
   handleFile(IPC_PROJECT_FILES.SAVE_AS, saveAs(async defaultPath => {
     const result = await dialog.showSaveDialog(mainWindow, { title: '另存为', defaultPath });

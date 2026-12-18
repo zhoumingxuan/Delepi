@@ -196,6 +196,8 @@ export const IPC_FILE = {
 
 export const IPC_SSH = {
   CHECK: 'ssh:check',
+  SAVE: 'ssh:save-credentials',
+  FORGET: 'ssh:forget-credentials',
   SELECT_PROJECT: 'ssh:select-project',
 } as const;
 
@@ -204,6 +206,7 @@ export const IPC_PROJECT_FILES = {
   CHECK_ROOT: 'project-files:check-root',
   VERSIONS: 'project-files:versions',
   CHANGES: 'project-files:changes',
+  GIT: 'project-files:git',
   TASK_ENDED: 'project-files:task-ended',
   MODIFY: 'project-files:modify',
   SAVE_AS: 'project-files:save-as',
