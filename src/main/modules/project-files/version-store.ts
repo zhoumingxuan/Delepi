@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdir, realpath, unlink } from 'node:fs/promises';
+import { lstat, mkdir, realpath, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { setupEnvironment } from 'dugite/build/lib/git-environment';
@@ -10,6 +10,43 @@ import { resolveClientBinDir } from '../../utils/storage-paths';
 import { digest, ProjectFileError } from './common';
 
 export type ProjectRoot = VersionSource['target'];
+
+export class MissingRepository extends ProjectFileError {
+  constructor(remote: boolean) {
+    super(remote ? '此远端项目还没有本机版本缓存' : '请先在“更改”中建立 Git 仓库');
+  }
+}
+
+export const isMissingRepository = (error: unknown) =>
+  error instanceof ProjectFileError && /^fatal: not a git repository \(or any (?:of the )?parent/i.test(error.message);
+
+async function exists(name: string) {
+  try { await lstat(name); return true; }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+export async function checkMissingLocalRepo(cwd: string) {
+  if (await exists(path.join(cwd, '.git'))) {
+    throw new ProjectFileError('无法读取已有的 .git，请检查仓库和访问权限');
+  }
+}
+
+function cacheDir(target: Exclude<ProjectRoot, string>) {
+  const ssh = projectSsh(target);
+  if (!ssh) throw new ProjectFileError('请检查远端项目目录');
+  const key = targetKey({ kind: 'ssh', projectId: '', ssh });
+  return path.join(resolveClientBinDir(), 'project-git', digest(Buffer.from(key)) + '.git');
+}
+
+export async function hasCache(target: Exclude<ProjectRoot, string>) {
+  const cwd = cacheDir(target);
+  if (await exists(path.join(cwd, 'HEAD'))) return true;
+  if (await exists(path.join(cwd, 'objects'))) throw new ProjectFileError('本机 Git 缓存不完整，请检查仓库');
+  return false;
+}
 
 export function gitAt(cwd: string, signal?: AbortSignal) {
   const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
@@ -39,11 +76,12 @@ export async function openStore(target: ProjectRoot, create = false, signal?: Ab
   const remote = typeof target !== 'string';
   let cwd: string;
   if (remote) {
-    const ssh = projectSsh(target);
-    if (!ssh) throw new ProjectFileError('请检查远端项目目录');
-    const key = targetKey({ kind: 'ssh', projectId: '', ssh });
-    cwd = path.join(resolveClientBinDir(), 'project-git', digest(Buffer.from(key)) + '.git');
-    await mkdir(cwd, { recursive: true, mode: 0o700 });
+    cwd = cacheDir(target);
+    if (!await hasCache(target)) {
+      if (!create) throw new MissingRepository(true);
+      await mkdir(cwd, { recursive: true, mode: 0o700 });
+      await gitAt(cwd, signal)(['init', '--initial-branch=main', '--bare']);
+    }
   } else {
     if (!path.isAbsolute(target)) throw new ProjectFileError('请设置本机项目目录');
     cwd = await realpath(target);
@@ -53,10 +91,12 @@ export async function openStore(target: ProjectRoot, create = false, signal?: Ab
   let prefix = '';
   try {
     prefix = await text('rev-parse', '--show-prefix');
-    if (remote && await text('rev-parse', '--is-bare-repository') !== 'true') throw new Error('missing');
+    if (remote && await text('rev-parse', '--is-bare-repository') !== 'true') throw new ProjectFileError('本机 Git 缓存无效');
   } catch (error) {
-    if (!remote && (!create || !String(error).includes('not a git repository'))) throw error;
-    await git(['init', '--initial-branch=main', ...(remote ? ['--bare'] : [])]);
+    if (remote || !isMissingRepository(error)) throw error;
+    await checkMissingLocalRepo(cwd);
+    if (!create) throw new MissingRepository(false);
+    await git(['init', '--initial-branch=main']);
     prefix = '';
   }
   const head = (await text('rev-parse', '--revs-only', 'HEAD')).trim();

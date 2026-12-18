@@ -23,6 +23,7 @@ const { outputFiles } = await build({
       export {officeCopies,preview} from '../modules/project-files/office';
       export {saveAs} from '../modules/project-files/save-as';
       export {versions,changes} from '../modules/project-files/versions';
+      export {projectGit} from '../modules/project-files/git';
       export {modify} from '../modules/project-files/tree';
       export {checkRoot} from '../modules/project-files/root';
       export {openStore} from '../modules/project-files/version-store';
@@ -580,9 +581,48 @@ test('内置 Git 无系统 PATH 可建仓、保存与核对，提交需确认且
   } finally { process.env.PATH=oldPath; delete globalThis.gitResponse; }
 });
 
+test('项目未建仓时查询无副作用，明确建仓后复用父仓库，损坏的仓库不自动重建',async()=>{
+  const local=await mkdtemp(path.join(home,'no-repo-'));
+  const status=target=>mod.exports.projectGit({action:'status',folder:'',target});
+  const init=target=>versions({action:'init',target});
+  assert.deepEqual(await status(local),{uninitialized:true});
+  assert.ok((await versions({action:'compare',target:local,relative:'示例.md'})).error);
+  assert.ok((await changes(local)).uninitialized);
+  assert.deepEqual(await readdir(local),[]);
+  assert.equal(await init(local),null);
+  const sub=path.join(local,'sub');
+  await mkdir(sub);
+  assert.equal(await init(sub),null);
+  assert.equal((await status(sub)).prefix,'sub/');
+  assert.deepEqual(await readdir(sub),[]);
+  const broken=await mkdtemp(path.join(home,'broken-'));
+  await mkdir(path.join(broken,'.git'));
+  assert.ok((await status(broken)).error);
+  assert.ok((await init(broken)).error);
+  assert.deepEqual(await readdir(path.join(broken,'.git')),[]);
+});
+
+test('SSH 仅支持 SFTP 时按需建缓存，认证失败或目录失效不提示建仓',async()=>{
+  await trust(serverKey.public);
+  const status=target=>mod.exports.projectGit({action:'status',folder:'',target});
+  const init=target=>versions({action:'init',target});
+  const invalid={...target,directory:'/not-available'};
+  assert.ok((await status({...target,authId:undefined})).error);
+  assert.ok((await status(invalid)).error);
+  assert.ok((await init(invalid)).error);
+  assert.ok((await changes(invalid)).uninitialized);
+  const fresh={...target,directory:'/home/dev'};
+  assert.deepEqual(await status(fresh),{uninitialized:true});
+  assert.ok((await versions({action:'compare',target:fresh,relative:'文件.txt'})).error);
+  assert.ok((await changes(fresh)).uninitialized);
+  assert.equal(await init(fresh),null);
+  assert.deepEqual(await status(fresh),{cache:true});
+});
+
 test('Word 版本变更仅报告状态，正文不作为代码差异，已有版本与原文件均保留', {timeout:30000}, async()=>{
   const project=path.join(home,'文档版本');
   await mkdir(project);
+  assert.equal(await versions({action:'init',target:project}),null);
   const source={target:project,relative:'合同.docx'};
   const file=path.join(project,source.relative);
   const make=value=>Buffer.from(zipSync({'[Content_Types].xml':Buffer.from('<Types/>'),
@@ -714,6 +754,46 @@ test('本机和 SSH 已打开项目目录被外部移走、同名文件占用、
   assert.equal(await checkRoot(target),null);
   const offline=await checkRoot({...target,port:1});
   assert.ok(offline?.error && !offline.error.includes('不存在'));
+});
+
+test('放弃更改只删除选中的未跟踪文件，确认后发生变化时停止整批操作', async()=>{
+  const parent=await mkdtemp(path.join(await (await import('node:fs/promises')).realpath(home),'discard-'));
+  const repo=await openStore(parent,true);
+  const folder=path.join(parent,'子目录');
+  await mkdir(folder);
+  const fresh='-新 文件.txt';
+  const kept='保留.txt';
+  const tracked='已暂存.txt';
+  const file=name=>path.join(folder,name);
+  await writeFile(file(tracked),'staged');
+  await repo.git(['add','--','子目录/'+tracked]);
+  await writeFile(file(tracked),'edited');
+  await writeFile(file(kept),'keep');
+  await writeFile(file(fresh),'new');
+  const git=req=>mod.exports.projectGit({target:folder,folder:'',...req});
+  const expected=await git({action:'status'});
+  const req={action:'restore',expected,paths:[tracked,fresh]};
+  const trashed=[];
+  globalThis.testTrash=async item=>{
+    assert.equal(item,file(fresh));
+    trashed.push(item);
+    await (await import('node:fs/promises')).rename(item,path.join(parent,'trash'));
+  };
+  try {
+    const preview=await git(req);
+    assert.deepEqual(preview.untracked,[fresh]);
+    assert.equal(trashed.length,0);
+    await writeFile(file(fresh),'updated');
+    assert.ok((await git({...req,restoreVersion:preview.restoreVersion})).error);
+    assert.equal(trashed.length,0);
+    assert.equal(await readFile(file(tracked),'utf8'),'edited');
+    const {restoreVersion}=await git(req);
+    assert.deepEqual(await git({...req,restoreVersion}),{done:true});
+    assert.deepEqual(trashed,[file(fresh)]);
+    assert.equal(await readFile(file(tracked),'utf8'),'staged');
+    assert.equal(await readFile(file(kept),'utf8'),'keep');
+    assert.equal(await readFile(path.join(parent,'trash'),'utf8'),'updated');
+  } finally { delete globalThis.testTrash; }
 });
 
 test('项目树本机和 SSH 逐层新建、重名保护、重命名、删除和边界', {timeout:60000},async()=>{

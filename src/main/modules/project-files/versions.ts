@@ -9,8 +9,9 @@ import { projectSsh } from '../../../shared/project-ssh';
 import { digest, fileOperation, ProjectFileError, textLimit, validateRelative } from './common';
 import { readLocal } from './local';
 import { decode } from './text';
-import { openStore, type ProjectRoot, type Store } from './version-store';
+import { MissingRepository, openStore, type ProjectRoot, type Store } from './version-store';
 import { remoteChanges } from './remote-changes';
+import { probeRepository, withWorktree } from './git-worktree';
 
 export async function currentFile({ target, relative }: VersionSource) {
   if (typeof target !== 'string') {
@@ -73,9 +74,14 @@ async function localChanges(store: Store) {
 }
 
 export const changes: ProjectFiles['changes'] = target => fileOperation('无法核对项目更改，请检查连接与目录权限', async () => {
-  const store = await openStore(target, true);
-  const list = await (typeof target === 'string' ? localChanges(store) : remoteChanges(store, target));
-  return { ...list, last: store.head };
+  try {
+    const store = await openStore(target);
+    const list = await (typeof target === 'string' ? localChanges(store) : remoteChanges(store, target));
+    return { ...list, last: store.head };
+  } catch (error) {
+    if (error instanceof MissingRepository) return { error: error.message, uninitialized: true as const };
+    throw error;
+  }
 });
 
 const pending = new Map<string, Promise<unknown>>();
@@ -113,8 +119,13 @@ async function saveBatch(store: Store, request: Extract<VersionRequest, { action
 
 export const versions: ProjectFiles['versions'] = request => fileOperation('无法访问文件或项目版本库', () =>
   exclusive(request.target, async (): Promise<VersionView | null> => {
-    const store = await openStore(request.target, true);
-    if (request.action === 'init') return null;
+    if (request.action === 'init') {
+      const { target } = request;
+      if (typeof target !== 'string' && await withWorktree(target, '', git => probeRepository(target, git))) return null;
+      await openStore(target, true);
+      return null;
+    }
+    const store = await openStore(request.target);
     if (request.action === 'saveBatch') return saveBatch(store, request);
     if (request.action !== 'compare' && request.action !== 'save') throw new ProjectFileError('操作无效');
     const { relative } = request;

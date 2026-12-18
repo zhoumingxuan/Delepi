@@ -82,7 +82,8 @@ export function ProjectChanges({ projectId, target, revision, selected, select, 
   repository?: { folder: string }; refreshTree: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [data, setData] = useState<ChangeList | FileError | GitState>();
+  const { message } = App.useApp();
+  const [data, setData] = useState<ChangeList | FileError | GitState | { uninitialized: true }>();
   const [folder, setFolder] = useState<string | null>('');
   const [repositories, setRepositories] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
@@ -91,8 +92,19 @@ export function ProjectChanges({ projectId, target, revision, selected, select, 
   const [expanded, setExpanded] = useState(false);
   const [batch, setBatch] = useState<ChangeList>();
   const [refresh, reload] = useState(0);
+  const [initializing, setInitializing] = useState(false);
+  async function initialize() {
+    if (loading || initializing) return;
+    setInitializing(true);
+    try {
+      const result = await window.electronAPI.projectFiles.versions({ action: 'init', target });
+      if (result && 'error' in result) return message.error(result.error);
+      refreshTree();
+    } catch { message.error('无法建立 Git 仓库，请检查目录权限'); }
+    finally { setInitializing(false); }
+  }
   function choose(value: string | null) {
-    if (busy) return;
+    if (busy || initializing) return;
     setOpen(true);
     setFolder(value);
     setData(undefined);
@@ -124,13 +136,20 @@ export function ProjectChanges({ projectId, target, revision, selected, select, 
     async function load() {
       if (folder !== null && api.git) {
         const result = await api.git({ action: 'status', target, folder });
-        if ('error' in result || 'root' in result) return result;
+        if ('error' in result || 'root' in result || 'uninitialized' in result) return result;
         if (!('cache' in result)) return { error: '无法读取仓库状态' };
       }
-      return api.changes(target);
+      if (!active) return;
+      const result = await api.changes(target);
+      if ('uninitialized' in result && result.uninitialized) {
+        // 查看缓存期间被外部删除，重新探测远端，避免误显示建仓入口。
+        if (active && folder === null) setFolder('');
+        return folder === null ? undefined : { uninitialized: true as const };
+      }
+      return result;
     }
     load().then(result => {
-      if (!active) return;
+      if (!active || !result) return;
       if ('root' in result) setRepositories(previous => folder
         ? [...new Set([...previous, folder, ...result.repositories])] : result.repositories);
       setData(result);
@@ -146,27 +165,36 @@ export function ProjectChanges({ projectId, target, revision, selected, select, 
   const project = remote ? target.directory : target;
   const rootLabel = native?.prefix ? '上级仓库 · ' + native.root.split('/').at(-1) :
     (remote ? '远端 · ' : '') + (project.split(/[\\/]/).filter(Boolean).at(-1) || project);
-  const cache = remote && (list || folder === null);
+  const uninitialized = data && 'uninitialized' in data;
+  const cache = remote && (!!list || folder === null);
+  const showCache = remote && (folder === null || native?.hasCache || (cache && choices.length > 1));
   const expandLabel = expanded ? '恢复目录和更改' : '展开更改面板';
   return <div className="project-changes" data-open={open} data-expanded={open && expanded}>
     <div className="changes-toolbar">
       <button className="changes-heading" aria-expanded={open} aria-label={open ? '收起更改' : '查看更改'}
-        title="Git 更改" disabled={busy} onClick={() => { setOpen(!open); select(''); }}>
+        title="Git 更改" disabled={busy || initializing} onClick={() => { setOpen(!open); select(''); }}>
         <RightOutlined rotate={open ? 90 : 0} /><BranchesOutlined />更改
         {open && <span>{native ? new Set(native.files.map(f => f.relative)).size : list?.files.length}</span>}
       </button>
       {open && loading && <Spin size="small" />}
-      {open && (remote || choices.length > 1 || native?.prefix) &&
-        <Select size="small" variant="borderless" aria-label="选择 Git 仓库" disabled={busy} className="git-repository"
+      {open && (showCache || choices.length > 1 || native?.prefix) &&
+        <Select size="small" variant="borderless" aria-label="选择 Git 仓库" disabled={busy || initializing} className="git-repository"
           popupMatchSelectWidth={240}
           value={cache ? 'cache' : 'repo:' + folder} onChange={key => choose(key === 'cache' ? null : key.slice(5))}
           options={[...choices.map(name => ({ value: 'repo:' + name, label: name || rootLabel })),
-            ...(remote ? [{ value: 'cache', label: '本机缓存' }] : [])]} />}
+            ...(showCache ? [{ value: 'cache', label: '本机缓存' }] : [])]} />}
+      {open && native && remote && !showCache && choices.length === 1 && !native.prefix && <small>远端仓库</small>}
+      {open && cache && !showCache && choices.length === 1 && <small>本机缓存</small>}
       {open && native && <Button size="small" type="text" title={expandLabel} aria-label={expandLabel}
         icon={expanded ? <CompressOutlined /> : <ExpandOutlined />} onClick={() => setExpanded(value => !value)} />}
       {open && list && rows.length > 0 && <Button type="link" size="small" disabled={!rows.some(file => !file.staged)}
         onClick={() => setBatch({ ...list, files: rows })}>批量提交</Button>}
     </div>
+    {open && uninitialized && !loading &&
+      <Button size="small" icon={<BranchesOutlined />} loading={initializing} disabled={loading} onClick={initialize}
+        title={remote ? '在本机建立远端文件的版本缓存' : '在项目目录建立 Git 仓库'}>
+        {remote ? '建立 Git 仓库（本机缓存）' : '建立 Git 仓库'}
+      </Button>}
     {batch && <BatchCommit target={target} list={batch} close={() => setBatch(undefined)}
       onSaved={() => { setBatch(undefined); select(''); reload(n => n + 1); }} />}
     {open && native && <GitPanel key={native.root + native.branch} target={target} folder={folder ?? ''} state={native}
@@ -175,7 +203,9 @@ export function ProjectChanges({ projectId, target, revision, selected, select, 
     {open && !native && <>
     {list && (list.files.length > 8 || filter) && <Input size="small" prefix={<SearchOutlined />} allowClear
       placeholder="筛选文件" value={filter} onChange={e => setFilter(e.target.value)} />}
-    {data && 'error' in data ? <div role="alert" className="remote-state">{data.error}</div> : list &&
+    {data && 'error' in data ? <div role="alert" className="remote-state">{data.error}
+      <Button type="link" size="small" disabled={loading} onClick={() => reload(n => n + 1)}>重试</Button>
+    </div> : list &&
       <div className="changes-scroll">
         {list.notice && <div className="remote-state">{list.notice}</div>}
         {!rows.length && !list.notice && <div className="history-empty">{filter ? '无匹配文件' : '暂无更改'}</div>}

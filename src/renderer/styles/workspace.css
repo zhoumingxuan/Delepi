@@ -55,8 +55,8 @@
 .project-fingerprint { background: #f2f7ff; padding: 10px; border-radius: 8px; font-size: 13px; }
 .project-fingerprint code { display: block; margin: 5px 0 8px; overflow-wrap: anywhere; }
 .project-form label > .ant-input, .project-form .ant-space-compact, .project-form .ant-input-number { margin-top: 6px; }
-.project-ssh-toggle, .project-ssh-test { display: flex; align-items: center; gap: 12px; }
-.project-ssh-toggle { justify-content: space-between; border-top: 1px solid #e6edf4; padding-top: 14px; }
+.project-option, .project-ssh-test { display: flex; align-items: center; gap: 12px; }
+.project-option { justify-content: space-between; border-top: 1px solid #e6edf4; padding-top: 14px; }
 .project-ssh-host { display: grid; grid-template-columns: 1fr 110px; gap: 12px; }
 .project-ssh-host .ant-input-number { display: flex; width: 100%; }
 .project-ssh-test { color: #607088; font-size: 13px; }

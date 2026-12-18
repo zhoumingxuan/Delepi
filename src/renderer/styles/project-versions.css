@@ -47,6 +47,9 @@
 .workspace .git-file .change-file { min-width: 0; padding: 4px 3px 4px 6px; text-align: left; }
 .git-line:not(:hover):not(:focus-within) .git-restore { width: 0; padding: 0; opacity: 0; overflow: hidden; }
 .git-restore-paths { max-height: 30vh; margin-bottom: 10px; overflow: auto; overflow-wrap: anywhere; color: #526681; }
+.git-restore-paths > div { display: flex; gap: 10px; padding-block: 2px; }
+.git-restore-paths span { flex: none; font-weight: 500; }
+.git-restore-paths span[data-remove=true] { color: #b63838; }
 .git-file:hover, .git-file[data-active=true] { background: #e3eefc; }
 .git-file [data-kind=U] b { color: #147563; }
 .git-file [data-kind=C] b { color: #b63838; }

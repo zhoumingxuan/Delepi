@@ -22,7 +22,10 @@ export type TreeRequest = VersionSource & {
 export type ProjectChange = { relative: string; status: 'A' | 'M' | 'D'; staged?: boolean; version?: string };
 export type ChangeList = { files: ProjectChange[]; notice?: string; last: string };
 export type GitItem = { relative: string; status: 'A' | 'M' | 'D' | 'U' | 'C'; staged: boolean };
+export const canDiscard = (file: GitItem) =>
+  !file.staged && (file.status === 'M' || file.status === 'D' || file.status === 'U');
 export type GitState = {
+  hasCache?: boolean;
   root: string; branch: string; head: string; prefix: string; index: string;
   files: GitItem[]; repositories: string[]; outside: boolean; conflicts: boolean;
   upstream: string; remote: string; remotes: string[]; destination: string; ahead: number; behind: number;
@@ -35,7 +38,8 @@ export type GitRequest = GitLocation & (
   | { action: GitAction; expected: Pick<GitState, 'root' | 'branch' | 'head' | 'index' | 'remote' | 'destination'>;
       paths?: string[]; message?: string; remote?: string; restoreVersion?: string }
 );
-export type GitResult = GitState | FileError | { patch?: string; notice?: string } | { cache: true } | { done: true } | { restoreVersion: string };
+export type GitResult = GitState | FileError | { patch?: string; notice?: string } | { cache: true } | { done: true } | { uninitialized: true }
+  | { restoreVersion: string; untracked: string[] };
 export type VersionRequest =
   | { action: 'init'; target: string | ProjectSsh }
   | { action: 'saveBatch'; target: VersionSource['target']; files: ProjectChange[]; last: string; message: string }
@@ -59,7 +63,7 @@ export interface ProjectFiles {
   checkRoot: (target: VersionSource['target']) => Promise<FileError | null>;
   modify: (request: TreeRequest) => Promise<{ ok: true } | FileError>;
   saveAs: (file: VersionSource) => Promise<{ path: string } | FileError | null>;
-  changes: (target: VersionSource['target']) => Promise<ChangeList | FileError>;
+  changes: (target: VersionSource['target']) => Promise<ChangeList | (FileError & { uninitialized?: true })>;
   versions: (request: VersionRequest) => Promise<VersionView | FileError | null>;
   list: (file: ProjectPath) => Promise<DirectoryListing>;
   readText: (file: ProjectPath) => Promise<TextDocument | FileError>;

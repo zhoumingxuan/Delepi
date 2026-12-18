@@ -203,15 +203,14 @@ export const Sidebar = memo(function Sidebar({
         <div className="local-note" title="对话记录保存在本机。执行时仍会调用配置的模型服务。"><HddOutlined />对话保存在本机</div>
       </div>
       {editor && <ProjectEditor initial={editor} onCancel={() => setEditor(null)}
-        onSave={value => {
+        onSave={(value, initGit) => {
           const id = update(value.id, value.name, value.path, value.ssh);
           if (id) {
-            const targets = [value.path, value.ssh].filter(target => !!target);
-            void Promise.all(targets.map(target =>
-              window.electronAPI.projectFiles.versions({ action: 'init', target: target! })
-            )).then(results => {
-              if (results.some(result => result && 'error' in result)) message.warning('项目已保存，版本库将在首次使用时重试');
-            }).catch(() => message.warning('项目已保存，版本库将在首次使用时重试'));
+            if (!value.id && initGit) {
+              const failed = () => message.warning('项目已保存，Git 仓库未建立，可在“更改”中重试');
+              void window.electronAPI.projectFiles.versions({ action: 'init', target: value.ssh ?? value.path })
+                .then(result => { if (result && 'error' in result) failed(); }, failed);
+            }
             if (value.id) onBrowse(id, !!value.ssh && (!value.path || directory === 'ssh'));
             else onSelectProject(id);
             setEditor(null);

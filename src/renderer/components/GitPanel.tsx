@@ -2,7 +2,7 @@ import { useContext, useEffect, useState } from 'react';
 import { App, Button, Drawer, Dropdown, Input, Spin } from 'antd';
 import { ArrowDownOutlined, ArrowUpOutlined, BranchesOutlined, CheckOutlined, CloudDownloadOutlined,
   FileOutlined, MinusOutlined, MoreOutlined, PlusOutlined, SearchOutlined, UndoOutlined } from '@ant-design/icons';
-import type { GitAction, GitItem, GitState, VersionSource } from '@shared/project-files';
+import { canDiscard, type GitAction, type GitItem, type GitState, type VersionSource } from '@shared/project-files';
 import { usePaneSide } from './DockLayout';
 import { DiffView } from './DiffView';
 import { EditingFiles } from './EditorWorkspace';
@@ -13,7 +13,7 @@ type Props = Repo & {
   refresh: (tree?: boolean) => void;
 };
 const labels = { A: '新增', M: '修改', D: '删除', U: '未跟踪', C: '冲突' };
-const verbs = { stage: '暂存', unstage: '取消暂存', restore: '还原', commit: '提交', fetch: '获取', pull: '拉取', push: '推送', publish: '发布分支' };
+const verbs = { stage: '暂存', unstage: '取消暂存', restore: '放弃更改', commit: '提交', fetch: '获取', pull: '拉取', push: '推送', publish: '发布分支' };
 const same = (a: GitItem | undefined, b: GitItem) => a?.relative === b.relative && a.staged === b.staged;
 
 function GitDiff({ target, folder, state, file, close }: Repo & { file: GitItem; close: () => void }) {
@@ -70,14 +70,20 @@ export function GitPanel({ target, folder, state, busy, setBusy, loading, histor
         const opened = editors.some(({ versionSource: source }) => source &&
           JSON.stringify(source.target) === JSON.stringify(target) &&
           paths.some(path => source.relative === (folder ? folder + '/' + path : path)));
-        if (opened) return message.warning('请先关闭要还原的文件');
+        if (opened) return message.warning('请先关闭要放弃更改的文件');
+        const deleting = new Set(result.untracked);
+        const local = typeof target === 'string';
+        const onlyDelete = deleting.size === paths.length;
+        const removal = local ? '移至回收站' : '永久删除';
         const ok = await modal.confirm({
-          title: '还原 ' + paths.length + ' 个文件的未暂存更改？',
+          title: onlyDelete ? '删除 ' + paths.length + ' 个未跟踪文件？' : '放弃 ' + paths.length + ' 个文件的更改？',
           content: <>
-            <div className="git-restore-paths">{paths.map(path => <div key={path}>{path}</div>)}</div>
-            文件将恢复到暂存区版本，未暂存的修改会丢失。
+            <div className="git-restore-paths">{paths.map(path =>
+              <div key={path}><span data-remove={deleting.has(path)}>{deleting.has(path) ? removal : '还原'}</span>{path}</div>)}</div>
+            {!onlyDelete && <div>已跟踪文件将恢复到暂存区版本，未暂存的修改会丢失。</div>}
+            {!!deleting.size && !local && <div>远端未跟踪文件将永久删除，无法撤销。</div>}
           </>,
-          okText: '还原', cancelText: '取消', okButtonProps: { danger: true }, autoFocusButton: 'cancel',
+          okText: onlyDelete ? removal : '放弃更改', cancelText: '取消', okButtonProps: { danger: true }, autoFocusButton: 'cancel',
         });
         if (!ok) return;
         result = await window.electronAPI.projectFiles.git({ ...request, restoreVersion: result.restoreVersion });
@@ -101,13 +107,13 @@ export function GitPanel({ target, folder, state, busy, setBusy, loading, histor
     const action = isStaged ? 'unstage' : 'stage';
     const icon = isStaged ? <MinusOutlined /> : <PlusOutlined />;
     const all = verbs[action] + (filter ? '筛选结果' : '全部');
-    const restorable = rows.filter(file => !isStaged && (file.status === 'M' || file.status === 'D'));
+    const restorable = rows.filter(canDiscard);
     const restore = (paths: string[], title: string) => <Button type="text" size="small" aria-label={title}
       className="git-restore" title={title} icon={<UndoOutlined />} disabled={blocked} onClick={() => run('restore', paths)} />;
     return <section className="git-group">
       <div className="git-line git-heading">
         <strong>{isStaged ? '已暂存' : '未暂存'}</strong><span>{rows.length}</span>
-        {restorable.length > 1 && restore(restorable.map(f => f.relative), filter ? '还原筛选结果' : '还原全部未暂存更改')}
+        {restorable.length > 1 && restore(restorable.map(f => f.relative), filter ? '放弃筛选结果中的更改' : '放弃全部未暂存更改')}
         <Button type="text" size="small" aria-label={all} title={all} icon={icon} disabled={blocked}
           onClick={() => run(action, rows.map(row => row.relative))} />
       </div>
@@ -121,7 +127,7 @@ export function GitPanel({ target, folder, state, busy, setBusy, loading, histor
             <FileOutlined /><span>{relative.slice(split + 1)}{split > 0 && <small>{relative.slice(0, split)}</small>}</span>
             <b title={labels[status]} aria-label={labels[status]}>{status}</b>
           </button>
-          {!isStaged && (status === 'M' || status === 'D') && restore([relative], '还原 ' + relative)}
+          {canDiscard(file) && restore([relative], '放弃更改 ' + relative)}
           <Button type="text" size="small" title={verbs[action]} aria-label={verbs[action] + ' ' + relative}
             disabled={blocked} icon={icon} onClick={() => run(action, [relative])} />
         </div>;

@@ -1446,7 +1446,7 @@ def edit_tree():
     p.get_by_placeholder('粘贴本机文件夹路径').fill('/work')
     l('.ant-modal-footer .ant-btn-primary').click()
     expect(l('.remote-root')).to_contain_text('/work')
-    assert calls('versions')==[dict(action='init',target='/work')]
+    assert not calls('versions')
     def enter(name):
         node=l('.tree-form input')
         node.fill(name)

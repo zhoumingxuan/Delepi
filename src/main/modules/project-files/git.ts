@@ -1,21 +1,15 @@
-import type { GitRequest, GitResult, GitState, ProjectFiles } from '../../../shared/project-files';
+import { canDiscard, type GitRequest, type GitResult, type GitState, type ProjectFiles } from '../../../shared/project-files';
 import { digest, fileOperation, ProjectFileError, validateRelative } from './common';
-import { subrepositories, withWorktree, type Git } from './git-worktree';
+import { location, probeRepository, subrepositories, withWorktree, type Git } from './git-worktree';
+import { modify } from './tree';
+import { hasCache } from './version-store';
 import { compare, currentFile, exclusive } from './versions';
 
 const changed = '仓库或暂存内容已变化，请刷新后重新核对';
 const fail = (message: string): never => { throw new ProjectFileError(message); };
 
-async function location(git: Git, folder: string) {
-  const [root, prefix] = (await git(['rev-parse', '--show-toplevel', '--show-prefix'])).toString().split(/\r?\n/);
-  if (!root || prefix === undefined) fail('找不到 Git 工作区');
-  if (folder && prefix) fail('此目录没有独立的 Git 仓库');
-  return { root, prefix };
-}
-
 // porcelain v2 的 X 和 Y 分别对应暂存区和工作区。保留同一文件的两条记录。
-async function status(git: Git, folder: string): Promise<GitState> {
-  const { root, prefix } = await location(git, folder);
+async function status(git: Git, { root, prefix }: Pick<GitState, 'root' | 'prefix'>): Promise<GitState> {
   const [raw, remoteList] = await Promise.all([
     git(['status', '--porcelain=v2', '--branch', '-z', '--no-renames', '--untracked-files=all']),
     git(['remote']),
@@ -95,28 +89,45 @@ async function diff(git: Git, request: Extract<GitRequest, { action: 'diff' }>) 
 
 type Mutation = Extract<GitRequest, { expected: unknown }>;
 
+async function discard(git: Git, request: Mutation, state: GitState, paths: string[]) {
+  const selected = new Set(paths);
+  const items = state.files.filter(file => canDiscard(file) && selected.has(file.relative));
+  if (items.length !== paths.length) return fail(changed);
+  const tracked = items.filter(f => f.status !== 'U').map(f => f.relative);
+  const untracked = items.filter(f => f.status === 'U').map(f => f.relative);
+  // git diff 不含未跟踪文件。仅计算内容摘要，原文件不写入 Git，也不从远端下载。
+  const snapshot = tracked.length
+    ? await git(['diff', '--binary', '--no-textconv', '--no-ext-diff', '--no-renames', '--', ...tracked]) : Buffer.alloc(0);
+  const hashes = untracked.length
+    ? await git(['hash-object', '--no-filters', '--stdin-paths'],
+      Buffer.from(untracked.map(name => './' + state.prefix + name + '\n').join(''))) : Buffer.alloc(0);
+  const restoreVersion = digest(Buffer.from(JSON.stringify([request.folder, tracked, untracked, digest(snapshot), digest(hashes)])));
+  if (!request.restoreVersion) return { restoreVersion, untracked };
+  if (request.restoreVersion !== restoreVersion) fail('文件已变化，请重新核对后再放弃更改');
+
+  if (tracked.length) {
+    await git(['restore', '--worktree', '--pathspec-from-file=-', '--pathspec-file-nul'], Buffer.from(tracked.join('\0') + '\0'));
+  }
+  for (const path of untracked) {
+    const relative = request.folder ? request.folder + '/' + path : path;
+    const result = await modify({ action: 'delete', target: request.target, relative, directory: false });
+    if ('error' in result) fail('未能删除「' + path + '」，请核对更改列表。' + result.error);
+  }
+}
+
 async function mutate(git: Git, request: Mutation) {
   const { expected, action, paths, message, remote } = request;
-  const state = await status(git, request.folder);
+  const state = await status(git, await location(git, request.folder));
   const { branch, head, remotes, destination, files } = state;
   if (!expected || (['root', 'head', 'branch', 'index', 'remote', 'destination'] as const)
     .some(key => expected[key] !== state[key])) fail(changed);
   if (action === 'stage' || action === 'unstage' || action === 'restore') {
-    const available = new Set(files.filter(f => f.staged === (action === 'unstage') &&
-      (action !== 'restore' || f.status === 'M' || f.status === 'D')).map(f => f.relative));
     if (!paths?.length || !Array.isArray(paths)) return fail('请选择要操作的文件');
-    for (const path of paths) {
-      validateRelative(path);
-      if (!available.has(path)) fail(changed);
-    }
-    if (action === 'restore') {
-      // 在确认框显示期间，任务或外部编辑器可能又改写了文件。
-      const snapshot = await git(['diff', '--binary', '--no-textconv', '--no-ext-diff', '--no-renames', '--', ...paths]);
-      const restoreVersion = digest(snapshot);
-      if (!request.restoreVersion) return { restoreVersion };
-      if (request.restoreVersion !== restoreVersion) fail('待还原的内容已变化，请重新核对');
-    }
-    const command = action === 'stage' ? ['add'] : action === 'restore' ? ['restore', '--worktree'] : ['reset', '-q'];
+    paths.forEach(validateRelative);
+    if (action === 'restore') return discard(git, request, state, paths);
+    const available = new Set(files.filter(f => f.staged === (action === 'unstage')).map(f => f.relative));
+    if (paths.some(path => !available.has(path))) fail(changed);
+    const command = action === 'stage' ? ['add'] : ['reset', '-q'];
     await git([...command, '--pathspec-from-file=-', '--pathspec-file-nul'], Buffer.from(paths.join('\0') + '\0'));
     return;
   }
@@ -156,21 +167,19 @@ export const projectGit: ProjectFiles['git'] = request => fileOperation('无法�
   if (typeof folder !== 'string') fail('无效的仓库目录');
   const run = () => withWorktree<GitResult>(target, folder, async git => {
     if (action === 'status') {
-      try {
-        const state = await status(git, folder);
-        state.repositories = [...new Set([
-          ...await subrepositories(target),
-          ...state.repositories.map(name => folder ? folder + '/' + name : name),
-        ])].sort();
-        return state;
-      } catch (error) {
-        if (!folder && typeof target !== 'string' && error instanceof ProjectFileError &&
-            /not a git repository|远端未安装 Git|不支持远端 Git 命令/.test(error.message)) return { cache: true };
-        throw error;
-      }
+      const repo = folder ? await location(git, folder) : await probeRepository(target, git);
+      if (!repo) return typeof target !== 'string' && await hasCache(target) ? { cache: true } : { uninitialized: true };
+      const state = await status(git, repo);
+      if (typeof target !== 'string') state.hasCache = await hasCache(target).catch(() => false);
+      state.repositories = [...new Set([
+        ...await subrepositories(target),
+        ...state.repositories.map(name => folder ? folder + '/' + name : name),
+      ])].sort();
+      return state;
     }
     if (action === 'diff') return diff(git, request);
     return await mutate(git, request) ?? { done: true };
   });
-  return action === 'status' || action === 'diff' ? run() : exclusive(target, run);
+  // 项目保存后立即打开“更改”时，等正在进行的建仓完成再判断。
+  return action === 'diff' ? run() : exclusive(target, run);
 });

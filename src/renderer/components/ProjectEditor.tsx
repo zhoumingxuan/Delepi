@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Button, Input, InputNumber, Modal, Segmented, Switch, Typography } from 'antd';
-import { ApiOutlined } from '@ant-design/icons';
+import { ApiOutlined, BranchesOutlined } from '@ant-design/icons';
 import { isAbsoluteDirectory, projectSsh, sshStatus, sshTarget, type ProjectSsh, type SshStatus } from '@shared/project-ssh';
 import type { Project } from '../hooks/useProjects';
 import type { SshCredentials } from '@shared/project-ssh';
@@ -9,7 +9,7 @@ import { LocalPathInput } from './LocalPathInput';
 export type ProjectDetails = Omit<Project, 'ids'>;
 type Props = {
   initial: ProjectDetails;
-  onSave: (value: ProjectDetails) => boolean;
+  onSave: (value: ProjectDetails, initGit: boolean) => boolean;
   onCancel: () => void;
 };
 
@@ -17,6 +17,7 @@ export function ProjectEditor({ initial, onSave, onCancel }: Props) {
   const [name, setName] = useState(initial.name);
   const [path, setPath] = useState(initial.path);
   const [enabled, setEnabled] = useState(!!initial.ssh);
+  const [initGit, setInitGit] = useState(false);
   const [remote, setRemote] = useState<ProjectSsh>(
     initial.ssh ?? { host: '', port: 22, username: '', directory: '' },
   );
@@ -94,7 +95,7 @@ export function ProjectEditor({ initial, onSave, onCancel }: Props) {
         if ('error' in result) return setError(result.error);
         Object.assign(ssh, result);
       }
-      const ok = onSave({ id: initial.id, name: name.trim(), path: enabled ? initial.path : path.trim(), ssh });
+      const ok = onSave({ id: initial.id, name: name.trim(), path: enabled ? initial.path : path.trim(), ssh }, initGit);
       if (!ok && ssh && draft) void window.electronAPI.ssh.forget(ssh);
     } catch { setError('无法保存项目设置'); }
     finally { setSaving(false); }
@@ -111,7 +112,7 @@ export function ProjectEditor({ initial, onSave, onCancel }: Props) {
         <LocalPathInput directoryOnly disabled={enabled} value={path} onChange={setPath} />
         {!enabled && path.trim() && !localValid && <small role="alert">请填写本机绝对路径</small>}
       </div>
-      <div className="project-ssh-toggle">
+      <div className="project-option">
         <span><ApiOutlined /> 远端连接（SSH）</span>
         <Switch checked={enabled} aria-label="SSH 连接" onChange={next => { change({}); setEnabled(next); }} />
       </div>
@@ -167,6 +168,11 @@ export function ProjectEditor({ initial, onSave, onCancel }: Props) {
         </div>
         {error && <small role="alert">{error}</small>}
       </>}
+      {!initial.id && <div className="project-option">
+        <span><BranchesOutlined /> 自动 Git 跟踪</span>
+        <Switch checked={initGit} aria-label="自动 Git 跟踪" onChange={setInitGit} />
+      </div>}
+      {enabled && initGit && <small>优先使用远端仓库，无可用仓库时在本机建立版本缓存。</small>}
       <span>项目目录是默认交付位置。</span>
     </div>
   </Modal>;
