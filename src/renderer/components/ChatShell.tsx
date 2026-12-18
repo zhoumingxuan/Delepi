@@ -658,11 +658,8 @@ const { check } = useConfigReadiness();
       if (!choice) {
         return;
       }
-      if (choice.kind === 'profile') {
-        await createConversation(choice.profileId);
-        return;
-      }
-      await createConversation();
+      const created = await createConversation(choice.kind === 'profile' ? choice.profileId : undefined);
+      if (created) setDirectory(null);
     } finally {
       newChatPrecheckInFlightRef.current = false;
     }

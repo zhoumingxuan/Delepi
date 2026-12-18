@@ -79,6 +79,8 @@ export const MEMORY_ERR = {
 /** 记忆记录（memories 表一行的领域形态；关联记忆另表存储，不在记录内展开） */
 export interface MemoryRecord {
   id: number;
+  project_id: string | null;
+  conversation_id: string | null;
   type: MemoryType;
   title: string;
   content: string;
@@ -94,25 +96,16 @@ export interface MemoryRelatedItem {
 }
 
 /** 记忆读取视图（统一返回结构）：关联记忆项经关联表取得，不返回最近查询时间 */
-export interface MemoryRecordView {
-  id: number;
-  type: MemoryType;
-  title: string;
-  content: string;
-  applicable_scenes: string;
+export interface MemoryRecordView extends MemoryRecord {
   related_memories: MemoryRelatedItem[];
-  created_at: string;
 }
 
 /** 活跃记忆块条目（注入编排者提示词的记忆投影，字段集与统一返回结构一致） */
-export interface ActiveMemoryEntry {
-  id: number;
-  type: MemoryType;
-  title: string;
-  content: string;
-  applicable_scenes: string;
-  related_memories: MemoryRelatedItem[];
-  created_at: string;
+export type ActiveMemoryEntry = MemoryRecordView;
+
+export interface MemoryOrigin {
+  conversationId?: string;
+  projectId?: string;
 }
 
 /** 批量记录结果 */
@@ -151,14 +144,7 @@ export interface MemoryDeleteOutcome {
   deletedIds: number[];
 }
 
-interface MemoryRow {
-  id: number;
-  type: MemoryType;
-  title: string;
-  content: string;
-  applicable_scenes: string;
-  created_at: string;
-}
+type MemoryRow = MemoryRecord;
 
 /** 关联记忆行投影（memory_relations LEFT JOIN memories：目标记忆缺失时 title / applicable_scenes 为 null） */
 interface MemoryRelatedRow {
@@ -340,7 +326,7 @@ function collectRelatedMemoriesByMemoryIds(
  * 批量记录记忆：结构校验（含显式 ID）→ 显式 ID 查重 → 关联强校验 → 确定 ID → 单事务整批写入 → 写读取日志。
  * 任一环节失败则整批不写入（fail-fast），已预分配的 ID 不回收（游标只增不减）。
  */
-export function recordMemories(elements: readonly unknown[]): MemoryRecordBatchOutcome {
+export function recordMemories(elements: readonly unknown[], origin: MemoryOrigin = {}): MemoryRecordBatchOutcome {
   if (!Array.isArray(elements)) {
     return failBatch(
       MEMORY_ERR.MEMORY_ARGUMENT_INVALID,
@@ -540,9 +526,11 @@ export function recordMemories(elements: readonly unknown[]): MemoryRecordBatchO
   try {
     // prepare 纳入 try：库不可用或表结构异常导致的 prepare 期错误同样转换为 MEMORY_PERSIST_FAILED，不再向上抛出
     const db = getDb();
+    const projectId = origin.projectId ?? null;
+    const conversationId = origin.conversationId ?? null;
     const insertMemory = db.prepare(`
-      INSERT INTO memories (id, type, title, content, applicable_scenes, created_at, last_queried_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO memories (id, type, title, content, applicable_scenes, project_id, conversation_id, created_at, last_queried_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const insertRelation = db.prepare(`
       INSERT INTO memory_relations (memory_id, related_memory_id, created_at)
@@ -559,6 +547,8 @@ export function recordMemories(elements: readonly unknown[]): MemoryRecordBatchO
           input.title,
           input.content,
           input.applicable_scenes,
+          projectId,
+          conversationId,
           now,
           now,
         );
@@ -578,6 +568,8 @@ export function recordMemories(elements: readonly unknown[]): MemoryRecordBatchO
           title: input.title,
           content: input.content,
           applicable_scenes: input.applicable_scenes,
+          project_id: projectId,
+          conversation_id: conversationId,
           related_memories: relatedMemories,
           created_at: now,
         });
@@ -613,19 +605,9 @@ function updateLastQueriedAt(ids: readonly number[], readAt: string): void {
 }
 
 /** 读取视图投影：关联记忆项由关联表批量取回，按被关联记忆ID升序 */
-function toViews(
-  rows: readonly MemoryRow[],
-  relatedByMemoryId: ReadonlyMap<number, MemoryRelatedItem[]>,
-): MemoryRecordView[] {
-  return rows.map((row) => ({
-    id: row.id,
-    type: row.type,
-    title: row.title,
-    content: row.content,
-    applicable_scenes: row.applicable_scenes,
-    related_memories: relatedByMemoryId.get(row.id) ?? [],
-    created_at: row.created_at,
-  }));
+function toViews(rows: readonly MemoryRow[]): MemoryRecordView[] {
+  const relatedByMemoryId = collectRelatedMemoriesByMemoryIds(rows.map(row => row.id));
+  return rows.map(row => ({ ...row, related_memories: relatedByMemoryId.get(row.id) ?? [] }));
 }
 
 /** 查询收口：命中才写日志、才更新最近查询时间；未命中视为记忆失效（不写日志、不更新任何字段） */
@@ -652,7 +634,7 @@ function finishQuery(rows: readonly MemoryRow[], missingIds: readonly number[]):
     ok: true,
     code: '',
     message: '',
-    records: toViews(rows, collectRelatedMemoriesByMemoryIds(rows.map((row) => row.id))),
+    records: toViews(rows),
     missing_ids: [...missingIds],
   };
 }
@@ -674,7 +656,7 @@ export function queryMemoriesByIds(ids: readonly number[]): MemoryQueryOutcome {
   try {
     rows = db
       .prepare(
-        `SELECT id, type, title, content, applicable_scenes, created_at
+        `SELECT id, type, title, content, applicable_scenes, project_id, conversation_id, created_at
          FROM memories WHERE id IN (${buildInPlaceholders(uniqueIds.length)})`,
       )
       .all(...uniqueIds) as MemoryRow[];
@@ -705,7 +687,7 @@ export function queryMemoriesByTimeRange(startTime: string, endTime: string): Me
   try {
     rows = db
       .prepare(
-        `SELECT id, type, title, content, applicable_scenes, created_at
+        `SELECT id, type, title, content, applicable_scenes, project_id, conversation_id, created_at
          FROM memories
          ${whereSql}
          ORDER BY created_at ASC, id ASC`,
@@ -723,33 +705,9 @@ export const MEMORY_ADMIN_DEFAULT_PAGE_SIZE = 20;
 /** 管理列表单页条数上限（防止一次拉取过多长文本） */
 export const MEMORY_ADMIN_MAX_PAGE_SIZE = 100;
 
-/** 记忆列表行（memories 表直读；type 为任意非空字符串，直取投影） */
-interface MemoryAdminRow {
-  id: number;
-  type: string;
-  title: string;
-  content: string;
-  applicable_scenes: string;
-  created_at: string;
-}
-
 /** LIKE 关键字转义（配合 SQL 侧 ESCAPE '\\'，避免用户输入的 % 与 _ 被当通配符） */
 function escapeMemoryLikeKeyword(keyword: string): string {
   return keyword.replace(/[\\%_]/g, (char) => `\\${char}`);
-}
-
-/** 读取视图投影：关联记忆项由关联表批量取回（与仓储 toViews 同口径） */
-function toMemoryAdminViews(rows: readonly MemoryAdminRow[]): MemoryRecordView[] {
-  const relatedByMemoryId = collectRelatedMemoriesByMemoryIds(rows.map((row) => row.id));
-  return rows.map((row) => ({
-    id: row.id,
-    type: row.type,
-    title: row.title,
-    content: row.content,
-    applicable_scenes: row.applicable_scenes,
-    related_memories: relatedByMemoryId.get(row.id) ?? [],
-    created_at: row.created_at,
-  }));
 }
 
 /**
@@ -795,18 +753,18 @@ export function listMemoriesForAdmin(params: MemoryListParams): MemoryListResult
     .get(...args) as { count: number };
   const rows = db
     .prepare(
-      `SELECT id, type, title, content, applicable_scenes, created_at
+      `SELECT id, type, title, content, applicable_scenes, project_id, conversation_id, created_at
        FROM memories ${whereSql}
        ORDER BY created_at ${orderDirection}, id ${orderDirection}
        LIMIT ? OFFSET ?`,
     )
-    .all(...args, pageSize, (page - 1) * pageSize) as MemoryAdminRow[];
+    .all(...args, pageSize, (page - 1) * pageSize) as MemoryRow[];
 
   return {
     ok: true,
     code: '',
     message: '',
-    records: toMemoryAdminViews(rows),
+    records: toViews(rows),
     total: totalRow.count,
     page,
     pageSize,
@@ -866,7 +824,7 @@ export function listActiveMemories(limit: number = ACTIVE_MEMORY_LIMIT): ActiveM
   try {
     rows = db
       .prepare(
-        `SELECT id, type, title, content, applicable_scenes, created_at
+        `SELECT id, type, title, content, applicable_scenes, project_id, conversation_id, created_at
          FROM memories
          ORDER BY COALESCE(last_queried_at, created_at) DESC, id DESC
          LIMIT ?`,
@@ -876,17 +834,7 @@ export function listActiveMemories(limit: number = ACTIVE_MEMORY_LIMIT): ActiveM
     // 读取失败时活跃记忆块退化为空集合，不影响编排者主流程
     return [];
   }
-  const relatedByMemoryId = collectRelatedMemoriesByMemoryIds(rows.map((row) => row.id));
-  return rows.map((row) => ({
-    id: row.id,
-    // type 为任意非空字符串，直取
-    type: row.type,
-    title: row.title,
-    content: row.content,
-    applicable_scenes: row.applicable_scenes,
-    related_memories: relatedByMemoryId.get(row.id) ?? [],
-    created_at: row.created_at,
-  }));
+  return toViews(rows);
 }
 
 // ============================================================

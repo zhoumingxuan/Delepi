@@ -232,6 +232,7 @@ export const IPC_SKILLS = {
 
 // --- 人员管理 IPC 通道（team_members + team_member_skills 读写；昵称唯一由主进程应用层事务内查重保证，不落数据库约束） ---
 export const IPC_TEAM = {
+  ROLES: 'team:roles',
   /** 人员列表（渲染→主，invoke）：参数 { keyword? }，keyword 命中「人员昵称」或「职业」即保留；返回 { members } */
   LIST: 'team:list',
   /** 新增人员并绑定基础技能标签（渲染→主，invoke）：昵称重复抛中文错误；人员行与技能行同事务 */

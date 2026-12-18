@@ -536,7 +536,7 @@ export async function runMainAgent(
   const conversationId = options.conversationId;
 
   // 1. 构建 system prompt
-  const systemPrompt = buildMainSystemPrompt(options.executionTarget);
+  const systemPrompt = buildMainSystemPrompt(options.executionTarget, conversationId);
 
   // 2. 准备当前用户消息内容
   const currentSeq = getNextMessageSeq(conversationId);
@@ -1553,7 +1553,10 @@ export async function runMainAgent(
         toolCall.function.name === MAIN_MEMORY_DELETE_TOOL_NAME
       ) {
        
-        const memoryToolResult = executeMemoryTool(toolCall.function.name, toolCall.function.arguments);
+        const memoryToolResult = executeMemoryTool(toolCall.function.name, toolCall.function.arguments, {
+          conversationId,
+          projectId: options.executionTarget?.projectId,
+        });
         const memoryToolResultText = stringifyToolResult(memoryToolResult);
         const memoryToolFinishedAt = new Date().toISOString();
 

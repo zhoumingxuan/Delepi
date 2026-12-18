@@ -182,11 +182,11 @@ export interface ConfigReadinessResult {
 /** 配置缺失项详情 */
 export interface ConfigMissingItem {
   /** 配置类型 */
-  type: 'llm_config' | 'python_config';
+  type: 'llm_config';
   /** 配置项显示标签 */
   label: string;
   /** 指向的配置选项卡 */
-  targetTab: 'model' | 'python';
+  targetTab: 'model';
   /** 缺失明细说明 */
   detail: string[];
 }

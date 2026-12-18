@@ -18,7 +18,7 @@ export function mcpInventory(available: RoleTool[]) {
 
 // 保留 Windows 路径的反斜线，成对引号只用于划分参数。整个过程不经过 shell。
 function parseOptions(line: string) {
-  if (!line.trim() || /[\0\r\n]/.test(line)) throw Error('请输入单行参数，以 --tool 接口名 开始');
+  if (/[\0\r\n]/.test(line)) throw Error('调用参数须为单行');
   const fields = new Map<string, string>();
   const pair = /\s*--([\p{L}\p{N}_.-]+)(?:\s+|=)(?:"((?:\\["]|[^"])*)"|'([^']*)'|((?!--)[^\s"']+))(?=\s|$)/uy;
   line = line.trim();
@@ -50,22 +50,20 @@ function scriptArgs(tool: RoleTool, fields: Map<string, string>) {
 }
 
 async function execute(input: unknown, context: ToolRuntimeContext) {
-  const { operation, args } = (input ?? {}) as { operation?: unknown; args?: unknown };
+  const { operation, tool_name, args = '' } = (input ?? {}) as { operation?: unknown; tool_name?: unknown; args?: unknown };
   if (operation !== '查询协议' && operation !== '发起调用') throw Error('操作类型请选择查询协议或发起调用');
+  if (typeof tool_name !== 'string' || !tool_name.trim()) throw Error('请指定工具名称');
   if (typeof args !== 'string') throw Error('调用参数应为字符串');
-  const fields = parseOptions(args);
-  const name = fields.get('tool');
-  if (!name) throw Error('请用 --tool 指定接口名');
+  const name = tool_name.trim();
   const tool = context.roleTools?.find(t => t.name === name);
   if (!tool) throw Error('当前角色没有该接口');
-  fields.delete('tool');
   const missing = missingFile(tool);
   if (!tool.protocol || missing) throw Error(missing);
   if (operation === '查询协议') {
-    if (fields.size) throw Error('查询协议只需 --tool 接口名');
+    if (args.trim()) throw Error('查询协议无需调用参数');
     return buildToolResult({ success: true, message: name, data: tool.protocol });
   }
-  const argv = scriptArgs(tool, fields);
+  const argv = scriptArgs(tool, parseOptions(args));
   context.signal?.throwIfAborted();
   const dir = await mkdtemp(path.join(tmpdir(), 'delepi-mcp-'));
   try {
@@ -90,17 +88,18 @@ export const mcpTool = {
     【高优先级】
     MCP 工具查询和调用
     - a.【可用MCP工具清单】提供工具名称和适用条件，需根据适用条件择优选取工具。
-    - b. 选好工具之后，
-    查询【可用MCP工具清单】中的接口协议，按协议发起调用。脚本在【本机环境】执行。
+    - b. 选好工具之后，先根据【工具名称】调用【查询协议】获取【协议格式】，然后再根据【协议格式】发起调用。
+    - **必须注意**：工具调用在【本机环境】执行，若已经【明确】某个【工具名称】的协议格式，则不得重复查询该【工具名称】的【协议格式】。
     `,
   },
   parameters: {
     type: 'object',
     properties: {
       operation: { type: 'string', enum: ['查询协议', '发起调用'], description: '操作类型' },
-      args: { type: 'string', description: '调用参数。查询协议用 --tool 接口名，发起调用时追加 --参数名 "值"。' },
+      tool_name: { type: 'string', description: '工具名称' },
+      args: { type: 'string', description: '调用参数，按 GNU 风格的长选项格式填写。' },
     },
-    required: ['operation', 'args'], additionalProperties: false,
+    required: ['operation', 'tool_name'], additionalProperties: false,
   },
   execute,
 };

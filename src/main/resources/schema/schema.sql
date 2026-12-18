@@ -102,6 +102,8 @@ CREATE TABLE IF NOT EXISTS team_member_skills (
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS memories (
     id INTEGER PRIMARY KEY,
+    project_id TEXT,
+    conversation_id TEXT,
     type TEXT NOT NULL,
     title TEXT NOT NULL,
     content TEXT NOT NULL,

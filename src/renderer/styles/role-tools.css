@@ -1,0 +1,25 @@
+.role-tools, .tool-editor { color: #243956; overflow-wrap: anywhere; }
+.role-users, .role-tool-row p, .role-empty p, .role-footnote, .tool-editor {
+  font-size: 13px; line-height: 1.65; color: #546986;
+}
+.role-users { margin-top: 10px; }
+.role-section { margin-top: 24px; padding-bottom: 10px; border-bottom: 1px solid #e1e8f2; }
+.role-tool-row { display: flex; align-items: center; gap: 6px; padding: 13px 0; border-bottom: 1px solid #edf1f6; }
+.role-tool-row > div:first-child { min-width: 0; flex: 1; }
+.role-tool-row p { margin: 4px 0 0; white-space: pre-line; }
+.role-draft { color: #945710; font-size: 12px; margin-left: 10px; }
+.role-empty { display: grid; justify-items: center; gap: 8px; padding: 60px 12px 32px; text-align: center; }
+.role-empty > .anticon { padding: 10px; margin-bottom: 5px; background: #edf5ff; color: #206acf; border-radius: 12px; font-size: 22px; }
+.role-empty strong { font-size: 16px; }
+.role-empty p { margin: 0 0 10px; }
+.tool-editor { margin: 16px 0; max-height: 65vh; overflow-y: auto; }
+.tool-editor .ant-tabs { margin-top: 6px; }
+.tool-editor .ant-tabs-nav { margin-bottom: 12px; }
+.tool-editor small { font-size: 12px; color: #647794; }
+.tool-editor fieldset { border: 0; padding: 1px 3px; margin: 0; min-width: 0; display: grid; gap: 12px; }
+.tool-editor label { display: grid; gap: 5px; color: #263b58; }
+.tool-editor textarea.tool-source { min-height: clamp(160px, 30vh, 310px); font: 13px/1.65 Consolas, Menlo, monospace; }
+.tool-example, .tool-error { margin: 14px 2px 0; padding: 8px 12px; background: #f3f7fd; border-radius: 7px; }
+.tool-example code { color: #244e88; user-select: all; }
+.tool-error { background: #fff5ee; color: #9b411b; }
+.role-footnote { margin-right: auto; font-size: 12px; }

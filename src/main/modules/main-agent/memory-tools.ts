@@ -15,6 +15,7 @@ import {
   queryMemoriesByIds,
   queryMemoriesByTimeRange,
   recordMemories,
+  type MemoryOrigin,
   type MemoryQueryOutcome,
   type MemoryRecordView,
 } from '../../db';
@@ -326,7 +327,7 @@ function parseMemoryIds(raw: unknown, field: string): { ok: true; ids: number[] 
   return { ok: true, ids };
 }
 
-function executeRecordMemories(args: Record<string, unknown>): ToolResult {
+function executeRecordMemories(args: Record<string, unknown>, origin: MemoryOrigin): ToolResult {
   const memories = args['memories'];
   if (Array.isArray(memories)) {
     for (let index = 0; index < memories.length; index += 1) {
@@ -346,7 +347,7 @@ function executeRecordMemories(args: Record<string, unknown>): ToolResult {
       }
     }
   }
-  const outcome = recordMemories(memories as readonly unknown[]);
+  const outcome = recordMemories(memories as readonly unknown[], origin);
   if (!outcome.ok) {
     return buildToolResult({
       success: false,
@@ -378,9 +379,11 @@ function executeRecordMemories(args: Record<string, unknown>): ToolResult {
  * query_memories 工具输出与主智能体系统提示的记忆注入块共用本函数，保证两侧单条记忆字段逐字一致；
  * 关联记忆项与外层单条记忆使用同一套中文键名（记忆ID / 记忆标题 / 适用条件），与仓储层英文字段一一对应。
  */
-export function toMemoryDisplayItem(record: MemoryRecordView) {
+export function toMemoryDisplayItem(record: MemoryRecordView, conversationId?: string) {
   return {
     记忆ID: record.id,
+    由当前会话产生: conversationId && record.conversation_id === conversationId ? '是' : '否',
+    ...(record.project_id ? { 关联项目ID: record.project_id } : {}),
     记忆类型: record.type,
     记忆标题: record.title,
     记忆内容: record.content,
@@ -394,7 +397,7 @@ export function toMemoryDisplayItem(record: MemoryRecordView) {
   };
 }
 
-function executeQueryMemories(args: Record<string, unknown>): ToolResult {
+function executeQueryMemories(args: Record<string, unknown>, conversationId?: string): ToolResult {
   const rawIds = args['ids'];
   const rawStart = args['start_time'];
   const rawEnd = args['end_time'];
@@ -457,7 +460,7 @@ function executeQueryMemories(args: Record<string, unknown>): ToolResult {
   }
 
   // 中文键名与中文类型值仅在本层组装：单条记忆与返回体 data 三键（记忆数量 / 未找到的记忆ID / 记忆列表）均为中文，仓储层与 SQL 查询保持数据库英文字段
-  const memoryItems = outcome.records.map(toMemoryDisplayItem);
+  const memoryItems = outcome.records.map(record => toMemoryDisplayItem(record, conversationId));
 
   if (!outcome.ok) {
     return buildToolResult({
@@ -509,14 +512,14 @@ function executeDeleteMemories(args: Record<string, unknown>): ToolResult {
 }
 
 /** 记忆三件套统一执行入口：按工具名分发，异常统一归一为工具失败 */
-export function executeMemoryTool(name: string, rawArguments: string): ToolResult {
+export function executeMemoryTool(name: string, rawArguments: string, origin: MemoryOrigin = {}): ToolResult {
   try {
     const args = parseMemoryToolArguments(rawArguments);
     if (name === MAIN_MEMORY_RECORD_TOOL_NAME) {
-      return executeRecordMemories(args);
+      return executeRecordMemories(args, origin);
     }
     if (name === MAIN_MEMORY_QUERY_TOOL_NAME) {
-      return executeQueryMemories(args);
+      return executeQueryMemories(args, origin.conversationId);
     }
     if (name === MAIN_MEMORY_DELETE_TOOL_NAME) {
       return executeDeleteMemories(args);

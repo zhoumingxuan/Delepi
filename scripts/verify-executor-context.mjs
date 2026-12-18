@@ -15,6 +15,7 @@ const { outputFiles } = await build({
       export { runDelegatedTask, writeTaskLog, authoritativeBriefRead, authoritativeBriefWrite } from './executor-agent';
       export { getExecutorOpenAITools, executeToolCall } from '../../tools/executor-registry';
       export { mcpInventory } from '../../tools/role-mcp';
+      export { buildExecutorSystemPrompt } from './executor-system-prompt';
       export { deliverBriefDiff } from './brief-diff';
       export { buildMainSystemPrompt, buildMainTools, MAIN_TOOLS } from '../main-agent/prompt';
       export { snapshotTarget } from '../../../shared/project-ssh';
@@ -49,7 +50,7 @@ const { outputFiles } = await build({
         export const initAdapterWithFallback = async () => ({adapter:fixture.adapter, protocol:'cc'});
         export const warnCodingPlanMismatch = () => {};
         export const toolsForExecutor = () => fixture.roleTools ?? [];
-        export const runRoleScript = unused;
+        export const runRoleScript = async (_script, argv) => ({ returncode: 0, stdout: JSON.stringify(argv), stderr: '' });
         export const getTeamMemberByNickname = nickname => nickname === '小林' ? {nickname,skillTags:[],profession:'审校'} : null;
         export function unused() { throw new Error('unexpected dependency'); }
         function localTool(input,context) {
@@ -64,15 +65,15 @@ const { outputFiles } = await build({
   }],
 });
 const {
-  getExecutorOpenAITools, executeToolCall, mcpInventory, deliverBriefDiff, authoritativeBriefRead, authoritativeBriefWrite,
+  getExecutorOpenAITools, executeToolCall, mcpInventory, buildExecutorSystemPrompt, deliverBriefDiff, authoritativeBriefRead, authoritativeBriefWrite,
   fixture, snapshotTarget, buildMainSystemPrompt, buildMainTools, MAIN_TOOLS, runDelegatedTask, writeTaskLog, readTaskLogBlock, TASK_LOG_FILENAME,
   decideExecutorContextCompression: decide, createExecutorContextCompressionRunner: createRunner,
 } = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
 
 const model = { model: 'test' };
 test('角色 MCP 仅完整工具可见，清单不携带协议和脚本', async () => {
-  const tool = {name:'count',conditions:'统计字符',protocol:{script:'count.py'},scripts:{'count.py':'print(1)'}};
-  const args = JSON.stringify({ operation:'查询协议', args:'--tool count' });
+  const tool = {name:'count',conditions:'统计字符',protocol:{script:'count.py',parameters:{text:{type:'string',required:true}}},scripts:{'count.py':'print(1)'}};
+  const args = JSON.stringify({ operation:'查询协议', tool_name:'count' });
   assert.equal(mcpInventory([]),'');
   assert.doesNotMatch(mcpInventory([tool]),/count\.py|print\(1\)/);
   assert.match(mcpInventory([tool]),/统计字符/);
@@ -84,6 +85,16 @@ test('角色 MCP 仅完整工具可见，清单不携带协议和脚本', async 
   const context={roleTools:[tool],visionEnabled:false};
   assert.deepEqual((await executeToolCall('mcp',args,'a',context)).result.data,tool.protocol);
   assert.equal((await executeToolCall('mcp',args.replace('count','other'),'b',context)).result.success,false);
+  const call = JSON.stringify({ operation:'发起调用', tool_name:'count', args:'--text "年度 报告"' });
+  const { result } = await executeToolCall('mcp',call,'c',context);
+  assert.deepEqual(JSON.parse(result.data.stdout), ['--text', '年度 报告']);
+});
+test('本机环境信息紧跟执行者角色定义，仅远端另列目标环境', () => {
+  for (const executionTarget of [{kind:'local'}, {kind:'ssh',ssh:{host:'build.example',username:'dev',port:22,directory:'/repo'}}]) {
+    const system = buildExecutorSystemPrompt({executionTarget,memberSkillSectionText:'SKILLS'});
+    assert.match(system, /# 角色定义[\s\S]*?# 本机环境\s+```\s+- 主机：.+\s+- 操作系统：.+\s+```\s+SKILLS/);
+    assert.equal(system.includes('# 目标环境'), executionTarget.kind === 'ssh');
+  }
 });
 test('Git 只在项目执行者提供，主智能体不注册，唯一参数 command', () => {
   assert.ok(!MAIN_TOOLS.some(t => t.function.name === 'git'));

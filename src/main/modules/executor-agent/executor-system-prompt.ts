@@ -1,5 +1,6 @@
 import { mkdir } from 'node:fs/promises';
-import { buildTargetEnvironmentBlock, projectDirectory, type ExecutionTarget } from '../../../shared/project-ssh';
+import { hostname, type as osType, arch } from 'node:os';
+import { buildProjectInfoBlock, buildTargetEnvironmentBlock, type ExecutionTarget } from '../../../shared/project-ssh';
 
 function formatCurrentDateTime(): string {
   const now = new Date();
@@ -48,8 +49,6 @@ export function buildExecutorSystemPrompt(options: {
   mcpSection?: string;
 }): string {
   const pathNote = localPathNote(options.executionTarget);
-  const projectDir = projectDirectory(options.executionTarget);
-  const targetNote = options.executionTarget?.kind === 'ssh' ? '（目标环境）' : '（本机环境）';
   const sessionDirectoryText = (options.sessionDirectoryText ?? '').trim();
   const memberSkillsDir = (options.memberSkillsDirText ?? '').trim();
   const memberProfileText = (options.memberProfileText ?? '').trim();
@@ -70,6 +69,13 @@ export function buildExecutorSystemPrompt(options: {
 - 你会选择合适的技能执行任务。
 
 ${memberProfileText}
+\`\`\`
+
+# 本机环境
+\`\`\`
+- 主机：${hostname()}。
+- 操作系统：${osType()}（${arch()}）。
+- Python环境:内置Python 3.14 环境，使用【run_with_python】工具可直接使用此环境。
 \`\`\`
 
 ${memberSkillSectionText}
@@ -111,12 +117,12 @@ ${memberRoleSkillsSectionText}
 - 无论任何情况，都严格禁止关闭、终止、杀掉当前【执行主进程】
 \`\`\`
 ${buildTargetEnvironmentBlock(options.executionTarget)}
+${buildProjectInfoBlock(options.executionTarget)}
 
 # 任务静态信息(** 内部规则，必须严格遵守，非常重要 **)
 \`\`\`
 - a.当前会话目录(本机环境）：\`${sessionDirectoryText}\`。
-- b.项目主目录${targetNote}：\`${projectDir}\`。
-- c.交付目录（** 无法确定，需自主识别 **）：\`${options.deliveryDir}\`;任务期间所有【产出并需要交付的文件】都必须保存至【交付目录】。
+- b.交付目录（** 无法确定，需自主识别 **）：\`${options.deliveryDir}\`;任务期间所有【产出并需要交付的文件】都必须保存至【交付目录】。
 \`\`\`
 
 ### 任务执行逻辑流程图（**必须严格按照顺序执行，逐个节点执行，从开始到结束**）

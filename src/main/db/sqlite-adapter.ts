@@ -133,6 +133,8 @@ CREATE TABLE IF NOT EXISTS team_member_skills (
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS memories (
     id INTEGER PRIMARY KEY,
+    project_id TEXT,
+    conversation_id TEXT,
     type TEXT NOT NULL,
     title TEXT NOT NULL,
     content TEXT NOT NULL,
@@ -211,6 +213,8 @@ CREATE TABLE IF NOT EXISTS team_member_skills (
  */
 const MEMORIES_DDL = `CREATE TABLE IF NOT EXISTS memories (
     id INTEGER PRIMARY KEY,
+    project_id TEXT,
+    conversation_id TEXT,
     type TEXT NOT NULL,
     title TEXT NOT NULL,
     content TEXT NOT NULL,
@@ -566,6 +570,15 @@ function ensureMemoriesColumns(db: Database.Database): void {
   upgrade();
 }
 
+function resetLegacyMemories(db: Database.Database): void {
+  if (!tableExists(db, 'memories')) return;
+  if (columnExists(db, 'memories', 'project_id') && columnExists(db, 'memories', 'conversation_id')) return;
+  db.transaction(() => {
+    db.exec('DROP TABLE IF EXISTS memory_relations; DROP TABLE memories;');
+    db.exec(MEMORIES_DDL);
+  })();
+}
+
 /**
  * 检查指定表是否存在
  */
@@ -599,6 +612,7 @@ export function getDb(): Database.Database {
   const dbExists = fs.existsSync(dbPath);
 
   dbInstance = new Database(dbPath);
+  if (dbExists) resetLegacyMemories(dbInstance);
 
   // 检查核心表是否存在（处理数据库文件存在但表缺失的异常情况，
   // 例如打包产物中 schema.sql 缺失导致首次初始化失败留下空文件）

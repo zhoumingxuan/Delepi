@@ -1,4 +1,4 @@
-import { buildProjectDirectoryBlock, buildTargetEnvironmentBlock, localTarget, projectDirectory, type ExecutionTarget } from '../../../shared/project-ssh';
+import { buildProjectInfoBlock, buildTargetEnvironmentBlock, localTarget, projectDirectory, type ExecutionTarget } from '../../../shared/project-ssh';
 import { formatCurrentDateTime } from '@main/utils/helper';
 import {
   EXECUTOR_DELIVERY_TYPE,
@@ -55,7 +55,7 @@ ${isWatchRuntimeRunning()?'- 当前模式：【值守模式】':'- 当前模式�
 \`\`\`
 
 ${buildTargetEnvironmentBlock(target)}
-${buildProjectDirectoryBlock(target)}
+${buildProjectInfoBlock(target)}
 ${buildLivePrompt()}
 
 # 角色定义
@@ -296,8 +296,8 @@ export function refreshMainTools(): void {
 /**
  * 主智能体系统提示工厂：SYSTEM_PROMPT 主体 + 活跃的记忆章节。
  */
-export function buildMainSystemPrompt(target: ExecutionTarget = localTarget): string {
-  const activeMemories = listActiveMemories().map(toMemoryDisplayItem);
+export function buildMainSystemPrompt(target: ExecutionTarget = localTarget, conversationId?: string): string {
+  const activeMemories = listActiveMemories().map(record => toMemoryDisplayItem(record, conversationId));
   const activeMemorySection = activeMemories.length
     ? `
 # 活跃的记忆（**可自主决策，是否需要【深度回忆】**）

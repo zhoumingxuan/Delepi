@@ -38,8 +38,8 @@ export function ToolPackageEditor({ role, initial, busy, onSave, onClose }: {
     } catch (error) { return { error: (error as Error).message }; }
   }, [files]);
   const entry = check.tool?.protocol?.script;
-  const example = check.tool && ['--tool', check.tool.name, ...Object.entries(check.tool.protocol?.parameters ?? {})
-    .flatMap(([key, field]) => ['--' + key, ({ string: '"示例文字"', boolean: 'true', number: '1.5', integer: '1' })[field.type]])].join(' ');
+  const example = Object.entries(check.tool?.protocol?.parameters ?? {})
+    .flatMap(([key, field]) => ['--' + key, ({ string: '"示例文字"', boolean: 'true', number: '1.5', integer: '1' })[field.type]]).join(' ');
 
   function change(next: ToolFiles) {
     setNotice('');
@@ -155,7 +155,7 @@ export function ToolPackageEditor({ role, initial, busy, onSave, onClose }: {
         check.tool && <div className="tool-example">{check.missing ?
           <Button type="link" size="small" onClick={() => setPart(entry ? 'scripts' : 'json')}>
             {check.missing}，去补齐
-          </Button> : <>调用示例 <code>{example}</code></>}</div>}
+          </Button> : <>工具名称 <code>{check.tool.name}</code>　调用参数 <code>{example || '无需填写'}</code></>}</div>}
     </div>
   </Modal>;
 }

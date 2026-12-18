@@ -19,7 +19,7 @@ export function useExecutionTarget(id: string | null, project?: Project) {
     kind: 'ssh', projectId: project.id, ssh: project.ssh,
   }) : undefined, [project]);
   const local = useMemo(() => !project ? localTarget : isAbsoluteDirectory(project.path)
-    ? snapshotTarget({ kind: 'local', projectDirectory: project.path }) : undefined, [project]);
+    ? snapshotTarget({ kind: 'local', projectId: project.id, projectDirectory: project.path }) : undefined, [project]);
   // 目标变更、删除和移动均须重选。侧栏筛选不参与已有会话的路由。
   const target = saved === 'local' || (!saved && !remote) ? local :
     remote && saved === targetKey(remote) ? remote : undefined;

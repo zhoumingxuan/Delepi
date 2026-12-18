@@ -691,6 +691,14 @@ export function MemoryManagementTab(): ReactElement {
               <Typography.Text type="secondary">创建时间</Typography.Text>
               <Typography.Text>{memoryDate(detail.created_at)}</Typography.Text>
             </Space>
+            {detail.project_id && <Space wrap size={16}>
+              <Typography.Text type="secondary">项目 ID</Typography.Text>
+              <Typography.Text>{detail.project_id}</Typography.Text>
+            </Space>}
+            {detail.conversation_id && <Space wrap size={16}>
+              <Typography.Text type="secondary">会话 ID</Typography.Text>
+              <Typography.Text>{detail.conversation_id}</Typography.Text>
+            </Space>}
 
             <div>
               <Typography.Text type="secondary">记忆标题</Typography.Text>
