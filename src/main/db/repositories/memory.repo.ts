@@ -6,7 +6,7 @@
  * 2. 记忆批量记录（整批校验全通过才写入，fail-fast；记忆与关联关系同一事务落库）
  * 3. 记忆查询（按记忆ID / 按创建时间闭区间）+ 查询记录 JSONL + 最近查询时间更新
  * 4. 记忆删除（物理删除；同一事务内清理该记忆作为来源与目标的全部关联记录，回显删除前 referenced_by）
- * 5. 活跃记忆（按最近查询时间降序取前 N 条，空值回落创建时间）
+ * 5. 活跃记忆（当前项目优先，其次当前会话，再按最近查询时间降序取前 N 条）
  * 6. 管理界面只读查询（列表分页 / 删除前引用预览，不更新最近查询时间）
  *
  * 关联关系存储：memory_relations 表（memory_id / related_memory_id / created_at），
@@ -815,10 +815,9 @@ export function collectMemoryReferences(ids: readonly number[]): MemoryReference
 // ============================================================
 
 /**
- * 活跃记忆：按「最近查询时间」降序取前 limit 条；last_queried_at 为空时用 created_at 兜底。
- * 排序键 COALESCE(last_queried_at, created_at) 与索引 idx_memories_active 的表达式一致。
+ * 活跃记忆优先匹配当前项目，其次匹配当前会话，再按最近查询时间降序，空值回落创建时间。
  */
-export function listActiveMemories(limit: number = ACTIVE_MEMORY_LIMIT): ActiveMemoryEntry[] {
+export function listActiveMemories(limit: number = ACTIVE_MEMORY_LIMIT, origin: MemoryOrigin = {}): ActiveMemoryEntry[] {
   const db = getDb();
   let rows: MemoryRow[];
   try {
@@ -826,10 +825,12 @@ export function listActiveMemories(limit: number = ACTIVE_MEMORY_LIMIT): ActiveM
       .prepare(
         `SELECT id, type, title, content, applicable_scenes, project_id, conversation_id, created_at
          FROM memories
-         ORDER BY COALESCE(last_queried_at, created_at) DESC, id DESC
+         ORDER BY CASE WHEN project_id = ? THEN 1 ELSE 0 END DESC,
+                  CASE WHEN conversation_id = ? THEN 1 ELSE 0 END DESC,
+                  COALESCE(last_queried_at, created_at) DESC, id DESC
          LIMIT ?`,
       )
-      .all(limit) as MemoryRow[];
+      .all(origin.projectId || null, origin.conversationId || null, limit) as MemoryRow[];
   } catch {
     // 读取失败时活跃记忆块退化为空集合，不影响编排者主流程
     return [];

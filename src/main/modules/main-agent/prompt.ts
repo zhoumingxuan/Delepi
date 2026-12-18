@@ -300,7 +300,8 @@ export function refreshMainTools(): void {
  * 主智能体系统提示工厂：SYSTEM_PROMPT 主体 + 活跃的记忆章节。
  */
 export function buildMainSystemPrompt(target: ExecutionTarget = localTarget, conversationId?: string): string {
-  const activeMemories = listActiveMemories().map(record => toMemoryDisplayItem(record, conversationId));
+  const activeMemories = listActiveMemories(ACTIVE_MEMORY_LIMIT, { projectId: target.projectId, conversationId })
+    .map(record => toMemoryDisplayItem(record, conversationId));
   const activeMemorySection = activeMemories.length
     ? `
 # 活跃的记忆（**可自主决策，是否需要【深度回忆】**）
