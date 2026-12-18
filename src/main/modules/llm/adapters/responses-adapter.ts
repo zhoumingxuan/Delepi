@@ -1,8 +1,8 @@
 /**
- * ResponsesAdapter - 智谱 /api/v1/responses 端点适配器（完整翻译层）
+ * ResponsesAdapter - Responses API 端点适配器
  *
- * 翻译封闭原则：在自有缓冲内完成全部翻译；对宿主数组只读；未知字段一律不透传
- * （白名单机制，结构性免疫服务端 400）。
+ * 任务内用原始 output 回放，宿主消息只用于定位已采纳的轮次和提供新增输入。
+ * 支持服务端续接时只发送新增部分。旧会话缺少原始输出时才转换宿主消息。
  *
  * 终结判定双锚定：
  *  1. 权威锚 = 终结事件全集（response.completed / response.failed / response.incomplete /
@@ -27,7 +27,7 @@
  * 有状态模式：previous_response_id + store=true；内部恒 stateful=true 起步
  * （宿主侧不外放接线，判断全部 adapter 内自适应）；instructions 每轮重传
  * （官方明文不随 previous_response_id 继承）；首轮响应回显验证——response.completed 的
- * response 对象 store===true 才缓存 lastResponseId 续接，store===false/字段缺失判端点不支持
+ * response 对象 store===true 才关联 response.id 续接，store===false/字段缺失判端点不支持
  * → 本实例内禁用 stateful 后续全量重传（防增量静默丢历史）；服务端指明 id 失效 → 自动回退
  * 无状态完整回传并告警；store/previous_response_id 参数被拒（extra_forbidden/unrecognized
  * 类指纹）→ 仅 stateful 语境永久禁用降级（防重发死循环）。
@@ -61,8 +61,12 @@ const RETRYABLE_ERROR_CODES = new Set([
 /** HTTP 状态级可重试（SSE 未建立时的传输层分类） */
 const RETRYABLE_HTTP_STATUS = new Set([429, 500, 502, 503, 504]);
 
-/** Responses input item 白名单（智谱仅支持 message/function_call/function_call_output/reasoning 四种） */
 type ResponsesInputItem = Record<string, unknown>;
+
+interface ResponseHistory {
+  output: ResponsesInputItem[];
+  responseId?: string;
+}
 
 /** 流式事件宽松载荷 */
 type LooseEvent = {
@@ -84,14 +88,10 @@ export class ResponsesAdapter extends ProtocolAdapter {
 
   /** 有状态模式（内部恒 true 起步——宿主不再传 stateful；端点不支持经首轮 store 回显验证自动禁用） */
   private stateful = false;
-  /** 有状态：上一轮 response.id 缓存（7 天有效期；失效自动降级；仅 response.store===true 回显后缓存） */
-  private lastResponseId: string | null = null;
-/** 有状态：宿主数组已消费长度快照（本轮新 item 为该长度之后的数组段） */
-  private lastConsumedMessageCount = 0;
+  // 只关联本次适配器内实际采纳的消息。被拒绝重生成的回复、压缩移除的历史均不会参与续接。
+  private history = new WeakMap<object, ResponseHistory>();
 
-  /** reasoning item 接受性降级：端点 400 校验指纹判『期望 input_text 实得
-   *  reasoning_text』（vllm /v1/responses input 联合类型不接受任何专用 reasoning item——
-   *  占位/真实同型 400 实测）→ 本实例永久禁用 reasoning item 回传（真实+占位都不发）。 */
+  /** 兼容明确拒绝 reasoning 输入的端点。只在发送时过滤，保留原始快照。 */
   private reasoningItemReturnDisabled = false;
 
   /** must-be-passed-back 复位重发实例级限次 guard：
@@ -127,8 +127,6 @@ export class ResponsesAdapter extends ProtocolAdapter {
       return baseResult;
     }
     this.stateful = true;
-    this.lastResponseId = null;
-    this.lastConsumedMessageCount = 0;
     this.reasoningItemReturnDisabled = false;
     this.reasoningMustPassBackResetDone = false;
     return this.probeProtocolEndpoint('/responses');
@@ -169,108 +167,14 @@ export class ResponsesAdapter extends ProtocolAdapter {
     // 排水：构建协议请求体之前、同步（无 await）排空 insert 队列（硬约束）
     this.drainPendingMessages(messages);
 
-    // ---- 翻译（宿主数组只读；翻译产物进自有缓冲） ----
-    const translation = this.translateMessages(messages, opts.multimodal);
-    const instructions = this.systemMessage || translation.systemFromMessages || undefined;
-    // 有状态模式：本轮新 item = 宿主数组自 lastConsumedMessageCount 起的新消息翻译产物
-    //   （上一轮已上传部分不重传；无状态模式恒全量）
-    const sliceStart = this.stateful && this.lastResponseId
-      ? (translation.itemStartByHostIndex[Math.min(this.lastConsumedMessageCount, messages.length)]
-        ?? translation.inputItems.length)
-      : 0;
-    // let：reasoning item 降级重发时重算（剥离后重译切片）
-    let newItems = translation.inputItems.slice(sliceStart);
-    if (!this.stateful || !this.lastResponseId) {
-      this.lastConsumedMessageCount = messages.length;
-    }
-
-    // ---- 请求体构造 ----
-    const buildBody = (): Record<string, unknown> => {
-      const body: Record<string, unknown> = {
-        model: this.apiConfig!.model,
-        stream: true,
-        input: newItems,
-      };
-      if (instructions) {
-        body.instructions = instructions;
-      }
-      const reasoning = buildReasoningParam(this.resolveThinkingLevel());
-      if (reasoning) {
-        body.reasoning = reasoning;
-      }
-      const tools = this.translateTools(this.resolveTools());
-      if (tools) {
-        body.tools = tools;
-      }
-      if (this.stateful) {
-        body.store = true;
-        if (this.lastResponseId) {
-          body.previous_response_id = this.lastResponseId;
-        }
-      }
-      // 智谱未声明参数一律不发：include / truncation / parallel_tool_calls / moderation /
-      // temperature / reasoning.summary —— 白名单机制
-      return body;
-    };
-
     let attempt = 0;
-    // 有状态降级标志（previous_response_id 失效 → 自动回退无状态完整回传并告警，单次）
-    let statefulFallbackNeeded = false;
-    // reasoning item 降级标志（指纹命中 → 剥离全部 reasoning item 后幂等重发一次，单次）
-    let reasoningItemFallbackNeeded = false;
-    // must-be-passed-back 复位重发标志（剥离态命中 DeepSeek 强校验指纹 → 复位恢复后重发一次，单次）
-    let reasoningMustPassBackRestoreNeeded = false;
-
     while (true) {
       if (opts.signal?.aborted) {
         throw opts.signal.reason ?? new Error('ABORTED');
       }
 
-      let body = buildBody();
-      if (reasoningItemFallbackNeeded) {
-        // 去除 reasoning item 后幂等重发（单次）：禁用标志已生效，重译自动剥离全部
-        // reasoning item（真实+占位都不发），其余请求形态（stateful 续接切片/instructions/
-        // reasoning 参数/tools）保持不变。
-        reasoningItemFallbackNeeded = false;
-        const retry = this.translateMessages(messages, opts.multimodal);
-        const retryStart = this.stateful && this.lastResponseId
-          ? (retry.itemStartByHostIndex[Math.min(this.lastConsumedMessageCount, messages.length)]
-            ?? retry.inputItems.length)
-          : 0;
-        newItems = retry.inputItems.slice(retryStart);
-        body = buildBody();
-      }
-      if (reasoningMustPassBackRestoreNeeded) {
-        // 复位重发：剥离标志已复位（translateMessages 恢复发射 reasoning item——真实内容
-        // 优先），按当前 stateful/
-        // lastResponseId 实际状态重译构造重发体（禁用态=全量切片；有状态态=对应增量切片
-        // 中恢复 reasoning item），其余请求形态（instructions/reasoning 参数/tools）不变。
-        reasoningMustPassBackRestoreNeeded = false;
-        const retry = this.translateMessages(messages, opts.multimodal);
-        const retryStart = this.stateful && this.lastResponseId
-          ? (retry.itemStartByHostIndex[Math.min(this.lastConsumedMessageCount, messages.length)]
-            ?? retry.inputItems.length)
-          : 0;
-        newItems = retry.inputItems.slice(retryStart);
-        body = buildBody();
-      }
-      if (statefulFallbackNeeded) {
-        // 降级重发：无状态完整回传（input 全量、无 previous_response_id/store）
-        this.lastResponseId = null;
-        statefulFallbackNeeded = false;
-        const full = this.translateMessages(messages, opts.multimodal);
-        body = {
-          model: this.apiConfig!.model,
-          stream: true,
-          input: full.inputItems,
-          ...(instructions ? { instructions } : {}),
-          ...(buildReasoningParam(this.resolveThinkingLevel())
-            ? { reasoning: buildReasoningParam(this.resolveThinkingLevel()) } : {}),
-          ...(this.translateTools(this.resolveTools())
-            ? { tools: this.translateTools(this.resolveTools())! } : {}),
-        };
-      }
-
+      // 每次按当前续接状态组包。续接失败后，同一批工具结果随完整历史重发，无需再次执行工具。
+      const body = this.buildRequest(messages, opts.multimodal);
       let outcome: ResponsesTurnOutcome;
       try {
         outcome = await this.executeStreamRequest(body, opts.signal);
@@ -280,64 +184,7 @@ export class ResponsesAdapter extends ProtocolAdapter {
           || (error instanceof Error && error.message === 'ABORTED')) {
           throw error; // 中止即异常路径：不触发 onFinished，原样上抛
         }
-        // 有状态失效检测：服务端错误指明 previous_response_id 失效 → 降级重发一次
-        if (this.stateful && this.lastResponseId && isPreviousResponseIdInvalidError(error)) {
-          // eslint-disable-next-line no-console
-          console.warn(
-            '[responses-adapter] previous_response_id 失效（7 天有效期可能已过），自动降级无状态完整回传',
-          );
-          statefulFallbackNeeded = true;
-          continue;
-        }
-        // stateful 专属参数被拒（store/previous_response_id 端点不支持，extra_forbidden/
-        // unrecognized/unknown parameter 类指纹）：仅 stateful 语境降级——永久禁用本实例
-        // stateful（重发体不再携带被拒参数，防降级重发死循环），全量重传保持历史完整。
-        if (this.stateful && isStatefulParameterRejectedError(error)) {
-          // eslint-disable-next-line no-console
-          console.warn(
-            '[responses-adapter] stateful 参数被端点拒绝（store/previous_response_id 不支持），本实例自动禁用 stateful 并全量重传',
-          );
-          this.stateful = false;
-          this.lastResponseId = null;
-          statefulFallbackNeeded = true;
-          continue;
-        }
-        // reasoning input item 被拒检测：端点 400 校验指纹『期望 input_text
-        // 实得 reasoning_text』（vllm/pydantic 校验错误 loc 指向 input item type 字段的形态）→ 本
-        // 实例永久禁用 reasoning item 回传（真实+占位都不发，后续轮 translateMessages 剥离）
-        // 并去除后幂等重发一次（标志置位防重发死循环）；重发仍失败按原错误正常失败。
-        // DeepSeek 官方 must-be-passed-back 400 与该指纹严格互斥（不含 input_text，首门即
-        // 拒）不会误触发——DeepSeek 端占位回传机制零影响。
-        if (!this.reasoningItemReturnDisabled && isReasoningItemRejectedError(error)) {
-          // eslint-disable-next-line no-console
-          console.warn(
-            '[responses-adapter] reasoning item 被端点拒绝（input 校验期望 input_text 实得 reasoning_text），本实例自动禁用 reasoning item 回传（真实+占位，后续轮全不发）并去除后重发',
-          );
-          this.reasoningItemReturnDisabled = true;
-          reasoningItemFallbackNeeded = true;
-          continue;
-        }
-        // must-be-passed-back 复位门：剥离态
-        // （reasoningItemReturnDisabled 置位后）后续工具轮请求 input 必然缺前置
-        // reasoning_text → DeepSeek thinking+tools 强校验 400『The `reasoning_text`
-        // in the thinking mode must be passed back to the API』（13 项端点实测矩阵实证
-        // 的充要回声）→ 复位剥离标志、恢复 reasoning item 回传并按当前 stateful/
-        // lastResponseId 状态重发一次（实例级 guard 限一次，防与 vllm 指纹置位/复位
-        // 震荡）；第二次仍命中按原错误直接失败上抛。未置位场景不重发（占位机制正常时
-        // 该 400 与客户端剥离无关，重发无意义）。指纹与 vllm 三重门天然互斥
-        // （must-be-passed-back 错误体不含 input_text 关键词，互斥首门即拒；vllm 形态
-        // 不含 must be passed back）。
-        if (this.reasoningItemReturnDisabled && !this.reasoningMustPassBackResetDone
-          && isReasoningMustBePassedBackError(error)) {
-          // eslint-disable-next-line no-console
-          console.warn(
-            '[responses-adapter] 剥离态命中 must-be-passed-back 400（thinking 模式要求回传 reasoning_text），复位剥离标志、恢复 reasoning item 回传后重发一次（实例级限次）',
-          );
-          this.reasoningItemReturnDisabled = false;
-          this.reasoningMustPassBackResetDone = true;
-          reasoningMustPassBackRestoreNeeded = true;
-          continue;
-        }
+        if (this.tryFallback(body, error)) continue;
         const classified = classifyError(error);
         if (classified.retryable) {
           if (attempt >= MODEL_API_RETRY_LIMIT) {
@@ -369,6 +216,11 @@ export class ResponsesAdapter extends ProtocolAdapter {
       // ---- 流内失败分类（SSE 终结事件 failed/error：HTTP 200 不作判据） ----
       if (outcome.kind === 'failed') {
         const code = outcome.error?.code ?? '';
+        const message = `[responses] ${code ? code + ': ' : ''}${outcome.error?.message ?? 'response.failed'}`;
+        if (this.tryFallback(body, message)) {
+          this.hooksRef?.onStreamRetry?.();
+          continue;
+        }
         if (RETRYABLE_ERROR_CODES.has(code)) {
           if (attempt >= MODEL_API_RETRY_LIMIT) {
             const abortError = new ModelApiAbortError({
@@ -390,120 +242,94 @@ export class ResponsesAdapter extends ProtocolAdapter {
           error: { ...(code ? { code } : {}), message: outcome.error?.message ?? 'response.failed' },
           finishReason: null,
         });
-        throw new Error(`[responses] ${code ? code + ': ' : ''}${outcome.error?.message ?? 'response.failed'}`);
+        throw new Error(message);
       }
 
       // ---- 成功/截断终结 ----
       const finished = this.buildFinished(outcome);
       this.fireFinished(finished);
-      if (this.stateful && outcome.kind === 'completed') {
-        // 首轮响应回显验证（通用适配）：OpenAI 系响应对象固定回显 store 字段
-        // （官方 Cookbook 实测天然探测点）；response.store===true 判支持并缓存 lastResponseId；
-        // store===false 或字段缺失（DeepSeek 官方 The API is stateless / Sub2API CN 上游剥离）
-        // 判不支持 → 本实例内禁用 stateful（后续轮全量重传防增量静默丢历史——禁用后 buildBody
-        // 不再携带 store/previous_response_id 且恒全量切片）。
-        if (outcome.responseId && outcome.storeEcho === true) {
-          this.lastResponseId = outcome.responseId;
-          this.lastConsumedMessageCount = messages.length;
-        } else {
-          this.stateful = false;
-          this.lastResponseId = null;
-          // eslint-disable-next-line no-console
-          console.warn(
-            '[responses-adapter] 有状态模式回显验证未通过（response.store!==true 或字段缺失），本实例自动禁用 stateful，后续轮全量重传',
-          );
-        }
+      if (this.stateful && (!outcome.responseId || outcome.storeEcho !== true || outcome.kind !== 'completed')) {
+        this.stateful = false;
       }
       return this.buildTurnResult(outcome, finished);
     }
   }
 
   // ============================================================
-  // 翻译层（白名单，宿主数组只读）
+  // 原生输出回放与服务端续接
   // ============================================================
 
-  private translateMessages(
+  private buildRequest(
     messages: Array<Record<string, unknown>>,
     multimodal: boolean,
-  ): {
-    inputItems: ResponsesInputItem[];
-    systemFromMessages: string;
-    /** 宿主消息下标 → 翻译产物起始 item 下标映射（长度 = messages.length + 1；末项 = 全量终点） */
-    itemStartByHostIndex: number[];
-  } {
-    const inputItems: ResponsesInputItem[] = [];
-    let systemFromMessages = '';
-    const itemStartByHostIndex: number[] = [];
-    // 逐调用配对发射登记：已被 assistant 分支配对发射的宿主 tool 消息下标（主循环跳过防重复发射）
-    const pairedToolIndexes = new Set<number>();
-    for (let i = 0; i < messages.length; i += 1) {
-      // 记录该宿主消息翻译产物的起始 item 下标（含 system 剥离后的空洞映射）
-      itemStartByHostIndex[i] = inputItems.length;
-      const message = messages[i];
-      const role = typeof message.role === 'string' ? message.role : '';
-      // system 剥离 → instructions 单一来源（init.systemMessage 权威；数组 system 仅兜底）
-      if (role === 'system') {
-        if (!systemFromMessages && typeof message.content === 'string') {
-          systemFromMessages = message.content;
+  ): Record<string, unknown> {
+    const input: ResponsesInputItem[] = [];
+    const body: Record<string, unknown> = { model: this.apiConfig!.model, stream: true, input };
+    const system = this.systemMessage || messages.find(m => m.role === 'system')?.content;
+    if (typeof system === 'string' && system) body.instructions = system;
+    const reasoning = buildReasoningParam(this.resolveThinkingLevel());
+    if (reasoning) body.reasoning = reasoning;
+    const tools = this.translateTools(this.resolveTools());
+    if (tools) body.tools = tools;
+
+    let start = 0;
+    if (this.stateful) {
+      body.store = true;
+      // 父响应已包含当轮全部输出。以已采纳的助手消息为界，只发送其后的工具结果和新提示。
+      // 中间回复后没有新增输入时回放完整历史，避免向父响应发送空 input。
+      for (let i = messages.length - 1; i >= 0; i--) {
+        if (messages[i].role !== 'assistant') continue;
+        const previousId = this.history.get(messages[i])?.responseId;
+        if (previousId && i + 1 < messages.length) {
+          body.previous_response_id = previousId;
+          start = i + 1;
         }
-        continue;
+        break;
       }
-      if (role === 'user') {
-        inputItems.push(...translateUserMessage(message, multimodal));
-        continue;
-      }
-      if (role === 'assistant') {
-        const { reasoning, calls, text } = buildAssistantItems(message);
-        // reasoning item 接受性降级剥离：本实例已被端点指纹判『拒 reasoning
-        // input item』后真实+占位一律不发（vllm 占位/真实同型 400 实测；DeepSeek 端不命中
-        // 指纹零影响，占位机制照常）
-        const reasoningItems = this.reasoningItemReturnDisabled ? [] : reasoning;
-        if (calls.length === 0) {
-          // 无有效 tool_calls：与原翻译路径一致（reasoning → output_text）
-          inputItems.push(...reasoningItems, ...text);
-          continue;
-        }
-        // 逐调用配对相邻发射：每个 function_call 紧随其按 tool_call id 配对的 function_call_output；
-        // 配对域 = 紧随本 assistant 的连续 tool 消息批次，依宿主序一次前向遍历按 id 命中即配
-        inputItems.push(...reasoningItems);
-        for (let callIndex = 0; callIndex < calls.length; callIndex += 1) {
-          const call = calls[callIndex];
-          inputItems.push(call.item);
-          for (let j = i + 1; j < messages.length; j += 1) {
-            const toolMessage = messages[j];
-            if (typeof toolMessage.role !== 'string' || toolMessage.role !== 'tool') {
-              break; // 连续 tool 批次结束
-            }
-            if (pairedToolIndexes.has(j)) {
-              continue; // 已被先前 call 配对消费
-            }
-            const toolCallId = typeof toolMessage.tool_call_id === 'string'
-              ? toolMessage.tool_call_id
-              : '';
-            if (toolCallId && toolCallId === call.id) {
-              inputItems.push(translateToolMessage(toolMessage));
-              pairedToolIndexes.add(j);
-              break;
-            }
-          }
-        }
-        inputItems.push(...text);
-        continue;
-      }
-      if (role === 'tool') {
-        // 已配对发射过的输出不重复发射；未配对（无对应 function_call 的孤儿输出）仍按宿主序发射
-        if (!pairedToolIndexes.has(i)) {
-          inputItems.push(translateToolMessage(message));
-        }
-        continue;
-      }
-      // 其他历史形态（function role 等）现状链路不产生 → 不生成
     }
-    itemStartByHostIndex[messages.length] = inputItems.length;
-    return { inputItems, systemFromMessages, itemStartByHostIndex };
+
+    for (let i = start; i < messages.length; i++) {
+      const message = messages[i];
+      if (message.role === 'user') {
+        input.push(...translateUserMessage(message, multimodal));
+      } else if (message.role === 'assistant') {
+        const output = this.history.get(message)?.output;
+        // 保持原始 output 顺序，所有调用在前，随后才是宿主追加的各个结果。
+        for (const item of output?.length ? output : translateLegacyAssistant(message)) {
+          if (this.reasoningItemReturnDisabled && item.type === 'reasoning') continue;
+          input.push(item);
+        }
+      } else if (message.role === 'tool') {
+        input.push(translateToolMessage(message));
+      }
+    }
+    return body;
   }
 
-/** 工具定义转换：OpenAI Chat 嵌套形态 → Responses 扁平形态 */
+  /** HTTP 和流内错误共用降级逻辑。仅改变下一次组包方式，不改动原始输出。 */
+  private tryFallback(body: Record<string, unknown>, error: unknown): boolean {
+    if (this.stateful && ((body.previous_response_id && isPreviousResponseIdInvalidError(error))
+      || isStatefulParameterRejectedError(error))) {
+      this.stateful = false;
+      console.warn('[responses-adapter] 服务端续接不可用，改用完整历史重发');
+      return true;
+    }
+    if (!this.reasoningItemReturnDisabled && isReasoningItemRejectedError(error)) {
+      this.reasoningItemReturnDisabled = true;
+      console.warn('[responses-adapter] 端点拒绝 reasoning item，去除后重发');
+      return true;
+    }
+    if (this.reasoningItemReturnDisabled && !this.reasoningMustPassBackResetDone
+      && isReasoningMustBePassedBackError(error)) {
+      this.reasoningItemReturnDisabled = false;
+      this.reasoningMustPassBackResetDone = true;
+      console.warn('[responses-adapter] 端点要求回传 reasoning item，恢复原始内容后重发');
+      return true;
+    }
+    return false;
+  }
+
+  /** 工具定义转换：OpenAI Chat 嵌套形态 → Responses 扁平形态 */
   private translateTools(
     tools: Array<Record<string, unknown>> | undefined,
   ): Array<Record<string, unknown>> | undefined {
@@ -711,7 +537,17 @@ export class ResponsesAdapter extends ProtocolAdapter {
   }
 
   private buildTurnResult(outcome: ResponsesTurnOutcome, finished: AdapterFinished): AdapterTurnResult {
+    const history: ResponseHistory = {
+      output: outcome.output ?? [],
+      responseId: this.stateful ? outcome.responseId : undefined,
+    };
+    const bindHistoryMessage = (message: object) => {
+      this.history.set(message, history);
+    };
+    // 直接使用返回消息的调用方及重新构建展示消息的调用方共享同一份原始输出。
+    if (outcome.assistantMessage) bindHistoryMessage(outcome.assistantMessage);
     return {
+      bindHistoryMessage,
       content: outcome.content,
       reasoning: outcome.reasoning,
       toolCalls: outcome.toolCalls,
@@ -723,8 +559,10 @@ export class ResponsesAdapter extends ProtocolAdapter {
   }
 
   protected releaseResources(): void {
-    this.lastResponseId = null;
-    this.lastConsumedMessageCount = 0;
+    this.history = new WeakMap();
+    this.chunkHandler = null;
+    this.toolCallHandler = null;
+    this.finishedHandler = null;
   }
 }
 
@@ -741,8 +579,8 @@ class ResponsesStreamState {
   private reasoningAcc = '';
   private contentAcc = '';
   private toolCalls: AdapterToolCall[] = [];
-  /** 当前 item 类型窗口（reasoning / message / function_call；item 生命周期内有效） */
-  private currentItemTypes: Array<'reasoning' | 'message' | 'function_call' | null> = [];
+  // 部分兼容端点只在 output_item.done 提供完整 item，按 output_index 保留原序。
+  private readonly doneItems = new Map<number, ResponsesInputItem>();
   private s1OpenReasoning = false;
 
   private outcome: ResponsesTurnOutcome | null = null;
@@ -823,6 +661,7 @@ class ResponsesStreamState {
       case 'response.output_item.done': {
         const item = event.item ?? {};
         const itemType = typeof item.type === 'string' ? item.type : '';
+        if (itemType) this.doneItems.set(event.output_index ?? this.doneItems.size, item);
         if (itemType === 'reasoning') {
 // 权威锚点：reasoning item 的 output_item.done（恒先于后继 item added）
           if (this.s1OpenReasoning) {
@@ -891,9 +730,10 @@ class ResponsesStreamState {
       // ---- 终结事件全集（权威锚） ----
       case 'response.completed': {
         const response = event.response ?? {};
-        this.applyCompletedSnapshot(response);
+        const output = this.applyCompletedSnapshot(response);
         this.outcome = {
           kind: 'completed',
+          output,
           content: this.contentAcc,
           reasoning: this.reasoningAcc,
           toolCalls: this.toolCalls,
@@ -908,11 +748,12 @@ class ResponsesStreamState {
       }
       case 'response.incomplete': {
         const response = event.response ?? {};
-        this.applyCompletedSnapshot(response);
+        const output = this.applyCompletedSnapshot(response);
         const reasonRaw = ((response.incomplete_details ?? {}) as { reason?: unknown }).reason;
         const reason = typeof reasonRaw === 'string' ? reasonRaw : undefined;
         this.outcome = {
           kind: 'incomplete',
+          output,
           content: this.contentAcc,
           reasoning: this.reasoningAcc,
           toolCalls: this.toolCalls,
@@ -971,12 +812,11 @@ class ResponsesStreamState {
     }
   }
 
-  /** completed/incomplete 内嵌 output 全量快照纠偏（item 级权威全文覆盖流内累积） */
-  private applyCompletedSnapshot(response: Record<string, unknown>): void {
-    const output = Array.isArray(response.output) ? (response.output as Array<Record<string, unknown>>) : null;
-    if (!output) {
-      return;
-    }
+  /** 宿主从同一份快照提取展示与执行字段，回放保留原始摘要、密文、批注和扩展字段。 */
+  private applyCompletedSnapshot(response: Record<string, unknown>): ResponsesInputItem[] {
+    const output: ResponsesInputItem[] = Array.isArray(response.output) && response.output.length
+      ? response.output
+      : [...this.doneItems.entries()].sort(([a], [b]) => a - b).map(([, item]) => item);
     let reasoning = '';
     let content = '';
     const toolCalls: AdapterToolCall[] = [];
@@ -998,6 +838,7 @@ class ResponsesStreamState {
     if (reasoning) this.reasoningAcc = reasoning;
     if (content) this.contentAcc = content;
     if (toolCalls.length) this.toolCalls = toolCalls;
+    return output;
   }
 
 /** 流耗尽兜底（无终结事件/[DONE] 而连接关闭——协议完整性守卫） */
@@ -1030,6 +871,7 @@ class ResponsesStreamState {
 
 type ResponsesTurnOutcome = {
   kind: 'completed' | 'incomplete' | 'failed';
+  output?: ResponsesInputItem[];
   content: string;
   reasoning: string;
   toolCalls: AdapterToolCall[];
@@ -1081,41 +923,25 @@ function translateUserMessage(
   return [{ type: 'message', role: 'user', content: parts }];
 }
 
-/** assistant 消息翻译拆解（reasoning_content→InputReasoning 文本态 + function_call 清单
- *  + output_text 回放）。仅负责项构造；fc/fco 逐调用配对相邻发射由 translateMessages 编排。 */
-function buildAssistantItems(message: Record<string, unknown>): {
-  reasoning: ResponsesInputItem[];
-  calls: Array<{ id: string; item: ResponsesInputItem }>;
-  text: ResponsesInputItem[];
-} {
-  const reasoning: ResponsesInputItem[] = [];
-  const calls: Array<{ id: string; item: ResponsesInputItem }> = [];
-  const text: ResponsesInputItem[] = [];
-  const reasoningContent = message.reasoning_content;
-  if (typeof reasoningContent === 'string' && reasoningContent) {
-    // InputReasoning Required 仅 type+content（无需 id/encrypted_content；本地 payload.thinking 纯文本直接承载）
-    reasoning.push({ type: 'reasoning', content: [{ type: 'reasoning_text', text: reasoningContent }] });
+/** 旧会话没有原生 item 时只回传可还原的正文和调用。展示用思考文本无法还原原始 reasoning。 */
+function translateLegacyAssistant(message: Record<string, unknown>): ResponsesInputItem[] {
+  const items: ResponsesInputItem[] = [];
+  if (typeof message.content === 'string' && message.content) {
+    items.push({ type: 'message', role: 'assistant', content: message.content });
   }
-  const toolCalls = message.tool_calls;
-  if (Array.isArray(toolCalls)) {
-    for (const toolCall of toolCalls) {
-      if (!toolCall || typeof toolCall !== 'object') continue;
-      const record = toolCall as Record<string, unknown>;
-      const fn = record.function as Record<string, unknown> | undefined;
-      if (!fn) continue;
-      const id = typeof record.id === 'string' ? record.id : '';
-      const name = typeof fn.name === 'string' ? fn.name : '';
-      const args = typeof fn.arguments === 'string' ? fn.arguments : '{}';
-      if (id && name) {
-        calls.push({ id, item: { type: 'function_call', name, call_id: id, arguments: args } });
-      }
+  if (Array.isArray(message.tool_calls)) {
+    for (const call of message.tool_calls) {
+      const fn = call?.function;
+      if (typeof call?.id !== 'string' || !call.id || typeof fn?.name !== 'string' || !fn.name) continue;
+      items.push({
+        type: 'function_call',
+        name: fn.name,
+        call_id: call.id,
+        arguments: typeof fn.arguments === 'string' ? fn.arguments : '{}',
+      });
     }
   }
-  const content = message.content;
-  if (typeof content === 'string' && content) {
-    text.push({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: content }] });
-  }
-  return { reasoning, calls, text };
+  return items;
 }
 
 /** tool 消息翻译（output 仅字符串；非 string 防御性 JSON 序列化） */

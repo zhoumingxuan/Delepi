@@ -6,7 +6,7 @@
  * 2. 记忆批量记录（整批校验全通过才写入，fail-fast；记忆与关联关系同一事务落库）
  * 3. 记忆查询（按记忆ID / 按创建时间闭区间）+ 查询记录 JSONL + 最近查询时间更新
  * 4. 记忆删除（物理删除；同一事务内清理该记忆作为来源与目标的全部关联记录，回显删除前 referenced_by）
- * 5. 活跃记忆（当前项目优先，其次当前会话，再按最近查询时间降序取前 N 条）
+ * 5. 活跃记忆（按项目、会话优先取最新创建的记忆，再追加最近查询的记忆并去重）
  * 6. 管理界面只读查询（列表分页 / 删除前引用预览，不更新最近查询时间）
  *
  * 关联关系存储：memory_relations 表（memory_id / related_memory_id / created_at），
@@ -49,7 +49,7 @@ export const MEMORY_ID_CURSOR_SETTING_KEY = 'memoryIdCursor';
 /** 记忆 ID 游标初始值：0（首个分配的记忆 ID 为 1） */
 export const MEMORY_ID_CURSOR_INITIAL = 0;
 
-/** 活跃记忆条数上限（注入编排者提示词的活跃记忆块） */
+/** 活跃记忆中按创建时间选取的条数上限 */
 export const ACTIVE_MEMORY_LIMIT = 20;
 
 /** 按记忆ID 单次查询的返回条数上限 */
@@ -815,7 +815,8 @@ export function collectMemoryReferences(ids: readonly number[]): MemoryReference
 // ============================================================
 
 /**
- * 活跃记忆优先匹配当前项目，其次匹配当前会话，再按最近查询时间降序，空值回落创建时间。
+ * 当前项目优先，其次当前会话，按创建时间倒序取前 limit 条。
+ * 再追加全局最近查询的前 10 条，重复 ID 保留在第一组，不补位。
  */
 export function listActiveMemories(limit: number = ACTIVE_MEMORY_LIMIT, origin: MemoryOrigin = {}): ActiveMemoryEntry[] {
   const db = getDb();
@@ -823,12 +824,30 @@ export function listActiveMemories(limit: number = ACTIVE_MEMORY_LIMIT, origin: 
   try {
     rows = db
       .prepare(
-        `SELECT id, type, title, content, applicable_scenes, project_id, conversation_id, created_at
-         FROM memories
-         ORDER BY CASE WHEN project_id = ? THEN 1 ELSE 0 END DESC,
-                  CASE WHEN conversation_id = ? THEN 1 ELSE 0 END DESC,
-                  COALESCE(last_queried_at, created_at) DESC, id DESC
-         LIMIT ?`,
+        `WITH preferred AS (
+           SELECT id, created_at,
+                  CASE WHEN project_id = ? THEN 1 ELSE 0 END AS same_project,
+                  CASE WHEN conversation_id = ? THEN 1 ELSE 0 END AS same_conversation
+           FROM memories
+           ORDER BY same_project DESC, same_conversation DESC, created_at DESC, id DESC
+           LIMIT ?
+         ), recent_queries AS (
+           SELECT id, last_queried_at
+           FROM memories
+           WHERE last_queried_at IS NOT NULL
+           ORDER BY last_queried_at DESC, id DESC
+           LIMIT 10
+         ), active AS (
+           SELECT id, 0 AS batch, same_project, same_conversation, created_at AS sort_time
+           FROM preferred
+           UNION ALL
+           SELECT id, 1, 0, 0, last_queried_at
+           FROM recent_queries
+           WHERE id NOT IN (SELECT id FROM preferred)
+         )
+         SELECT m.id, m.type, m.title, m.content, m.applicable_scenes, m.project_id, m.conversation_id, m.created_at
+         FROM active a JOIN memories m ON m.id = a.id
+         ORDER BY a.batch, a.same_project DESC, a.same_conversation DESC, a.sort_time DESC, m.id DESC`,
       )
       .all(origin.projectId || null, origin.conversationId || null, limit) as MemoryRow[];
   } catch {

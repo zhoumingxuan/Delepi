@@ -25,7 +25,7 @@ import type OpenAI from 'openai';
 
 import { streamChat } from '../llm/openai-client';
 import { initAdapterWithFallback, warnCodingPlanMismatch } from '../llm/adapters/adapter-factory';
-import type { ProtocolAdapter, AdapterInitConfig } from '../llm/adapters/protocol-adapter';
+import type { ProtocolAdapter, AdapterInitConfig, AdapterTurnResult } from '../llm/adapters/protocol-adapter';
 import { isModelApiAbortError } from '../llm/model-retry';
 import { buildRuntimeAssistantMessage } from './runtime-assistant-message';
 import { buildExecutorSystemPrompt, buildExecutorSystemVerificationMessage, ensureExecutorSystemPromptDirectories, localPathNote } from './executor-system-prompt';
@@ -632,7 +632,11 @@ async function completeExecutorTurn(options: {
   onThinking?: (delta: string) => void;
   /** 重试回调重置协议（可选）：经 init.hooks.onStreamRetry 承载（任务级注册一次） */
   onStreamRetry?: () => void;
-}): Promise<{ assistantMessage: OpenAI.Chat.ChatCompletionMessage; content: string }> {
+}): Promise<{
+  assistantMessage: OpenAI.Chat.ChatCompletionMessage;
+  content: string;
+  bindHistoryMessage?: AdapterTurnResult['bindHistoryMessage'];
+}> {
   // 模型调用接线：经 adapter.sendMessage——
   //   modelConfig（执行者三键）/tools/thinking（档位 getter 实时重读）并入 init；
   //   reasoning 类 chunk → onThinking 透传链（同源同频，仅 reasoningDelta 非空触发）；
@@ -659,7 +663,7 @@ async function completeExecutorTurn(options: {
   if (streamResult.reasoning) {
     assistantMessage.reasoning_content = streamResult.reasoning;
   }
-  return { assistantMessage, content: streamResult.content };
+  return { assistantMessage, content: streamResult.content, bindHistoryMessage: streamResult.bindHistoryMessage };
 }
 
 // ============================================================
@@ -894,6 +898,7 @@ export async function runDelegatedTask(
     inputIssues: parseResult.issues,
   });
 
+  let taskAdapter: ProtocolAdapter | undefined;
   // API 报错保留现场：runDelegatedTask 主体整体包裹 try/catch——
   //   任何 throw 路径（含 executor streamChat 抛出的 ModelApiAbortError）先经
   //   saveExecutionLogOnError 复用唯一写盘点生成 executor_messages.json 快照，并把绝对
@@ -1044,6 +1049,7 @@ export async function runDelegatedTask(
   // 协议读本次 run 快照（原直读 configManager 全局）
   const adapterSetup = await initAdapterWithFallback(adapterInitConfig, options.runtimeSettingsSnapshot.executorModelProtocol);
   const adapter = adapterSetup.adapter;
+  taskAdapter = adapter;
   warnCodingPlanMismatch(adapterSetup.protocol, options.assistantConfig.executorModel.baseUrl);
 // 适配器 insert 通道注册到记录会话（enqueueUserMessage 双写；
   //   消费侧 L576 职责已移交 adapter.sendMessage 排水——显示视图权威仍在 record 侧）
@@ -1094,7 +1100,7 @@ export async function runDelegatedTask(
     //   continue；批次期间到达的排队消息在此注入（序位=数组末尾），本轮请求即携带——
     //   批次收口到本轮 create 之间无 await，注入必然生效。
     options.recordSession?.consumePendingUserMessages();
-    const { assistantMessage, content: turnContent } = await completeExecutorTurn({
+    const { assistantMessage, content: turnContent, bindHistoryMessage } = await completeExecutorTurn({
       assistantConfig: options.assistantConfig,
       adapter,
       messages: runtimeMessages,
@@ -1167,25 +1173,14 @@ export async function runDelegatedTask(
 
     // ③ tool_calls：无工具调用且 content 未构成最终输出（中间轮回复/未回复）→ 回填真实上下文后
     //   任务继续（不终止、不修复轮）
-    if (toolCalls.length === 0) {
-      runtimeMessages.push(
-        buildRuntimeAssistantMessage({
-          content: assistantContent,
-          reasoning: thinking,
-        }) as RuntimeMessage,
-      );
-      continue;
-    }
-
-    // 执行工具调用
-    runtimeMessages.push(
-      buildRuntimeAssistantMessage({
-// 原文回填：content 原样进入后续模型上下文（不剥任何标记）；模型对已回复内容的记忆不受影响
-        content: assistantContent,
-        reasoning: thinking,
-        toolCalls,
-      }) as RuntimeMessage,
-    );
+    const historyMessage = buildRuntimeAssistantMessage({
+      content: assistantContent,
+      reasoning: thinking,
+      toolCalls,
+    }) as RuntimeMessage;
+    bindHistoryMessage?.(historyMessage);
+    runtimeMessages.push(historyMessage);
+    if (toolCalls.length === 0) continue;
 
     const threads: Promise<{ id: string; result: ToolResult }>[] = [];
     const invalidToolCallResultById = new Map(
@@ -1305,10 +1300,6 @@ export async function runDelegatedTask(
       startAt: taskStartedAt,
     });
   } finally {
-// 适配器实例随任务结束释放（幂等）——
-    //   insert 排队残留上报后清空、回调注册表注销；任务失败统一消息化路径（不上抛）
-    //   与 apiErrorHit 现场保留豁免均不因 close 受影响
-    adapter.close();
     await removeTemporaryPaths(structuredPayload.temporaryPaths);
   }
   } catch (error) {
@@ -1324,6 +1315,8 @@ export async function runDelegatedTask(
     }
     throw error;
   } finally {
+    // 失败、取消和正常交付均释放本任务的原始响应缓存。
+    taskAdapter?.close();
 // 任务级进程台账收网：任务收敛统一清理「running 且非挂起」的存活进程；收网自身永不抛错
     await reapTaskJobList(jobList);
   }

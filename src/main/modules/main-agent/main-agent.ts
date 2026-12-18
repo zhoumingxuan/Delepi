@@ -1092,6 +1092,7 @@ export async function runMainAgent(
         : {}),
     } as OpenAI.Chat.ChatCompletionMessageParam;
 
+    streamResult.bindHistoryMessage?.(assistantMsgForHistory);
     turnMessages.push(assistantMsgForHistory);
 
     const runningToolCallAssistant = getRunningAssistantMessage(conversationId);

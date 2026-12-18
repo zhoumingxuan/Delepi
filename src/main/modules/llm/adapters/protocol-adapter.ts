@@ -99,6 +99,8 @@ export interface AdapterTurnResult {
   toolCalls: AdapterToolCall[]; // 本轮完整工具调用集合
   finished: AdapterFinished; // 终结三情形
   assistantMessage?: Record<string, unknown>; // 宿主统一格式 assistant 消息
+  /** 宿主确认采纳本轮回复后，将实际入列的消息与本次适配器的原始输出关联。 */
+  bindHistoryMessage?: (message: object) => void;
   finishReason?: string | null; // 顶层冗余视图（finished.finishReason 同值）
   model?: string; // 顶层冗余视图（finished.model 同值）
 }
