@@ -6,6 +6,11 @@ import { readModelProfiles, saveModelProfiles } from '../model-profiles';
 import { getDb } from '../sqlite-adapter';
 import { nowIso, parseUnknownJson, stringifyJson } from '../helpers';
 
+export function readSmartEditSettings(): unknown {
+  const row = getDb().prepare("SELECT value_json FROM settings WHERE key = 'smartEdit'").get() as { value_json: string } | undefined;
+  return parseUnknownJson(row?.value_json);
+}
+
 export function listSettings(): Partial<Record<string, unknown>> {
   const db = getDb();
   const rows = db.prepare('SELECT key, value_json FROM settings').all() as Array<{

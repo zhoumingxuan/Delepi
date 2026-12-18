@@ -36,6 +36,7 @@ export interface StreamChatOptions {
   messages: OpenAI.Chat.ChatCompletionMessageParam[];
   /** 工具定义 */
   tools?: OpenAI.Chat.ChatCompletionTool[];
+  parallelToolCalls?: boolean;
   /** 中止信号 */
   signal?: AbortSignal;
   /** 流式快照回调（每个 chunk 触发） */
@@ -239,7 +240,7 @@ async function streamChatOnce(options: StreamChatOptions): Promise<StreamChatRes
     // 对 undefined 返回空对象，展开后请求体逐字节一致——主智能体既有调用零回归）；
     // 传 thinking 时经统一翻译收口展开 enable_thinking / reasoning_effort（与 nonStreamChatOnce 同构）
     ...buildThinkingParams(options.thinking),
-    parallel_tool_calls: true,
+    parallel_tool_calls: options.parallelToolCalls ?? true,
     reasoning_split: true,
   };
 

@@ -62,7 +62,8 @@ export function gitAt(cwd: string, signal?: AbortSignal) {
       signal, windowsHide: true,
       timeout: ['fetch', 'pull', 'push'].includes(args[0]) ? 90000 : 20000, maxBuffer: 8 * 1024 * 1024, encoding: 'buffer',
     }, (error, stdout, stderr) => {
-      if (!error || (args[0] === 'check-ignore' && error.code === 1)) return resolve(stdout);
+      if (!error || (error.code === 1 && (args[0] === 'check-ignore' ||
+          (args[0] === 'diff' && args[1] === '--no-index')))) return resolve(stdout);
       const reason = stderr.toString().trim();
       reject(new ProjectFileError(signal?.aborted ? '已取消' :
         error.code === 'ENOENT' ? '未找到内置 Git 或项目目录' :

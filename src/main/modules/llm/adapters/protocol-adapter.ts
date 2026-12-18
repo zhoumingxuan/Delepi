@@ -120,6 +120,8 @@ export interface AdapterInitConfig {
    *  - () => Array：惰性 getter（主智能体 MAIN_TOOLS live-binding；每次 sendMessage 时 resolve，
    *    与现状 main-agent.ts L700 每请求读取 live-binding 语义一致，禁快照） */
   tools?: Array<Record<string, unknown>> | (() => Array<Record<string, unknown>>);
+  /** 由调用方决定是否允许同一轮发出多个工具调用。缺省保留各协议原有行为。 */
+  parallelToolCalls?: boolean;
   /** 可选横切回调（非第八成员）：重试复位协议的承载通道 */
   hooks?: { onStreamRetry?: () => void };
 }
@@ -156,6 +158,7 @@ export abstract class ProtocolAdapter {
   protected thinkingLevelFallback: AdapterThinkingLevel = '';
   protected systemMessage = '';
   protected toolsInput: AdapterInitConfig['tools'] = undefined;
+  protected parallelToolCalls?: boolean;
   protected hooksRef: AdapterInitConfig['hooks'] = undefined;
   protected initialized = false;
   protected closed = false;
@@ -197,6 +200,7 @@ export abstract class ProtocolAdapter {
     this.thinkingLevelFallback = typeof config.thinkingLevel === 'string' ? config.thinkingLevel : '';
     this.systemMessage = config.systemMessage;
     this.toolsInput = config.tools;
+    this.parallelToolCalls = config.parallelToolCalls;
     this.hooksRef = config.hooks;
     this.initialized = true;
     return { success: true };

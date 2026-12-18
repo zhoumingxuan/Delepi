@@ -15,7 +15,7 @@ import type { useProjects } from '../hooks/useProjects';
 
 const logo = new URL('../../../resources/icon.png', import.meta.url).href;
 export type SidebarConversation = ConversationListItem;
-export type SettingsTab = 'model' | 'roles' | 'other' | 'team' | 'memory';
+export type SettingsTab = 'model' | 'assistant' | 'roles' | 'other' | 'team' | 'memory';
 
 interface SidebarProps {
   access: RootAccess;

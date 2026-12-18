@@ -53,6 +53,7 @@ import { useModelFieldSave } from '../hooks/useModelFieldSave';
 import { TeamManagementTab } from './TeamManagementTab';
 import { MemoryManagementTab } from './MemoryManagementTab';
 import { OtherSettingsTab } from './OtherSettingsTab';
+import { AssistantSettingsTab } from './AssistantSettingsTab';
 
 /** 会话级方案绑定只读视图（config:profiles-list 带 conversationId 时返回） */
 interface ConversationProfileView {
@@ -1514,6 +1515,11 @@ export const ConfigDrawer = memo(function ConfigDrawer({
 
                 </>
               ),
+            },
+            {
+              key: "assistant",
+              label: "智能助手",
+              children: <AssistantSettingsTab effortOptions={REASONING_EFFORT_OPTIONS} />,
             },
             {
               key: "other",

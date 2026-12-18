@@ -34,15 +34,18 @@ function parseLines(patch: string) {
   return { rows, additions, removals };
 }
 
-export function DiffView({ patch }: { patch: string }) {
+export function DiffView({ patch, compact = false }: { patch: string; compact?: boolean }) {
   const { rows, additions, removals } = useMemo(() => parseLines(patch), [patch]);
   const [page, setPage] = useState(1);
   const current = Math.min(page, Math.ceil(rows.length / pageSize));
+  const firstHunk = compact ? rows.findIndex(row => row.line.startsWith('@@ ')) : -1;
   return <section className="diff-view">
     <div className="preview-actions"><strong>代码差异</strong><span>+{additions}　−{removals}</span>
       <Button type="text" size="small" icon={<CopyOutlined />} onClick={() => copyText(patch)}>复制补丁</Button>
     </div>
     <pre key={current}>{rows.slice((current - 1) * pageSize, current * pageSize).map((row, i) =>
+      compact && row.kind === 'diff-meta' && /^(--- |\+\+\+ |===|Index:|@@ )/.test(row.line) ?
+      (row.line.startsWith('@@ ') && (current - 1) * pageSize + i > firstHunk ? <div key={i} className="diff-meta">…</div> : null) :
       <div key={i} className={row.kind}><span>{row.old}</span><span>{row.next}</span>{row.line}</div>
     )}</pre>
     {rows.length > pageSize && <Pagination size="small" simple current={current} pageSize={pageSize}

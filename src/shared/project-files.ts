@@ -56,6 +56,7 @@ export type VersionView = {
 };
 
 export interface ProjectFiles {
+  smartEdit(request: import('./smart-edit').EditRequest): Promise<import('./smart-edit').EditResponse>;
   git: (request: GitRequest) => Promise<GitResult>;
   watchDirectory: (directory: string, changed: () => void) => (() => void) | undefined;
   refreshRemote: (target: ProjectSsh, folders: DirectoryProbe[]) =>

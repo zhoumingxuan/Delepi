@@ -12,7 +12,8 @@ const { outputFiles } = await build({
   stdin: {
     resolveDir: fileURLToPath(new URL('../src/main/modules/executor-agent/', import.meta.url)),
     contents: `
-      export { runDelegatedTask, writeTaskLog, authoritativeBriefRead, authoritativeBriefWrite } from './executor-agent';
+      export { runDelegatedTask } from './executor-agent';
+      export { writeTaskLog, authoritativeBriefRead, authoritativeBriefWrite } from '../../tools/task-output';
       export { getExecutorOpenAITools, executeToolCall } from '../../tools/executor-registry';
       export { mcpInventory } from '../../tools/role-mcp';
       export { readTools, missingFile } from '../../../shared/role-tools';

@@ -38,7 +38,7 @@ import {
   MAIN_MEMORY_DELETE_TOOL_NAME,
   MAIN_MEMORY_QUERY_TOOL_NAME,
   MAIN_MEMORY_RECORD_TOOL_NAME,
-} from './memory-tools';
+} from '../../tools/memory-tools';
 import { getLatestCompletedContextCompression, runContextCompressionIfNeeded } from './context-compression-task';
 import { generateConversationTitle, truncateConversationTitle } from './title-generation';
 import { runDelegatedTask, computeTaskDurationSeconds, type RuntimeSettingsSnapshot } from '../executor-agent/executor-agent';

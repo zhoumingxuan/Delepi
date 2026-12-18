@@ -2,7 +2,8 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { Alert, Button, Spin, Upload } from 'antd';
 import { CodeHighlighter } from '@ant-design/x';
 import { copyText, fileKind, localUrl, type WorkspaceFile } from '../lib/workspace-files';
-import { WordPreview, readWord } from './WordPreview';
+import { WordPreview } from './WordPreview';
+import { useSmartEdit } from './SmartEdit';
 import { DiffView } from './DiffView';
 import { PreviewImage } from './PreviewImage';
 
@@ -59,13 +60,33 @@ function SourceFile({ data, name }: { data: ArrayBuffer; name: string }) {
   </>;
 }
 
-export default function FilePreview({ file, conversationId, onQuote }: {
+export default function FilePreview({ file, conversationId, onQuote, onDraftChange }: {
+  onDraftChange?: (active: boolean) => void;
   file: WorkspaceFile; conversationId: string | null; onQuote: (excerpt: string) => void;
 }) {
   const kind = fileKind(file.name);
   const [content, setContent] = useState<React.ReactNode>(<Spin />);
   const [failed, setFailed] = useState('');
+  const [officeData, setOfficeData] = useState<ArrayBuffer>();
+  const [revision, setRevision] = useState(0);
+  const smart = useSmartEdit({
+    available: !!officeData && !file.uploaded && (kind === 'word' || kind === 'sheet'),
+    scope: kind === 'word' ? 'Word 段落' : 'Excel 单元格',
+    office: true, remote: !!file.remote,
+    onDraftChange,
+    async capture() {
+      const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', officeData!));
+      const version = Array.from(hash, n => n.toString(16).padStart(2, '0')).join('');
+      return {
+        source: { kind: kind === 'word' ? 'word' : 'sheet', name: file.name,
+          file: file.remote ?? { kind: 'local', path: file.target }, version },
+        apply() { setOfficeData(undefined); setContent(<Spin />); setRevision(n => n + 1); },
+      };
+    },
+  });
   useEffect(() => {
+    setFailed('');
+    setOfficeData(undefined);
     let blob = '';
     const controller = new AbortController();
     const { signal } = controller;
@@ -99,8 +120,10 @@ export default function FilePreview({ file, conversationId, onQuote }: {
       data ??= await readLocal(url!, signal);
       if (signal.aborted) return;
       if (kind === 'word') {
-        setContent(<WordPreview blocks={readWord(data)} />);
+        setOfficeData(data);
+        setContent(<WordPreview data={data} />);
       } else if (kind === 'sheet') {
+        setOfficeData(data);
         setContent(<Suspense fallback={<Spin />}><SheetPreview data={data} onQuote={onQuote} /></Suspense>);
       } else if (kind === 'pdf') {
         setContent(<Suspense fallback={<Spin />}><PdfPages data={data} onQuote={onQuote} /></Suspense>);
@@ -108,6 +131,9 @@ export default function FilePreview({ file, conversationId, onQuote }: {
     }
     void load().catch(() => { if (!signal.aborted) setFailed(file.remote ? '此文件暂时无法预览' : failure); });
     return () => { controller.abort(); if (blob) URL.revokeObjectURL(blob); };
-  }, [kind, file, conversationId, onQuote]);
-  return <div className="file-preview">{failed ? <Alert type="warning" title={failed} /> : content}</div>;
+  }, [kind, file, conversationId, onQuote, revision]);
+  return <div className="file-preview">
+    {smart.visible && <div className="smart-office">{smart.button}{smart.panel}</div>}
+    {failed ? <Alert type="warning" title={failed} /> : content}
+  </div>;
 }

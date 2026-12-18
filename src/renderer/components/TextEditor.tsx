@@ -3,13 +3,14 @@ import { App, Button, Spin } from 'antd';
 import { CloseOutlined, ExpandOutlined, LayoutOutlined, MinusOutlined, CopyOutlined, RedoOutlined, ReloadOutlined, SearchOutlined, UndoOutlined } from '@ant-design/icons';
 import { basicSetup } from 'codemirror';
 import { DocumentPreview } from './DocumentPreview';
+import { useSmartEdit } from './SmartEdit';
 import { DockTitle } from './DockLayout';
 import { usePanelDocument } from './PanelWindow';
 import { VersionButton } from './ProjectVersions';
 import { acceptCompletion, autocompletion, startCompletion } from '@codemirror/autocomplete';
 import { Compartment, EditorState, Prec, type Text } from '@codemirror/state';
 import { EditorView, keymap, tooltips } from '@codemirror/view';
-import { indentWithTab, redo, undo, redoDepth, undoDepth } from '@codemirror/commands';
+import { indentWithTab, isolateHistory, redo, undo, redoDepth, undoDepth } from '@codemirror/commands';
 import { openSearchPanel } from '@codemirror/search';
 import { editorLanguage, editorColors, plain } from '../lib/editor-language';
 import { copyText, displayPath, type PreviewFormat, type WorkspaceFile } from '../lib/workspace-files';
@@ -49,6 +50,7 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
   const { modal } = App.useApp();
   const [written, setWritten] = useState(false);
   const [canUndo, setCanUndo] = useState(false);
+  const [selected, setSelected] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
   const mount = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
@@ -104,6 +106,7 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
           EditorState.readOnly.of(!!result.readOnly), EditorView.editable.of(!result.readOnly),
           EditorView.contentAttributes.of({ 'aria-label': '文件内容', spellcheck: 'false' }),
           EditorView.updateListener.of(update => {
+            if (update.selectionSet || update.docChanged) setSelected(!update.state.selection.main.empty);
             if (update.docChanged) {
               setCanUndo(undoDepth(update.state) > 0);
               setCanRedo(redoDepth(update.state) > 0);
@@ -117,6 +120,7 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
       editor.current = view;
       saved.current = { doc: view.state.doc, version: result.version };
       setCanUndo(false);
+      setSelected(false);
       setCanRedo(false);
       setLabel(mode.label);
       setWritten(false);
@@ -154,8 +158,9 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
 
   function discard(action: () => void) {
     if (saving.current) return;
-    if (!dirty) return action();
-    modal.confirm({ title: '放弃未保存的修改？', content: address + ' · ' + path, okText: '放弃修改', cancelText: '继续编辑',
+    if (!dirty && !smart.activeDraft) return action();
+    const title = smart.activeDraft ? dirty ? '放弃智能编辑草稿和未保存的修改？' : '放弃智能编辑草稿？' : '放弃未保存的修改？';
+    modal.confirm({ title, content: address + ' · ' + path, okText: '放弃修改', cancelText: '继续编辑',
       getContainer: panelDocument.body, okButtonProps: { danger: true }, autoFocusButton: 'cancel', onOk: action });
   }
   useLayoutEffect(() => {
@@ -163,6 +168,27 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
     return () => { guard.current = null; };
   });
   const ready = !loading && !!editor.current;
+  const smart = useSmartEdit({
+    available: ready && !readOnly, suspended: !!preview,
+    scope: selected ? '仅选区' : '当前文件',
+    capture() {
+      const view = editor.current!;
+      const { doc, selection } = view.state;
+      const { from, to, empty } = selection.main;
+      const text = empty ? doc.toString() : doc.sliceString(from, to);
+      return {
+        source: { kind: 'text', name: file.name, text, selection: !empty },
+        apply(next) {
+          if (editor.current !== view || !view.state.doc.eq(doc) || next === undefined) {
+            throw Error('编辑器内容已变化，未覆盖你的修改。请重新生成草稿');
+          }
+          view.dispatch({ changes: { from: empty ? 0 : from, to: empty ? doc.length : to, insert: next },
+            userEvent: 'input.smart-edit', annotations: isolateHistory.of('full'), scrollIntoView: true });
+          view.focus();
+        },
+      };
+    },
+  });
   return <section aria-label="文件编辑" className="text-editor" data-docked={docked} hidden={!visible}
     data-group={group} onFocusCapture={onActivate} onPointerDownCapture={onActivate}
     onKeyDown={e => {
@@ -173,6 +199,9 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
     }}
     onKeyDownCapture={e => {
       if (!e.currentTarget.contains(e.target as Node)) return;
+      if (smart.visible && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') {
+        e.preventDefault(); e.stopPropagation(); smart.show();
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); void save(); }
     }}>
     <DockTitle pane="editor" className="editor-heading" disabled={!wide}>
@@ -197,6 +226,7 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
     {tabs}
     <div className="editor-bar" role="group" aria-label="编辑工具">
       <span title={address + ' · ' + path} dir="ltr">{address} · {path}</span>
+      {smart.button}
       {file.versionSource && <VersionButton source={file.versionSource} disabled={!ready || pending || dirty} />}
       {!preview && <Button size="small" type="text" title="查找 (Ctrl+F)" aria-label="查找" disabled={!ready}
         icon={<SearchOutlined />} onClick={() => openSearchPanel(editor.current!)} />}
@@ -212,6 +242,7 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
         icon={<ReloadOutlined />} onClick={() => discard(() => { setLoading(true); setRevision(n => n + 1); })} />
     </div>
     {error && <div role="alert" className="editor-error">{error}</div>}
+    {smart.panel}
     <div className="editor-body">
       <div className="editor-mount" ref={mount} inert={loading} hidden={!!preview} />
       {preview && ready && <DocumentPreview format={preview} doc={editor.current!.state.doc} />}

@@ -204,6 +204,7 @@ export const IPC_SSH = {
 } as const;
 
 export const IPC_PROJECT_FILES = {
+  SMART_EDIT: 'project-files:smart-edit',
   REFRESH_REMOTE: 'project-files:refresh-remote',
   CHECK_ROOT: 'project-files:check-root',
   VERSIONS: 'project-files:versions',

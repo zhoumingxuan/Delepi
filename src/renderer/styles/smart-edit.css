@@ -1,0 +1,127 @@
+.ant-btn.smart-trigger { color: #185cc3; font-weight: 500; flex-shrink: 0; }
+.smart-panel[hidden] { display: none; }
+.smart-panel {
+  container: editing / inline-size;
+  display: flex; flex-direction: column; min-height: 0; max-height: 65%; gap: .45em; overflow: auto; flex: none;
+  padding: .5em .9em; margin-bottom: .6em; border-radius: 9px; background: #f5f6f8;
+  font-size: 13px; color: #233856; line-height: 1.55; text-align: left;
+}
+.smart-toolbar, .smart-actions, .smart-compose, .smart-question > div {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.smart-toolbar > span, .smart-actions > span:first-of-type { margin-right: auto; color: #566580; font-size: 12px; }
+.smart-toolbar > strong { color: #2458b2; font-weight: 600; }
+.smart-toolbar > strong .anticon { margin-right: 3px; }
+.smart-toolbar .ant-btn, .smart-actions .ant-btn-text { color: #425676; }
+.smart-actions .ant-btn:first-of-type { margin-left: auto; }
+.smart-compose { flex-wrap: nowrap; padding: 4px 0; background: transparent; }
+.smart-compose textarea.ant-input, .smart-compose textarea.ant-input:focus {
+  padding: 3px 0; border: 0; outline: 0; box-shadow: none; background: transparent;
+}
+.smart-compose textarea.ant-input::placeholder { color: #64758e; }
+.smart-compose .ant-btn { width: 28px; height: 28px; border-radius: 50%; }
+.smart-compose .ant-btn:disabled { background: #e4eaf3; border-color: transparent; color: #7185a3; }
+.smart-question { overflow-wrap: anywhere; min-height: 0; overflow: auto; flex: 0 1 auto; }
+.smart-question > div:not(:empty) { margin-top: 6px; }
+.smart-question .ant-btn { height: auto; max-width: 100%; padding: 4px 10px; white-space: normal; text-align: left; }
+.smart-question pre { max-height: 8em; overflow: auto; white-space: pre-wrap; background: white; padding: 8px; }
+.smart-error { color: #af332d; overflow-wrap: anywhere; }
+.smart-thinking { color: #526785; font-size: .95em; margin-block: .2em; }
+.smart-thinking > summary { cursor: pointer; width: fit-content; }
+.smart-thinking > div { white-space: pre-wrap; overflow-wrap: anywhere; padding-inline-start: 1em; }
+.smart-review { overflow: auto; min-height: 0; flex: 0 1 auto; scrollbar-width: thin; }
+.smart-intro { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1em .9em; }
+.smart-intro .smart-thinking[open] { flex-basis: 100%; }
+.smart-summary { overflow-wrap: anywhere; white-space: pre-wrap; }
+.smart-review .diff-view { background: transparent; border: 0; margin: 4px 0 0; border-radius: 0; }
+.smart-review .diff-view pre { max-height: none; white-space: pre-wrap; overflow-wrap: anywhere; grid-template-columns: minmax(0, 1fr); border-radius: 5px; }
+.smart-review .diff-view pre > div > span { width: 2.8em; padding-right: 6px; border: 0; }
+.smart-review .diff-view pre > div > span + span { margin-right: 5px; }
+.smart-review .diff-view .preview-actions { position: static; background: none; padding: 1px 0 5px; color: #526785; font-size: 12px; gap: 6px; }
+.smart-review .diff-view .preview-actions strong { font-weight: 500; }
+.smart-review .diff-view .preview-actions button { color: #526785; font-size: 12px; }
+.smart-footer { display: flex; flex-wrap: wrap; align-items: center; gap: .25em .9em; flex: none; }
+.smart-footer:empty { display: none; }
+.smart-footer .smart-actions { margin-inline-start: auto; }
+.smart-footer .smart-compose { flex: 1 1 16em; min-width: 0; padding-block: 0; }
+.smart-panel:has(.smart-review) .smart-footer { padding-top: .45em; border-top: 1px solid #dfe6f1; }
+.ant-modal-wrap:has(.office-viewer) {
+  display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  justify-items: center; padding-block: clamp(.5rem, 2.5dvb, 1.5rem);
+}
+.ant-modal-wrap:has(.office-viewer)::before { display: none; }
+.ant-modal.office-viewer { min-height: 0; height: 100%; padding-bottom: 0; }
+.office-viewer :is(.ant-modal-container, .ant-modal-content) {
+  height: 100%; display: flex; flex-direction: column; padding: 1em;
+}
+.office-viewer .ant-modal-body { flex: 1; min-height: 0; }
+.office-viewer .file-preview {
+  display: flex; flex-direction: column; box-sizing: border-box;
+  height: 100%; max-height: none; padding: 0; container: office / inline-size;
+}
+.office-viewer .word-find { flex: none; position: static; padding-block: .35em; border-bottom: 0; }
+.word-pages { flex: 1; min-height: 0; width: 100%; display: block; border: 0; }
+.office-viewer .sheet-preview { flex: 1; min-height: 0; grid-template-rows: auto auto minmax(0, 1fr); gap: .55em; }
+.office-viewer .sheet-scroll { max-height: none; min-height: 0; }
+.office-viewer .sheet-bar { flex-wrap: wrap; }
+.office-viewer .sheet-bar .ant-input-affix-wrapper { flex: 1 1 10em; min-width: 0; }
+@container office (width < 50rem) {
+  .office-viewer .sheet-preview { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr); }
+  .office-viewer .sheet-title small { display: none; }
+  .office-viewer .sheet-title .ant-select { flex: 1; }
+}
+@container office (width < 32rem) {
+  .office-viewer .word-find small { display: none; }
+  .office-viewer .word-find .ant-input-affix-wrapper { flex: 1; }
+}
+.smart-office { display: flex; flex-direction: column; flex: none; max-height: 48%; margin-bottom: .35em; }
+.smart-office > button { align-self: flex-start; }
+.smart-office .smart-panel { flex: 0 1 auto; max-height: none; margin-bottom: 0; }
+.office-diff-head { display: flex; align-items: center; justify-content: space-between; margin-block: .2em; }
+.office-diff-head, .office-diff-head .ant-btn { font-size: .94em; color: #526785; }
+.office-diff-grid { display: grid; grid-template-columns: fit-content(32%) repeat(2, minmax(0, 1fr)); gap: .2em; }
+.office-diff-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+.office-diff-row > * { overflow-wrap: anywhere; white-space: pre-wrap; padding: .3em .65em; border-radius: .3em; }
+.office-diff-row > span { background: #e6ecf5; color: #3a526f; }
+.office-diff-row > del { background: #ffe9e6; color: #93241d; text-decoration: none; }
+.office-diff-row > ins { background: #ddf7eb; color: #136443; text-decoration: none; }
+.office-diff-row > del::before { content: '−  '; }
+.office-diff-row > ins::before { content: '+  '; }
+@container editing (width < 33rem) {
+  .office-diff-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .office-diff-row > span { grid-column: 1 / -1; }
+}
+.smart-panel > :is(.smart-compose, .smart-toolbar, .smart-actions) { flex-shrink: 0; }
+.smart-panel[data-idle=true] { flex-direction: row; align-items: center; flex-wrap: wrap; padding-block: .2em; }
+.smart-panel[data-idle=true] :is(.smart-toolbar, .smart-footer) { display: contents; }
+.smart-panel[data-idle=true] .smart-toolbar > span { margin-right: .4em; }
+.smart-panel[data-idle=true] .smart-toolbar button { order: 2; }
+.smart-panel[data-idle=true] .smart-compose { flex: 1 1 14em; min-width: 0; }
+.smart-panel .smart-compose textarea.ant-input { min-width: 0; }
+.smart-actions, .smart-toolbar { row-gap: .3em; }
+@container editing (width < 36rem) {
+  .smart-footer .smart-actions { width: 100%; }
+  .smart-panel[data-idle=false] .smart-compose { flex-basis: 100%; }
+  .smart-panel[data-idle=true] .smart-compose { flex-basis: 100%; order: 3; padding-block: 0; }
+  .smart-panel[data-idle=true] .smart-toolbar > span { margin-right: auto; }
+  .smart-review .diff-view pre > div > span { width: 2.2em; }
+  .smart-question .ant-btn { flex: 1 1 auto; }
+}
+@container editing (width < 21rem) {
+  .smart-actions > span:first-of-type, .smart-toolbar:has(.ant-select) > span { display: none; }
+  .smart-actions .ant-btn { flex: 1; }
+  .smart-toolbar { justify-content: space-between; }
+}
+
+
+.assistant-fields {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  column-gap: 1em;
+}
+.assistant-settings .assistant-fields .ant-form-item { min-width: 0; margin-bottom: .85em; }
+.assistant-settings .assistant-fields .ant-form-item-label { padding-block-end: .25em; }
+.assistant-fields { row-gap: .3em; }
+.assistant-mcp { margin-block: .6em; overflow-wrap: anywhere; }
+.assistant-mcp > summary { cursor: pointer; font-weight: 500; }
+.assistant-mcp .ant-btn, .assistant-mcp .ant-typography { margin-block: .5em; }
+.assistant-mcp textarea { font-family: Consolas, monospace; }

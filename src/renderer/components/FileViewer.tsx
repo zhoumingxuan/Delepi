@@ -3,6 +3,7 @@ import { App, Button, Modal, Spin } from 'antd';
 import { fileKind, openLocal, type PreviewFormat, type WorkspaceFile } from '../lib/workspace-files';
 
 import { PaneDivider } from './PaneDivider';
+import { SmartEditOrigin } from '../lib/smart-edit-origin';
 import { DockLayout } from './DockLayout';
 import type { OfficeCopy } from '@shared/project-files';
 
@@ -25,6 +26,11 @@ function QuoteSelection({ onQuote }: { onQuote: (value: string) => void }) {
     const update = () => {
       const selection = window.getSelection();
       const viewer = button.current?.closest('.file-viewer');
+      const pages = viewer?.querySelector<HTMLIFrameElement>('iframe.word-pages');
+      if (pages && document.activeElement === pages) {
+        setText(pages.contentDocument?.getSelection()?.toString().replace(/^\n+|\n+$/g, '') ?? '');
+        return;
+      }
       const container = selection?.anchorNode?.parentElement?.closest('[data-quotable]');
       if (!selection?.focusNode || !container || !viewer?.contains(container) || !container.contains(selection.focusNode)) {
         setText('');
@@ -45,13 +51,14 @@ function QuoteSelection({ onQuote }: { onQuote: (value: string) => void }) {
 }
 
 interface Props {
+  projectId?: string;
   children: ReactNode;
   conversationId: string | null;
   onDock: (docked: boolean) => void;
   onQuote: (file: WorkspaceFile, excerpt: string) => void;
 }
 
-export function FileViewer({ children, conversationId, onQuote, onDock }: Props) {
+export function FileViewer({ children, conversationId, projectId, onQuote, onDock }: Props) {
   const { message } = App.useApp();
   const [active, setActive] = useState<OpenFile | null>(null);
   const editors = useEditorWorkspace();
@@ -103,10 +110,12 @@ export function FileViewer({ children, conversationId, onQuote, onDock }: Props)
         </EditingFiles.Provider>
       </div>
       {docked && <PaneDivider pane="editor" />}
+      <SmartEditOrigin.Provider value={{ projectId, conversationId: conversationId ?? undefined }}>
       {!!editors.tabs.length && <EditorWorkspace workspace={editors} docked={docked} wide={wide}
         onToggle={() => changeSplit(!docked)} />}
       {active && <PreviewWindow file={active} conversationId={conversationId} onQuote={quote}
         onClose={() => setActive(null)} onEdit={() => open({ ...active, edit: true })} />}
+      </SmartEditOrigin.Provider>
     </DockLayout>
   </Viewer.Provider>;
 }
@@ -115,7 +124,8 @@ function PreviewWindow({ file, conversationId, onQuote, onEdit, onClose }: {
   file: WorkspaceFile; conversationId: string | null; onQuote: (excerpt: string) => void;
   onEdit: () => void; onClose: () => void;
 }) {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
+  const [hasDraft, setHasDraft] = useState(false);
   const [copy, setCopy] = useState<OfficeCopy>();
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -148,10 +158,19 @@ function PreviewWindow({ file, conversationId, onQuote, onEdit, onClose }: {
     finally { setBusy(false); }
   }
 
+  const confirmLeave = useCallback((action: () => void) => {
+    if (!hasDraft) return action();
+    modal.confirm({ title: '放弃智能编辑草稿？', content: file.name, okText: '放弃草稿', cancelText: '继续编辑',
+      okButtonProps: { danger: true }, autoFocusButton: 'cancel', onOk: action });
+  }, [hasDraft, file.name, modal]);
+  const latest = useRef(confirmLeave);
+  latest.current = confirmLeave;
+  const quote = useCallback((value: string) => latest.current(() => onQuote(value)), [onQuote]);
+
   return <Modal open centered width={kind === 'word' ? 'min(1240px, 94vw)' : 'min(1080px, 92vw)'}
-    className="file-viewer" onCancel={() => { if (!busy) onClose(); }} closable={!busy} maskClosable={!copy && !busy}
+    className={office ? 'file-viewer office-viewer' : 'file-viewer'} onCancel={() => { if (!busy) confirmLeave(onClose); }} closable={!busy} maskClosable={!copy && !busy}
     title={<div className="viewer-title"><span title={file.target}>{file.name}{remote && ' · ' + remote.target.host}</span>
-      {!copy && ['code','word'].includes(kind) && <QuoteSelection onQuote={onQuote} />}
+      {!copy && ['code','word'].includes(kind) && <QuoteSelection onQuote={quote} />}
       {kind === 'code' && !file.uploaded && <Button size="small" onClick={onEdit}>编辑</Button>}
       {!remote && <Button size="small" onClick={() => openLocal(file.target)}>
         {file.uploaded ? '打开附件' : office ? '编辑原文件' : '打开原文件'}</Button>}
@@ -159,8 +178,8 @@ function PreviewWindow({ file, conversationId, onQuote, onEdit, onClose }: {
     </div>} footer={copy ? <div className="office-copy">
       <span title={copy.path}>请先在本机保存并关闭副本，再保存到远端。</span>
       <Button disabled={busy} title={copy.path} onClick={() => openLocal(copy.path)}>打开本机副本</Button>
-      <Button type="primary" loading={busy} onClick={saveCopy}>保存到远端</Button>
+      <Button type="primary" loading={busy} onClick={() => confirmLeave(saveCopy)}>保存到远端</Button>
     </div> : null}>
-    <Suspense fallback={<Spin />}><FilePreview key={revision} file={file} onQuote={onQuote} conversationId={conversationId} /></Suspense>
+    <Suspense fallback={<Spin />}><FilePreview key={revision} file={file} onQuote={quote} onDraftChange={setHasDraft} conversationId={conversationId} /></Suspense>
   </Modal>;
 }

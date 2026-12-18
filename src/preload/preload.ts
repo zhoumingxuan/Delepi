@@ -238,6 +238,7 @@ const electronAPI = {
     forget: (target: unknown) => ipcRenderer.invoke(IPC_SSH.FORGET, target),
   },
   projectFiles: {
+    smartEdit: request => ipcRenderer.invoke(IPC_PROJECT_FILES.SMART_EDIT, request),
     refreshRemote: (target, folders) => ipcRenderer.invoke(IPC_PROJECT_FILES.REFRESH_REMOTE, target, folders),
     watchDirectory: (directory, changed) => {
       if (!process.isMainFrame || !isAbsolute(directory)) return;

@@ -47,7 +47,7 @@ export async function readLocal(input: unknown, limit: number) {
   }
 }
 
-export async function replaceLocal(original: Awaited<ReturnType<typeof readLocal>>, bytes: Buffer) {
+export async function replaceLocal(original: Awaited<ReturnType<typeof readLocal>>, bytes: Buffer, limit = textLimit) {
   const { file, stat, version } = original;
   const tmp = path.join(path.dirname(file), '.delepi-' + randomUUID() + '.tmp');
   const handle = await open(tmp, 'wx', 0o600);
@@ -61,7 +61,7 @@ export async function replaceLocal(original: Awaited<ReturnType<typeof readLocal
     } finally {
       await handle.close();
     }
-    const current = await readLocal(file, textLimit);
+    const current = await readLocal(file, limit);
     requireVersion(current, version);
     if (current.stat.ino !== stat.ino || current.stat.mode !== stat.mode ||
         current.stat.uid !== stat.uid || current.stat.gid !== stat.gid) throw new ProjectFileError('文件属性已变化，未覆盖原件');

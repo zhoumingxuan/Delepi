@@ -9,7 +9,7 @@ import { fsStat } from '@/main/tools/fs-stat';
 import { fsAppendText } from '@/main/tools/fs-append-text';
 import { executorSkillQuery } from '@/main/tools/skill-query';
 import type { ToolRuntimeContext } from '@/main/tools/runtime-context';
-import { authoritativeBriefRead, authoritativeBriefWrite, writeTaskLog } from './executor-agent';
+import { authoritativeBriefRead, authoritativeBriefWrite, writeTaskLog } from '../../tools/task-output';
 
 function getShellLabel(): string {
     if (process.platform === 'win32') return 'Windows PowerShell';

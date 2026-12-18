@@ -193,6 +193,7 @@ export class ChatCompletionsAdapter extends ProtocolAdapter {
         modelConfig: this.apiConfig as ModelConfig,
         messages: messages as unknown as Parameters<typeof streamChat>[0]['messages'],
         tools: this.resolveTools() as unknown as Parameters<typeof streamChat>[0]['tools'],
+        parallelToolCalls: this.parallelToolCalls,
         signal: opts.signal,
         thinking: { reasoningEffort: this.resolveThinkingLevel() },
         onChunk: wrappedOnChunk,

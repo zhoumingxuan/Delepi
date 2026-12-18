@@ -864,7 +864,7 @@ const { check } = useConfigReadiness();
   }, [toggleSidebar, openSearch, panel, recordOpen, closePanel]);
 
   return (
-    <FileViewer onDock={switchLayout} conversationId={conversationId} onQuote={(file, excerpt) => {
+    <FileViewer onDock={switchLayout} conversationId={conversationId} projectId={project?.id} onQuote={(file, excerpt) => {
       const duplicate = file.uploaded && (pendingFiles.some(item =>
         item.file.name === file.name && item.uploadedFile?.storageKey !== file.target) ||
         messages.some(m => m.attachments?.some(a => a.name === file.name && a.storageKey !== file.target)));

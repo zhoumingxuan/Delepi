@@ -102,6 +102,9 @@ import { modify } from '../modules/project-files/tree';
 import { saveAs } from '../modules/project-files/save-as';
 import { checkRoot } from '../modules/project-files/root';
 import { officeCopies, preview } from '../modules/project-files/office';
+import { createSmartEditService } from '../modules/smart-edit/service';
+import { toMemoryDisplayItem, executeMemoryTool } from '../tools/memory-tools';
+import { buildMainMemoryRecordTool, buildMainMemoryQueryTool, buildMainMemoryDeleteTool } from '../modules/main-agent/memory-tools';
 
 import {
   getWatchStatus,
@@ -123,6 +126,9 @@ import {
   listConversations,
   listRendererMessages,
   listSettings,
+  readSmartEditSettings,
+  ACTIVE_MEMORY_LIMIT,
+  listActiveMemories,
   renameConversationTitle,
   saveSetting,
   setConversationRunning,
@@ -817,6 +823,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     // 【值守开关守卫】watchEnabled 唯一语义=用户意图，仅允许 watch:start（自检通过）/
     // watch:stop 两个用户动作服务侧出口写回；运行态回落（自检失败/轮询故障）只复位 runtimeStatus
     // 不写本键。config:save 直写该键会造成"意图与运行态不一致"的绕过态，一律拒绝。
+    if (params.key === 'smartEdit') throw new Error('请在智能助手中配置智能编辑');
     if (params.key === 'watchEnabled') {
       throw new Error(
         'ERR_WATCH_ENABLED_DIRECT_WRITE_FORBIDDEN：watchEnabled 不允许经 config:save 直接写入；请经 watch:start / watch:stop 调整值守开关',
@@ -2336,7 +2343,27 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     if (event.senderFrame === mainWindow.webContents.mainFrame) selectProjectSsh(target);
   };
   ipcMain.on(IPC_SSH.SELECT_PROJECT, selectSsh);
-  const releaseSsh = () => selectProjectSsh();
+  const smartEdit = createSmartEditService(readSmartEditSettings, value => saveSetting('smartEdit', value),
+    async rect => {
+      const { x, y, width, height } = rect;
+      if (!mainWindow.isFocused() || ![x, y, width, height].every(Number.isInteger) ||
+          x < 0 || y < 0 || width < 32 || height < 32 || width * height > 16000000) return;
+      const image = await mainWindow.webContents.capturePage(rect);
+      if (image.isEmpty()) return;
+      const size = image.getSize();
+      const scale = Math.min(1, 1600 / Math.max(size.width, size.height));
+      const scaled = scale < 1 ? image.resize({ width: Math.round(size.width * scale) }) : image;
+      return 'data:image/jpeg;base64,' + scaled.toJPEG(86).toString('base64');
+    }, {
+      activeMemoryItems: origin => listActiveMemories(ACTIVE_MEMORY_LIMIT, origin)
+        .map(record => toMemoryDisplayItem(record, origin.conversationId)),
+      memoryTools: [buildMainMemoryRecordTool(), buildMainMemoryQueryTool(), buildMainMemoryDeleteTool()],
+      executeMemoryTool,
+    });
+  const releaseSsh = () => {
+    smartEdit.close();
+    selectProjectSsh();
+  };
   mainWindow.webContents.on('did-start-navigation', event => {
     if (event.isMainFrame && !event.isSameDocument) releaseSsh();
   });
@@ -2358,6 +2385,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
       return handler(...args);
     });
   }
+  handleFile(IPC_PROJECT_FILES.SMART_EDIT, smartEdit.handle);
   handleFile(IPC_PROJECT_FILES.LIST, list);
   handleFile(IPC_PROJECT_FILES.REFRESH_REMOTE, refreshRemote);
   handleFile(IPC_PROJECT_FILES.CHECK_ROOT, checkRoot);
