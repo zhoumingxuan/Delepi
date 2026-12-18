@@ -42,7 +42,7 @@ export function projectSsh(value: unknown): ProjectSsh | undefined {
   const dir = (value as Partial<ProjectSsh> | null)?.directory;
   if (!target || typeof dir !== 'string' || /[\r\n\0]/.test(dir)) return;
   const directory = dir.trim();
-  if (directory && !/^(?:\/|~(?:\/|$))/.test(directory)) return;
+  if (directory && !isAbsoluteDirectory(directory, true)) return;
   return { ...target, directory: directory || remoteHome };
 }
 
@@ -67,7 +67,7 @@ export const localTarget = { kind: 'local' } as const;
 
 export function isAbsoluteDirectory(path: string, remote = false) {
   if (!path || /[\r\n\0]/.test(path)) return false;
-  if (remote) return path.startsWith('/');
+  if (remote) return /^(?:\/|~(?:\/|$))/.test(path);
   return /^(?:\/|[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/.test(path);
 }
 

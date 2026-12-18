@@ -303,7 +303,7 @@ function parseDelegateExecutorInput(rawArguments: string, target?: ExecutionTarg
   const remote = target?.kind === 'ssh';
   if (parsed.delivery_dir !== undefined && (typeof parsed.delivery_dir !== 'string' ||
       (deliveryDir && (!isAbsoluteDirectory(deliveryDir, remote) || (!remote && !path.isAbsolute(deliveryDir)))))) {
-    issues.push(remote ? 'delivery_dir 须为【目标环境】的绝对路径' : 'delivery_dir 须为本机绝对路径');
+    issues.push(remote ? 'delivery_dir 须为【目标环境】的绝对路径、~ 或 ~/ 开头的路径' : 'delivery_dir 须为本机绝对路径');
   }
 
   const taskName = normalizeString(parsed.task_name);

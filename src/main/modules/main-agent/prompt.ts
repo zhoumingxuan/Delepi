@@ -165,7 +165,9 @@ function buildDelegateToolParameters(target: ExecutionTarget): ToolSchema {
       },
       delivery_dir: {
         type: 'string',
-        description: '产生的【任务成果】以及【任务交付物】期望放置的目录；' + (projectDirectory(target) ? '【优先推荐】使用【项目主目录】' : ''),
+        description: '产生的【任务成果】以及【任务交付物】期望放置的目录' +
+          (target.kind === 'ssh' ? '（支持绝对路径、~ 或 ~/ 开头的路径）' : '') +
+          (projectDirectory(target) ? '；【优先推荐】使用【项目主目录】' : ''),
       },
     },
     required: [
