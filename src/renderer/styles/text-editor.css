@@ -55,3 +55,15 @@
 .editor-mount .cm-editor .cm-tooltip-autocomplete ul li[aria-selected=true] { background: #e3efff; color: #163f80; }
 .editor-mount .cm-completionMatchedText { font-weight: 700; color: #135cbb; text-decoration: none; }
 .editor-mount .cm-completionDetail { color: #596e89; font-style: normal; font-size: 12px; }
+
+.file-conflict, .file-conflict > div, .conflict-actions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .35em;
+}
+.file-conflict {
+  padding: .4em .65em; margin-block-end: .6em; border-radius: .45em;
+  color: #774409; background: #fff5df; font-size: .925em;
+}
+.file-conflict > span { flex: 1 1 15em; overflow-wrap: anywhere; }
+.file-conflict .ant-btn-text { color: inherit; }
+.conflict-actions { justify-content: flex-end; gap: .6em; }
+.conflict-diff { max-block-size: 58vh; overflow: auto; }

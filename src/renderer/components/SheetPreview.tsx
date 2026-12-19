@@ -15,7 +15,7 @@ function sheetResult(book: Workbook, index: number) {
   }
 }
 
-function SheetRows({ book, index, onQuote }: { book: Workbook; index: number; onQuote: Quote }) {
+function SheetRows({ book, index, onQuote }: { book: Workbook; index: number; onQuote?: Quote }) {
   const result = useMemo(() => sheetResult(book, index), [book, index]);
   const grid = useRef<HTMLDivElement>(null);
   const [selection, setActive] = useState<Cell>();
@@ -46,7 +46,7 @@ function SheetRows({ book, index, onQuote }: { book: Workbook; index: number; on
   const quote = (cell: Cell) => {
     const formula = cell.formula ? '（' + cell.formula + '，' + (cell.missing ? '未计算' : '文件缓存值') + '）' : '';
     const raw = cell.numeric && cell.raw !== cell.display ? '（原值 ' + cell.raw + '）' : '';
-    onQuote(' ' + book.sheets[index]!.name + '!' + cell.address + '  ' + cell.display + raw + formula);
+    onQuote?.(' ' + book.sheets[index]!.name + '!' + cell.address + '  ' + cell.display + raw + formula);
   };
 
   return <>
@@ -63,8 +63,8 @@ function SheetRows({ book, index, onQuote }: { book: Workbook; index: number; on
         <span className="cell-value" title={active.raw}>{active.display}</span>
         {active.numeric && active.raw !== active.display && <small>原值 {active.raw}</small>}
         {active.formula && <code title={active.formula}>{active.formula}</code>}
-        <Button size="small" type="primary" onClick={() => quote(active)}>引用单元格</Button>
-      </> : <span>点选单元格查看原值或引用到草稿</span>}
+        {onQuote && <Button size="small" type="primary" onClick={() => quote(active)}>引用单元格</Button>}
+      </> : <span>{onQuote ? '点选单元格查看原值或引用到草稿' : '选择单元格查看原值'}</span>}
     </div>
     <div className="sheet-scroll" ref={grid} key={page + ':' + query}>
       {rows.length ? <table aria-label={book.sheets[index]!.name}>
@@ -84,7 +84,7 @@ function SheetRows({ book, index, onQuote }: { book: Workbook; index: number; on
   </>;
 }
 
-export default function SheetPreview({ data, onQuote }: { data: ArrayBuffer; onQuote: Quote }) {
+export default function SheetPreview({ data, onQuote }: { data: ArrayBuffer; onQuote?: Quote }) {
   const book = useMemo(() => {
     try { return readWorkbook(data); } catch { return null; }
   }, [data]);

@@ -37,7 +37,7 @@ export default defineConfig(({ command }) => {
       electron([
         {
           // 主进程入口
-          entry: 'src/main/index.ts',
+          entry: { index: 'src/main/index.ts', 'task-server': 'src/main/modules/task-server/task-server.ts' },
           onstart(args) {
             args.startup(['.'])
           },

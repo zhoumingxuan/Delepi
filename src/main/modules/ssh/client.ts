@@ -122,7 +122,7 @@ class ProjectConnection {
   }
 
   release() {
-    if (this.users || selected === this) return;
+    if (this.users || Array.from(selections.values()).includes(this)) return;
     this.controller.abort();
     this.pending?.then(client => client.end(), () => {});
   }
@@ -152,21 +152,23 @@ class ProjectConnection {
   }
 }
 
-let selected: ProjectConnection | undefined;
-function matches(target: SshTarget) {
-  const active = selected?.target;
-  return active && active.host === target.host && active.port === target.port && active.username === target.username &&
-    active.authId === target.authId && active.authType === target.authType && active.fingerprint === target.fingerprint;
+// 每个窗口持有自己的项目选择，同一身份共享连接，最后一位使用者释放时才断开。
+const selections = new Map<number, ProjectConnection>();
+function findSelected(target: SshTarget) {
+  return Array.from(selections.values()).find(({ target: active }) =>
+    active.host === target.host && active.port === target.port && active.username === target.username &&
+    active.authId === target.authId && active.authType === target.authType && active.fingerprint === target.fingerprint);
 }
 
-export function selectProjectSsh(input?: unknown) {
+export function selectProjectSsh(input?: unknown, owner = 0) {
   const target = projectSsh(input);
-  if (target && matches(target)) return;
-  const previous = selected;
-  selected = target ? new ProjectConnection(target) : undefined;
+  const previous = selections.get(owner);
+  const next = target && (findSelected(target) ?? new ProjectConnection(target));
+  if (previous === next) return;
+  if (next) selections.set(owner, next);
+  else selections.delete(owner);
   previous?.release();
-  // 登录失败由正常的目录读取展示。再次操作时重新连接，不重放失败的读写。
-  selected?.ready().catch(() => {});
+  next?.ready().catch(() => {});
 }
 
 export function remotePath(home: string, directory: string, file = '.') {
@@ -174,14 +176,26 @@ export function remotePath(home: string, directory: string, file = '.') {
   return path.posix.resolve(home, expand(directory), expand(file));
 }
 
+// 绝对路径与主目录无关。仅在需要展开 ~ 时询问服务器，路径边界仍以 realpath 为准。
+export async function projectDirectoryPath(sftp: SFTPWrapper, directory: string) {
+  if (path.posix.isAbsolute(directory)) return path.posix.resolve(directory);
+  return remotePath(await promisify(sftp.realpath.bind(sftp))('.'), directory);
+}
+
+export async function canonicalProjectRoot(sftp: SFTPWrapper, directory: string) {
+  const realpath = promisify(sftp.realpath.bind(sftp));
+  if (directory === '~' || directory === '~/') return realpath('.');
+  return realpath(await projectDirectoryPath(sftp, directory));
+}
+
 export async function checkProjectSsh(input: unknown, draft?: unknown): Promise<SshCheck> {
   const target = projectSsh(input);
   if (!target) return 'invalid';
   try {
     return await new ProjectConnection(target, draft).run(async (sftp): Promise<SshStatus> => {
-      const home = await promisify(sftp.realpath.bind(sftp))('.');
+      const folder = await projectDirectoryPath(sftp, target.directory);
       try {
-        const dir = await promisify(sftp.opendir.bind(sftp))(remotePath(home, target.directory));
+        const dir = await promisify(sftp.opendir.bind(sftp))(folder);
         await promisify(sftp.close.bind(sftp))(dir);
         return 'connected';
       } catch {
@@ -197,12 +211,12 @@ export async function checkProjectSsh(input: unknown, draft?: unknown): Promise<
 export function withProjectSftp<T>(
   target: SshTarget, run: (sftp: SFTPWrapper) => Promise<T>, signal?: AbortSignal,
 ): Promise<T> {
-  const connection = selected && matches(target) ? selected : new ProjectConnection(target);
+  const connection = findSelected(target) ?? new ProjectConnection(target);
   return connection.run(run, signal);
 }
 
 export function withProjectClient<T>(target: SshTarget, run: (client: Client) => Promise<T>) {
-  const connection = selected && matches(target) ? selected : new ProjectConnection(target);
+  const connection = findSelected(target) ?? new ProjectConnection(target);
   return connection.use(run);
 }
 

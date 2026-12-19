@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { App } from 'antd';
 import { isAbsoluteDirectory, localTarget, targetKey, snapshotTarget, type ExecutionTarget } from '@shared/project-ssh';
 import type { Project } from './useProjects';
@@ -14,6 +14,14 @@ export function useExecutionTarget(id: string | null, project?: Project) {
   const { message } = App.useApp();
   const [choice, setChoice] = useState<{ key: string; value: string }>();
   const key = id ?? 'draft:' + (project?.id ?? '');
+  useEffect(() => {
+    if (!id) return;
+    const sync = (event: StorageEvent) => {
+      if (event.key === keyFor(id)) setChoice({ key: id, value: readChoice(id) ?? '' });
+    };
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, [id]);
   const saved = useMemo(() => choice?.key === key ? choice.value : id ? readChoice(id) : null, [choice, key, id]);
   const remote = useMemo(() => project?.ssh ? snapshotTarget({
     kind: 'ssh', projectId: project.id, ssh: project.ssh,

@@ -9,7 +9,7 @@ import { LocalPathInput } from './LocalPathInput';
 export type ProjectDetails = Omit<Project, 'ids'>;
 type Props = {
   initial: ProjectDetails;
-  onSave: (value: ProjectDetails, initGit: boolean) => boolean;
+  onSave: (value: ProjectDetails, initGit: boolean) => Promise<boolean>;
   onCancel: () => void;
 };
 
@@ -95,7 +95,7 @@ export function ProjectEditor({ initial, onSave, onCancel }: Props) {
         if ('error' in result) return setError(result.error);
         Object.assign(ssh, result);
       }
-      const ok = onSave({ id: initial.id, name: name.trim(), path: enabled ? initial.path : path.trim(), ssh }, initGit);
+      const ok = await onSave({ id: initial.id, name: name.trim(), path: enabled ? initial.path : path.trim(), ssh }, initGit);
       if (!ok && ssh && draft) void window.electronAPI.ssh.forget(ssh);
     } catch { setError('无法保存项目设置'); }
     finally { setSaving(false); }

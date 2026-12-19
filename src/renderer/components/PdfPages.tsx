@@ -4,7 +4,7 @@ import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy, type RenderTas
 
 GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).href;
 
-export default function PdfPages({ data, onQuote }: { data: ArrayBuffer; onQuote: (excerpt: string) => void }) {
+export default function PdfPages({ data, onQuote }: { data: ArrayBuffer; onQuote?: (excerpt: string) => void }) {
   const [pdf, setPdf] = useState<PDFDocumentProxy>();
   const [page, setPage] = useState(1);
   const [error, setError] = useState(false);
@@ -39,7 +39,7 @@ export default function PdfPages({ data, onQuote }: { data: ArrayBuffer; onQuote
     <div className="preview-actions"><Button disabled={page <= 1} onClick={() => setPage(page - 1)}>上一页</Button>
       <span>{page} / {pdf.numPages}</span>
       <Button disabled={page >= pdf.numPages} onClick={() => setPage(page + 1)}>下一页</Button>
-      <Button type="link" onClick={() => onQuote(' 第 ' + page + ' 页')}>引用此页</Button>
+      {onQuote && <Button type="link" onClick={() => onQuote(' 第 ' + page + ' 页')}>引用此页</Button>}
     </div>
     <canvas key={page} ref={canvas} />
   </>;

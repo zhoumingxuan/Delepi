@@ -378,7 +378,7 @@ export function replaceLatestLocalUserInList(
       return next;
     }
   }
-  return [...next, { ...serverMessage, status: 'success' }];
+  return upsertMessageById(next, { ...serverMessage, status: 'success' });
 }
 
 /**
@@ -720,6 +720,7 @@ const scheduleProjection = useCallback(() => {
       if (window.electronAPI) {
         const list = await window.electronAPI.conversations.list();
         setConversations(list);
+        return list;
       }
     } catch (err) {
       console.error('[useChat] 加载对话列表失败:', err);
@@ -738,7 +739,7 @@ const scheduleProjection = useCallback(() => {
   // - 失败反馈：创建失败经 messageApi 提示并返回 null。
   const createConversation = useCallback(async (
     profileId?: string,
-    onCreated?: (id: string, stillHere: boolean) => boolean,
+    onCreated?: (id: string, stillHere: () => boolean) => Promise<boolean>,
   ) => {
     if (creatingConversationRef.current) return null; // 在途去重（同步 ref，拦 await 前的连击）
     creatingConversationRef.current = true;
@@ -766,10 +767,10 @@ const scheduleProjection = useCallback(() => {
 // 基准判定：仅当 await 期间用户未离开发起位置时，才切换活跃会话（携带全套视图态收口）；
           //   用户已切换（conversationIdRef.current !== baselineConversationId）→ 新会话只入库进列表，
           //   不抢界面、不清投影、不动错误条（当前所在会话的视图态由 switchConversation 全权负责）
-          const stillHere = navigation === navigationRef.current && conversationIdRef.current === baselineConversationId;
+          const stillHere = () => navigation === navigationRef.current && conversationIdRef.current === baselineConversationId;
           // 同一轮更新中先交接归属和草稿，避免新会话先按未归类渲染。
-          if (onCreated && !onCreated(conv.id, stillHere)) return null;
-          if (stillHere) {
+          if (onCreated && !await onCreated(conv.id, stillHere)) return null;
+          if (stillHere()) {
             conversationIdRef.current = conv.id;
             stickToBottomRef.current = true;
             setConversationId(conv.id);
@@ -1228,6 +1229,8 @@ const scheduleProjection = useCallback(() => {
       // convId 提前声明，用于 per-conversation pending/streaming 状态设置
       // ：convId 与守卫同源（目标会话 ID），消除 await 期间 ref 漂移导致的错投递
       let convId: string | null = activeConvId;
+      const userMsgId = nextMessageId();
+      const assistantMsgId = nextMessageId();
 
       setError(null);
       if (convId) {
@@ -1258,7 +1261,6 @@ const scheduleProjection = useCallback(() => {
         // 添加用户消息（status='local' 本地乐观插入）
         // 历史消息附件回显：本地乐观 user 消息携带 attachments（来自 useFileUpload.pendingFiles）
         //   待 chat:user-message-created 事件回传后由替换为权威 serverMsg（保持 attachments）
-        const userMsgId = nextMessageId();
         const userMsg: ChatMessage = {
           id: userMsgId,
           role: 'user',
@@ -1280,7 +1282,6 @@ const scheduleProjection = useCallback(() => {
           createdAt: new Date().toISOString(),
         };
         // 添加助手占位消息
-        const assistantMsgId = nextMessageId();
         const assistantMsg: ChatMessage = {
           id: assistantMsgId,
           role: 'assistant',
@@ -1346,10 +1347,19 @@ const scheduleProjection = useCallback(() => {
           : errMsg;
         if (convId) {
           if (convId === conversationIdRef.current) reportChatError(convId, friendlyErrMsg);
-          applyConversationEvent(convId, (entry) => {
-            entry.messages = markRunningMessagesAbortedInList(entry.messages);
-          });
-          setConversationStreaming(convId, false);
+          if (errMsg.includes('CONVERSATION_RUNNING')) {
+            // 另一窗口先取得该会话。只撤回本次乐观占位，不把对方的运行标为中止。
+            applyConversationEvent(convId, entry => {
+              entry.messages = entry.messages.filter(m => m.id !== userMsgId && m.id !== assistantMsgId);
+              if (entry.assistantMessageId === assistantMsgId) entry.assistantMessageId = null;
+            });
+            await loadConversationMessages(convId, { silent: true });
+          } else {
+            applyConversationEvent(convId, entry => {
+              entry.messages = markRunningMessagesAbortedInList(entry.messages);
+            });
+            setConversationStreaming(convId, false);
+          }
           setConversationPendingSend(convId, false);
           pendingSendRef.current.delete(convId);
           setConversationSending(convId, false);
@@ -1376,6 +1386,7 @@ const scheduleProjection = useCallback(() => {
       isConversationRunning,
       createConversation,
       reportChatError,
+      loadConversationMessages,
       applyConversationEvent,
       setConversationSending,
       notifyCancelPendingSettleReissue,
@@ -1843,6 +1854,12 @@ const scheduleProjection = useCallback(() => {
       },
     );
     cleanups.push(unsubConversationUpdated);
+    cleanups.push(window.electronAPI.on(IPC_CONV.REMOVED, (payload: unknown) => {
+      const removed = new Set((payload as { ids: string[] }).ids);
+      for (const id of removed) conversationRuntimeStoreRef.current.delete(id);
+      setConversations(list => list.filter(item => !removed.has(item.id)));
+      if (conversationIdRef.current && removed.has(conversationIdRef.current)) switchConversation(null);
+    }));
 
     // ============================================================
     // chat:user-message-created
@@ -2033,24 +2050,24 @@ const scheduleProjection = useCallback(() => {
       }
       projectionDirtyRef.current = false;
     };
-  }, [reportChatError]);
+  }, [reportChatError, switchConversation]);
 
   // 初始加载对话列表 + v2恢复方案：自动恢复上次活跃对话
   useEffect(() => {
     const init = async () => {
       // 1. 先加载对话列表（确保 switchConversation 时列表已就绪）
-      await loadConversations();
+      const initialList = await loadConversations();
       setHistoryReady(true);
 
       // 2. 获取上次活跃对话ID
       if (window.electronAPI?.conversations?.getRestoreConversationId) {
         try {
-          const restoredId = await window.electronAPI.conversations.getRestoreConversationId();
+          const restoredId = new URLSearchParams(window.location.hash.slice(1)).get('conversationId')
+            ?? await window.electronAPI.conversations.getRestoreConversationId();
           // 3. 验证对话ID有效性（对话可能已被删除）
           if (restoredId && window.electronAPI) {
-            // 重新获取最新列表确认对话存在
-            const latestList = await window.electronAPI.conversations.list();
-            const conversationExists = latestList.some((c) => c.id === restoredId);
+            // 复用首次读取。期间的删除事件也会从列表中移除会话。
+            const conversationExists = initialList?.some(c => c.id === restoredId);
             if (conversationExists && navigationRef.current === 0 && !conversationIdRef.current) {
               switchConversation(restoredId);
               return; // 恢复成功，跳过后续
@@ -2100,8 +2117,7 @@ const scheduleProjection = useCallback(() => {
         state.lastAt = Date.now();
         state.inFlight = true;
         // 会话列表刷新（列表态对账）
-        void loadConversations();
-        state.inFlight = false;
+        void loadConversations().finally(() => { state.inFlight = false; });
         return;
       }
       // 对账指纹采用主进程权威比对（不以渲染层自身列表自比对）。

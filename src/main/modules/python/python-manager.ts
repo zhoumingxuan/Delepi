@@ -4,7 +4,8 @@
  * 单例模式，状态机驱动，异步非阻塞
  */
 
-import { app, dialog } from 'electron';
+import { app } from '../task-server/desktop';
+import { dialog } from 'electron';
 import { spawn, execFile } from 'node:child_process';
 import {
   createWriteStream,
@@ -107,6 +108,13 @@ export class PythonManager {
     } finally {
       this.initPromise = null;
     }
+  }
+
+  // 安装、下载和检测由主进程负责，执行进程沿用已确认的环境。
+  useRuntime(status: PythonStatus) {
+    this.state = status.state;
+    this.pythonPath = status.pythonPath ?? '';
+    this.errorMessage = status.error ?? '';
   }
 
   getPythonPath(): string {

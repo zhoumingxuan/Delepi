@@ -1,16 +1,8 @@
 /**
  * useExecutorTaskRecords —— executor 任务记录渲染侧唯一数据 hook
  *
- * 职责：
- * 1. 订阅 executor:record-signal（经 preload；信号不携带内容）；
- * 2. 按信号增量拉取 executor:get-task-record（per-task in-flight/dirty 补偿 + 200ms 去抖，
- *    per-task in-flight/dirty 补偿 + 200ms 去抖）；
- * 3. 本地任务记录视图状态（Record<delegateCallId, ExecutorTaskView>，拉取为准合并：reset 整体替换 /
- *    seq 已存在覆盖 / 不存在按 seq 插入）；
- * 4. 兜底对账：5s 心跳（仅存在 running 任务时拉取）/ 切换会话全量对账 / 窗口 focus 重对账 /
- *    打开右栏全量拉取；
- * 5. 终态双保险：chat:done 最后一次增量对账（仍 running → completed）；chat:aborted 本地
- *    running 视图收敛 aborted。
+ * 信号只携带索引。用会话和委派 ID 共同标识任务，只有当前对话拉取明细。
+ * 切换、聚焦和打开面板时复用本地游标。会话关闭后不发起补偿请求。
  *
  * 思考数据来源唯一性：本 hook 只消费 executor:record-signal / executor:get-task-record，
  * 不订阅 chat:thinking，不读取 message.thinking / message.segments（主智能体链路零交集）。
@@ -45,6 +37,8 @@ const HEARTBEAT_INTERVAL_MS = 5_000;
 
 export type { ExecutorTaskView, ExecutorTaskBadge, ExecutorTaskChatMessage } from '../lib/executor-record-messages';
 
+const taskKey = (conversationId: string, callId: string) => JSON.stringify([conversationId, callId]);
+
 interface TaskQueryState {
   dirty: boolean;
   timer: number | null;
@@ -52,9 +46,9 @@ interface TaskQueryState {
 }
 
 export interface UseExecutorTaskRecordsResult {
-  /** 全部任务视图（按 delegateCallId 索引；含归档态 hasRecords=false 条目供右栏空态消费） */
+  /** 当前对话的任务视图（按 delegateCallId 索引；含归档态 hasRecords=false 条目供右栏空态消费） */
   taskViews: Record<string, ExecutorTaskView>;
-  /** 打开右栏并全量拉取目标任务（目标不同即切换） */
+  /** 打开右栏并更新目标任务（目标不同即切换） */
   openTask: (delegateCallId: string) => void;
   /** 关闭右栏 */
   closePanel: () => void;
@@ -81,20 +75,18 @@ export function useExecutorTaskRecords(options: {
 }): UseExecutorTaskRecordsResult {
   const { conversationId } = options;
 
-  const [taskViews, setTaskViews] = useState<Record<string, ExecutorTaskView>>({});
+  const [allViews, setTaskViews] = useState<Record<string, ExecutorTaskView>>({});
   const [activeDelegateCallId, setActiveDelegateCallId] = useState<string | null>(null);
 
   /** 视图镜像（订阅闭包内读最新，避免闭包过期） */
   const taskViewsRef = useRef<Record<string, ExecutorTaskView>>({});
-  taskViewsRef.current = taskViews;
+  taskViewsRef.current = allViews;
   /** 当前活跃会话镜像 */
   const conversationIdRef = useRef<string | null>(conversationId);
   conversationIdRef.current = conversationId;
-  /** delegateCallId → conversationId 登记（信号到达即登记，非活跃会话任务切回时全量对账依据） */
-  const taskConversationIndexRef = useRef<Map<string, string>>(new Map());
   /** per-task 拉取状态（in-flight 去重 + dirty 补偿轮） */
   const queryStatesRef = useRef<Map<string, TaskQueryState>>(new Map());
-  /** 活跃会话已知任务集合（按会话隔离，切回时全量对账） */
+  /** 活跃会话已知任务集合（按会话隔离，切回时增量对账） */
   const knownTasksByConversationRef = useRef<Map<string, Set<string>>>(new Map());
 
   const getQueryState = useCallback((delegateCallId: string): TaskQueryState => {
@@ -110,13 +102,10 @@ export function useExecutorTaskRecords(options: {
    *  服务端保证唯一 running 思考草稿恒在每个响应中——本地 running 思考条目未出现在响应中
    *  即已被 seal/移除，本地收敛为 completed（防游标永久滞留）。 */
   const applyQueryResult = useCallback(
-    (delegateCallId: string, result: ExecutorTaskRecordQueryResult) => {
-      const conversationIdOfTask = taskConversationIndexRef.current.get(delegateCallId);
-      if (!conversationIdOfTask) {
-        return;
-      }
+    (conversationIdOfTask: string, delegateCallId: string, result: ExecutorTaskRecordQueryResult) => {
+      const key = taskKey(conversationIdOfTask, delegateCallId);
       setTaskViews((prev) => {
-        const existing = prev[delegateCallId];
+        const existing = prev[key];
         if (!result.found) {
           if (!existing) {
             return prev; // 未知任务且已清理：不建视图
@@ -124,7 +113,7 @@ export function useExecutorTaskRecords(options: {
           // 记录已随轮末/会话删除清理：保留元数据（右栏归档空态），清空条目，卸载入口
           return {
             ...prev,
-            [delegateCallId]: { ...existing, entries: [], hasRecords: false },
+            [key]: { ...existing, entries: [], hasRecords: false },
           };
         }
 
@@ -169,7 +158,7 @@ export function useExecutorTaskRecords(options: {
           finishedAt: result.finishedAt,
           hasRecords: true,
         };
-        return { ...prev, [delegateCallId]: nextView };
+        return { ...prev, [key]: nextView };
       });
     },
     [],
@@ -178,7 +167,9 @@ export function useExecutorTaskRecords(options: {
   /** 单任务拉取（in-flight 去重 + dirty 补偿轮；invoke 异常吞掉交由下一信号/心跳重试） */
   const runFetch = useCallback(
     (targetConversationId: string, delegateCallId: string, sinceSeq: number) => {
-      const state = getQueryState(delegateCallId);
+      if (targetConversationId !== conversationIdRef.current) return;
+      const key = taskKey(targetConversationId, delegateCallId);
+      const state = getQueryState(key);
       if (state.inFlight) {
         state.dirty = true;
         return;
@@ -189,14 +180,14 @@ export function useExecutorTaskRecords(options: {
         .catch(() => undefined)
         .then((result) => {
           if (result) {
-            applyQueryResult(delegateCallId, result);
+            applyQueryResult(targetConversationId, delegateCallId, result);
           }
         })
         .finally(() => {
           state.inFlight = false;
           if (state.dirty) {
             state.dirty = false;
-            const view = taskViewsRef.current[delegateCallId];
+            const view = taskViewsRef.current[key];
             runFetch(targetConversationId, delegateCallId, view?.latestSeq ?? 0);
           }
         });
@@ -208,7 +199,7 @@ export function useExecutorTaskRecords(options: {
   const scheduleFetchBySignal = useCallback(
     (signal: ExecutorTaskRecordSignal) => {
       const { conversationId: signalConversationId, delegateCallId } = signal;
-      taskConversationIndexRef.current.set(delegateCallId, signalConversationId);
+      const key = taskKey(signalConversationId, delegateCallId);
       let known = knownTasksByConversationRef.current.get(signalConversationId);
       if (!known) {
         known = new Set();
@@ -216,7 +207,7 @@ export function useExecutorTaskRecords(options: {
       }
       known.add(delegateCallId);
 
-      const local = taskViewsRef.current[delegateCallId];
+      const local = taskViewsRef.current[key];
       if (local) {
         // 乱序守卫：迟到信号（latestSeq 严格更小且状态无新信息）忽略，不触发拉取
         const staleSignal =
@@ -232,12 +223,12 @@ export function useExecutorTaskRecords(options: {
         }
       }
 
-      // 非当前活跃会话：登记但不拉取（切回会话时全量对账兜底）
+      // 非当前活跃会话：登记但不拉取（切回会话时补齐进度）
       if (signalConversationId !== conversationIdRef.current) {
         return;
       }
 
-      const state = getQueryState(delegateCallId);
+      const state = getQueryState(key);
       state.dirty = true;
       if (state.timer !== null) {
         return;
@@ -246,17 +237,18 @@ export function useExecutorTaskRecords(options: {
         state.timer = null;
         if (!state.dirty) return;
         state.dirty = false;
-        const view = taskViewsRef.current[delegateCallId];
+        const view = taskViewsRef.current[key];
         runFetch(signalConversationId, delegateCallId, view?.latestSeq ?? 0);
       }, SIGNAL_DEBOUNCE_MS);
     },
     [getQueryState, runFetch],
   );
 
-  /** 全量拉取（打开右栏 / 切回会话对账：sinceSeq=0 一次性建立完整时间线） */
-  const fetchFull = useCallback(
-    (targetConversationId: string, delegateCallId: string) => {
-      runFetch(targetConversationId, delegateCallId, 0);
+  const refreshTask = useCallback(
+    (id: string, callId: string) => {
+      const view = taskViewsRef.current[taskKey(id, callId)];
+      if (view && (!view.hasRecords || view.status !== 'running')) return;
+      runFetch(id, callId, view?.latestSeq ?? 0);
     },
     [runFetch],
   );
@@ -274,9 +266,9 @@ export function useExecutorTaskRecords(options: {
       const data = payload as { conversationId?: string };
       if (!data?.conversationId) return;
       const views = taskViewsRef.current;
-      for (const [delegateCallId, view] of Object.entries(views)) {
-        if (view.conversationId !== data.conversationId) continue;
-        runFetch(data.conversationId, delegateCallId, view.latestSeq);
+      for (const view of Object.values(views)) {
+        if (view.conversationId !== data.conversationId || view.status !== 'running') continue;
+        runFetch(data.conversationId, view.delegateCallId, view.latestSeq);
       }
     });
 
@@ -324,9 +316,9 @@ export function useExecutorTaskRecords(options: {
           (view) => view.conversationId === activeId && view.status === 'running' && view.hasRecords,
         );
         if (hasRunning) {
-          for (const [delegateCallId, view] of Object.entries(views)) {
+          for (const view of Object.values(views)) {
             if (view.conversationId === activeId && view.status === 'running' && view.hasRecords) {
-              runFetch(activeId, delegateCallId, view.latestSeq);
+              runFetch(activeId, view.delegateCallId, view.latestSeq);
             }
           }
         }
@@ -342,13 +334,13 @@ export function useExecutorTaskRecords(options: {
       const activeId = conversationIdRef.current;
       if (!activeId) return;
       const views = taskViewsRef.current;
-      for (const [delegateCallId, view] of Object.entries(views)) {
+      for (const view of Object.values(views)) {
         if (
           view.conversationId === activeId &&
           view.status === 'running' &&
           view.hasRecords
         ) {
-          runFetch(activeId, delegateCallId, view.latestSeq);
+          runFetch(activeId, view.delegateCallId, view.latestSeq);
         }
       }
     };
@@ -374,52 +366,30 @@ export function useExecutorTaskRecords(options: {
     };
   }, [scheduleFetchBySignal, runFetch]);
 
-  /** 切换会话 → 新活跃会话已知任务全量对账（拉取为准恢复）；右栏目标不属于新会话则自动关闭 */
-  const prevConversationIdRef = useRef<string | null>(conversationId);
+  // 面板跟随对话，两个会话即使使用相同的调用 ID 也不能共用面板。
   useEffect(() => {
-    if (prevConversationIdRef.current === conversationId) {
-      return;
-    }
-    prevConversationIdRef.current = conversationId;
-    if (conversationId) {
-      const known = knownTasksByConversationRef.current.get(conversationId);
-      if (known) {
-        for (const delegateCallId of known) {
-          fetchFull(conversationId, delegateCallId);
-        }
-      }
-    }
-    // 右栏目标不属于新活跃会话 → 自动关闭（切换会话规则）
-    if (activeDelegateCallId) {
-      const activeView = taskViewsRef.current[activeDelegateCallId];
-      if (!conversationId || !activeView || activeView.conversationId !== conversationId) {
-        setActiveDelegateCallId(null);
-      }
-    }
-  }, [conversationId, activeDelegateCallId, fetchFull]);
+    setActiveDelegateCallId(null);
+    if (!conversationId) return;
+    knownTasksByConversationRef.current.get(conversationId)?.forEach(id => refreshTask(conversationId, id));
+  }, [conversationId, refreshTask]);
 
-  const openTask = useCallback(
-    (delegateCallId: string) => {
-      setActiveDelegateCallId(delegateCallId);
-      const targetConversationId =
-        taskConversationIndexRef.current.get(delegateCallId) ?? conversationIdRef.current;
-      if (targetConversationId) {
-        fetchFull(targetConversationId, delegateCallId);
-      }
-    },
-    [fetchFull],
-  );
+  const openTask = useCallback((delegateCallId: string) => {
+    const id = conversationIdRef.current;
+    if (!id) return;
+    setActiveDelegateCallId(delegateCallId);
+    refreshTask(id, delegateCallId);
+  }, [refreshTask]);
 
   const closePanel = useCallback(() => {
     setActiveDelegateCallId(null);
   }, []);
 
-  /** 任务级隔离停止：conversationId 经 taskConversationIndexRef 反查 → IPC 停止目标任务；
+  /** 任务级隔离停止：使用当前对话 ID → IPC 停止目标任务；
    *  静默容错（无乐观更新、无全局提示——渲染层状态收敛由 executor:record-signal 终态信号链路自动完成）。
  *  window.electronAPI 的全局类型声明（electron.d.ts）未声明任务级通道——
  *  局部类型收窄（同 ConfigDrawer/Sidebar 既有做法）。 */
   const stopTask = useCallback((delegateCallId: string) => {
-    const targetConversationId = taskConversationIndexRef.current.get(delegateCallId);
+    const targetConversationId = conversationIdRef.current;
     if (!targetConversationId) {
       return;
     }
@@ -436,11 +406,11 @@ export function useExecutorTaskRecords(options: {
     });
   }, []);
 
-/** 任务级交互消息：conversationId 经 taskConversationIndexRef 反查 → IPC 入队（同
+/** 任务级交互消息：使用当前对话 ID → IPC 入队（同
    *  stopTask：electron.d.ts 未声明——局部类型收窄做法沿用） */
   const sendTaskMessage = useCallback(
     (delegateCallId: string, message: string): Promise<ExecutorTaskMessageSendResult> => {
-      const targetConversationId = taskConversationIndexRef.current.get(delegateCallId);
+      const targetConversationId = conversationIdRef.current;
       if (!targetConversationId) {
         return Promise.resolve({ accepted: false, reason: 'not-found' });
       }
@@ -464,6 +434,11 @@ export function useExecutorTaskRecords(options: {
     },
     [],
   );
+
+  const taskViews = useMemo(() => Object.fromEntries(
+    Object.values(allViews).filter(view => view.conversationId === conversationId)
+      .map(view => [view.delegateCallId, view]),
+  ), [allViews, conversationId]);
 
   const activeTaskView = activeDelegateCallId
     ? taskViews[activeDelegateCallId] ?? null

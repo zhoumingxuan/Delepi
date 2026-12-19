@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import type { DirectoryListing, VersionSource } from '@shared/project-files';
+import { remoteCheckInterval } from '../lib/directory-reader';
 import type { RootAccess } from './useProjectRoot';
 
 type Folder = {
@@ -52,7 +53,6 @@ export function useDirectoryRefresh(target: VersionSource['target'], access: Roo
     let disposed = false;
     let running = false;
     let last = Date.now();
-    let rounds = 0;
     const refresh = async () => {
       if (running || !access.visible() || !folders.current.size) return;
       if (typeof target === 'string') {
@@ -63,10 +63,8 @@ export function useDirectoryRefresh(target: VersionSource['target'], access: Roo
       const open = new Map(folders.current);
       running = true;
       try {
-        // SFTP 时间戳精度可能只有秒，定期核对同秒内的变动。
-        const verify = ++rounds % 5 === 0;
         const updates = await window.electronAPI.projectFiles.refreshRemote(target,
-          Array.from(open, ([relative, folder]) => ({ relative, mtime: verify ? undefined : folder.mtime })));
+          Array.from(open, ([relative, folder]) => ({ relative, mtime: folder.mtime })));
         if (disposed || !access.visible()) return;
         if ('error' in updates) return void access.check();
         for (const { relative, listing } of updates) {
@@ -79,7 +77,7 @@ export function useDirectoryRefresh(target: VersionSource['target'], access: Roo
       } catch { /* 保持树的展开状态，下一轮再检查 */ }
       finally { running = false; last = Date.now(); }
     };
-    const timer = typeof target === 'string' ? undefined : window.setInterval(refresh, 12000);
+    const timer = typeof target === 'string' ? undefined : window.setInterval(refresh, remoteCheckInterval);
     const observer = new IntersectionObserver(([entry]) => { if (entry.isIntersecting) void refresh(); });
     if (access.panel.current) observer.observe(access.panel.current);
     window.addEventListener('focus', refresh);

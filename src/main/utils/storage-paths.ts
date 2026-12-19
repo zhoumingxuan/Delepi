@@ -5,7 +5,7 @@
 
 import path from 'node:path';
 import { mkdir } from 'node:fs/promises';
-import { app } from 'electron';
+import { app } from '../modules/task-server/desktop';
 import {
   BIN_DIR_NAME,
   CONVERSATIONS_DIR_NAME,

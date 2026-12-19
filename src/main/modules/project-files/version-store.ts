@@ -3,7 +3,7 @@ import { lstat, mkdir, realpath, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { setupEnvironment } from 'dugite/build/lib/git-environment';
-import { app } from 'electron';
+import { app } from '../task-server/desktop';
 import { projectSsh, targetKey } from '../../../shared/project-ssh';
 import type { VersionSource } from '../../../shared/project-files';
 import { resolveClientBinDir } from '../../utils/storage-paths';

@@ -6,8 +6,8 @@ import { ExportOutlined, ImportOutlined } from '@ant-design/icons';
 const PanelDocument = createContext(document);
 export const usePanelDocument = () => useContext(PanelDocument);
 
-function separateWindow(title: string) {
-  const popup = window.open('about:blank', 'delepi-panel-' + crypto.randomUUID(), 'popup,width=940,height=640');
+export function separateWindow(title: string, editor = false) {
+  const popup = window.open('about:blank', 'delepi-panel-' + (editor ? 'editor-' : '') + crypto.randomUUID(), 'popup,width=940,height=640');
   if (!popup) {
     void message.error('无法打开独立窗口');
     return;
@@ -17,15 +17,16 @@ function separateWindow(title: string) {
   return popup;
 }
 
-export function WindowButton({ popup, label, move }: {
+export function WindowButton({ popup, label, move, editor }: {
+  editor?: boolean;
   popup?: Window; label: string; move: (popup?: Window) => void;
 }) {
-  const action = popup ? '放回面板' : '分离为独立窗口';
+  const action = popup ? '放回主窗口' : '分离为独立窗口';
   return <Button type="text" size="small" title={action} aria-label={action}
     icon={popup ? <ImportOutlined /> : <ExportOutlined />} onClick={() => {
       if (popup) move();
       else {
-        const next = separateWindow(label);
+        const next = separateWindow(label, editor);
         if (next) move(next);
       }
     }} />;

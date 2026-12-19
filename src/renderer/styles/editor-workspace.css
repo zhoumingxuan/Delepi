@@ -38,3 +38,15 @@
 .editor-tab .tab-close:hover { background: #172e5014; }
 .editor-tab[data-dirty=true] .tab-close:not(:hover) > span { display: none; }
 .editor-tab[data-dirty=true] .tab-close:not(:hover)::before { content: ""; display: inline-block; height: 7px; width: 7px; border-radius: 50%; background: #bb6b11; }
+
+.editor-heading strong[draggable=true] { cursor: grab; display: inline-flex; gap: .45em; align-items: center; }
+.editor-heading strong[draggable=true] .anticon { color: #647995; }
+.editor-return {
+  position: fixed; inset: .7rem; display: grid; place-items: center;
+  pointer-events: none; z-index: 1100; background: #eaf3ffe6;
+  color: #174e92; font-size: 1.15rem; font-weight: 600; border-radius: .6em;
+  outline: 2px dashed #4681ca;
+}
+.document-editor > .file-preview { min-height: 0; max-height: none; flex: 1; }
+.document-editor > .editor-heading { flex-wrap: wrap; }
+.document-editor > .editor-heading strong { flex: 0 1 auto; }

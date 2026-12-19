@@ -1,3 +1,4 @@
+import { isConversationRunning } from '../modules/chat/conversation-runtime';
 /**
  * 会话批量清理（清理对话功能）主进程执行器
  * - 预览：computeConversationCleanupPreview（纯只读统计）
@@ -17,7 +18,6 @@ import {
   listEmptyConversationIds,
   deleteConversationGuarded,
 } from '../db/repositories/conversation.repo';
-import { clearExecutorTaskRecords } from '../modules/executor-agent/executor-task-record-store';
 import {
   removeConversationUploadDir,
   removeConversationOutputFiles,
@@ -132,7 +132,7 @@ let cleanupInProgress = false;
  * - 实时重算候选集（不信任前端传参；覆盖"预览→执行"间隙的增删/新消息竞态）
  * - 命中中 is_running 会话跳过（skippedRunningIds）
  * - 逐会话 deleteConversationGuarded 会话级事务批删；单会话失败记入 failedItems 继续其余
- * - 删除成功后：clearExecutorTaskRecords + onDeleted 回调（宿主注入 lastActive 置空）+ 并行文件清理
+ * - 删除成功后：onDeleted 回调（宿主清理任务记录与 lastActive）+ 并行文件清理
  * - 文件清理失败仅记入 fileCleanupFailures（不判失败；file:cleanup-orphans 兜底）
  */
 export async function executeConversationCleanup(
@@ -154,7 +154,7 @@ export async function executeConversationCleanup(
       if (!matchedSet.has(conversation.id)) {
         continue;
       }
-      if (conversation.isRunning) {
+      if (conversation.isRunning || isConversationRunning(conversation.id)) {
         skippedRunningIds.push(conversation.id);
       } else {
         deletableIds.push(conversation.id);
@@ -180,11 +180,6 @@ export async function executeConversationCleanup(
 
     const fileCleanupFailures: string[] = [];
     for (const id of deletedIds) {
-      try {
-        clearExecutorTaskRecords(id);
-      } catch {
-        // executor 记录清理失败不阻断主流程（函数本身幂等）
-      }
       onDeleted(id);
       const fileResults = await Promise.allSettled([
         removeConversationUploadDir(id),

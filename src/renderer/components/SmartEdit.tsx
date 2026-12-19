@@ -1,4 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react';
+import { IPC_CONFIG } from '@shared/ipc-channels';
 import { SmartEditOrigin } from '../lib/smart-edit-origin';
 import { App, Button, Input, Select, Spin } from 'antd';
 import { CloseOutlined, CopyOutlined, EditOutlined, HistoryOutlined, SendOutlined, StopOutlined } from '@ant-design/icons';
@@ -37,24 +38,26 @@ function OfficeDiff({ changes, patch }: { changes: OfficeChange[]; patch: string
   </div>;
 }
 
-// Only a visible, unobstructed document in the main window has matching capture coordinates.
+// 坐标与遮挡检测均使用编辑器当前所在的文档。
 function editorRect(panel: HTMLElement | null) {
-  if (!panel || panel.ownerDocument !== document || !document.hasFocus()) return;
+  const doc = panel?.ownerDocument;
+  const host = doc?.defaultView;
+  if (!panel || !host || !doc.hasFocus()) return;
   const root = panel.closest('.text-editor, .file-preview');
   const content = root?.querySelector('.editor-body, .sheet-scroll, .word-pages, article[data-quotable]');
   if (!root || !content) return;
   const box = content.getBoundingClientRect();
   const outer = root.getBoundingClientRect();
   const x = Math.ceil(Math.max(0, outer.left, box.left)), y = Math.ceil(Math.max(0, outer.top, box.top));
-  const width = Math.floor(Math.min(innerWidth, outer.right, box.right) - x);
-  const height = Math.floor(Math.min(innerHeight, outer.bottom, box.bottom) - y);
+  const width = Math.floor(Math.min(host.innerWidth, outer.right, box.right) - x);
+  const height = Math.floor(Math.min(host.innerHeight, outer.bottom, box.bottom) - y);
   if (width < 32 || height < 32) return;
   for (const dx of [4, width / 2, width - 4]) {
     for (const dy of [4, height / 2, height - 4]) {
-      if (!content.contains(document.elementFromPoint(x + dx, y + dy))) return;
+      if (!content.contains(doc.elementFromPoint(x + dx, y + dy))) return;
     }
   }
-  return { x, y, width, height };
+  return { x, y, width, height, panel: host === window ? undefined : host.name };
 }
 
 export function useSmartEdit(props: Props) {
@@ -67,23 +70,28 @@ export function useSmartEdit(props: Props) {
   useEffect(() => {
     if (!props.available || !window.electronAPI?.projectFiles?.smartEdit) return;
     let active = true;
+    let revision = 0;
     const refresh = (event?: Event) => {
+      const current = ++revision;
       if (event) {
         setGeneration(n => n + 1);
         setHistory([]);
       }
       setOpen(false);
       void request({ action: 'settings' }).then(res => {
-        if (active) {
-          const enabled = 'settings' in res && res.settings.enabled;
+        if (active && current === revision) {
+          const enabled = 'settings' in res && res.settings.enabled && !!res.settings.baseUrl?.trim() && !!res.settings.model?.trim();
           setEnabled(enabled);
           setOpen(enabled);
         }
-      }).catch(() => { if (active) setEnabled(false); });
+      }).catch(() => { if (active && current === revision) setEnabled(false); });
     };
     refresh();
     window.addEventListener('smart-edit-configured', refresh);
-    return () => { active = false; window.removeEventListener('smart-edit-configured', refresh); };
+    const off = window.electronAPI.on(IPC_CONFIG.CHANGED, payload => {
+      if ((payload as { smartEdit?: boolean })?.smartEdit) refresh(new Event('smart-edit-configured'));
+    });
+    return () => { active = false; off(); window.removeEventListener('smart-edit-configured', refresh); };
   }, [props.available]);
   const visible = enabled && props.available && !props.suspended;
   const show = () => {
@@ -93,7 +101,7 @@ export function useSmartEdit(props: Props) {
   };
   const field = useRef<React.ComponentRef<typeof Input.TextArea>>(null);
   const button = visible && !open && <Button size="small" type="text" aria-label="智能编辑" className="smart-trigger"
-    aria-expanded={open} title={props.office ? '智能编辑' : '智能编辑 (Ctrl+I)'} icon={<EditOutlined />} onClick={show}>
+    aria-expanded={open} title={props.office ? '智能编辑' : /Mac/.test(navigator.platform) ? '智能编辑 (⌘ I)' : '智能编辑 (Ctrl+I)'} icon={<EditOutlined />} onClick={show}>
     {activeDraft ? '继续智能编辑' : '智能编辑'}</Button>;
   const panel = enabled && props.available && <SmartEditPanel key={generation} {...props} open={open && visible}
     history={history} field={field} onDraftChange={setActiveDraft}

@@ -25,7 +25,7 @@ import { useProjectRoot } from '../hooks/useProjectRoot';
 import { App as AntApp } from 'antd';
 import { ChatArea } from './ChatArea';
 import { ChatHeader, QuickOpen, type Panel } from './ChatHeader';
-import { FileViewer } from './FileViewer';
+import { useViewerBindings } from './FileViewer';
 import { WorkspaceInspector } from './WorkspaceInspector';
 import { PaneDivider } from './PaneDivider';
 import { TerminalWorkspace, useTerminals } from './TerminalWorkspace';
@@ -35,7 +35,8 @@ import { ConfigDrawer } from './ConfigDrawer';
 import { Sidebar, type SettingsTab } from './Sidebar';
 import { SenderBox, type DraftActions } from './SenderBox';
 import { useExecutionTarget } from '../hooks/useExecutionTarget';
-import { isAbsoluteDirectory, type ExecutionTarget } from '@shared/project-ssh';
+import { IPC_CHAT } from '@shared/ipc-channels';
+import { isAbsoluteDirectory, localTarget, type ExecutionTarget } from '@shared/project-ssh';
 import { useChat } from '../hooks/useChat';
 import {
   useExecutorTaskRecords,
@@ -132,6 +133,32 @@ export function ChatShell() {
     window.electronAPI?.ssh?.selectProject?.(browsing?.ssh);
     return () => window.electronAPI?.ssh?.selectProject?.();
   }, [browsing?.id, browsing?.ssh]);
+  useEffect(() => { window.electronAPI?.viewing?.(conversationId); }, [conversationId]);
+  const historyRef = useRef(conversations);
+  historyRef.current = conversations;
+  useEffect(() => {
+    const reveal = (id: unknown) => {
+      if (typeof id !== 'string') return;
+      if (!historyRef.current.some(c => c.id === id)) {
+        messageApi.info('此对话已删除或暂时无法打开');
+        return;
+      }
+      setFilter('');
+      setDirectory(null);
+      switchConversation(id);
+    };
+    const offReveal = window.electronAPI.on(IPC_CHAT.REVEAL, reveal);
+    const offFinished = window.electronAPI.on(IPC_CHAT.FINISHED, id => {
+      const title = historyRef.current.find(c => c.id === id)?.title;
+      const close = messageApi.success(
+        <span className="task-finished">
+          {title && <span className="task-finished-title" title={title}>{title}</span>}
+          <span>任务已完成</span>
+          <button type="button" className="task-reveal" onClick={() => { close(); reveal(id); }}>查看结果</button>
+        </span>, 6);
+    });
+    return () => { offReveal(); offFinished(); };
+  }, [messageApi, setFilter, switchConversation]);
   const project = conversationId ? workspace.owner.get(conversationId) : browsing;
   const execution = useExecutionTarget(conversationId, project);
   const { target, select, draftKey } = execution;
@@ -147,11 +174,18 @@ export function ChatShell() {
   const carryDraftTo = useRef<string | null>(null);
   const currentDraft = useRef(draftKey);
   currentDraft.current = draftKey;
-  const createConversation = useCallback(async (profileId?: string, fromDraft = true) => {
+  const createConversation = useCallback(async (profileId?: string, fromDraft = true, local = false) => {
     if (currentDraft.current !== draftKey) return null;
-    return createChat(profileId, (id, stillHere) => {
-      if (filter && filter !== 'none' && !assign(id, filter)) return false;
-      const activate = stillHere && currentDraft.current === draftKey;
+    const standalone = local && (!browsing || !isAbsoluteDirectory(browsing.path));
+    return createChat(profileId, async (id, stillHere) => {
+      if (!standalone && filter && filter !== 'none' && !await assign(id, filter)) return false;
+      const activate = stillHere() && currentDraft.current === draftKey;
+      if (local) {
+        // 仅有 SSH 目录的项目没有本机工作区。保留原项目和草稿，在全部项目下打开本机对话。
+        select(localTarget, id);
+        if (standalone && activate) setFilter('');
+        return activate;
+      }
       // 从已有对话新建时按选中的项目确定环境，直发和添加附件保留草稿中的手动选择。
       if (browsing?.ssh) {
         const next = fromDraft && !conversationId && target ? target : { kind: 'ssh' as const, projectId: browsing.id, ssh: browsing.ssh };
@@ -167,7 +201,7 @@ export function ChatShell() {
       }
       return activate;
     });
-  }, [createChat, assign, filter, conversationId, browsing, target, select, draftKey]);
+  }, [createChat, assign, filter, setFilter, conversationId, browsing, target, select, draftKey]);
 
   // 当前会话错误统一提示一次。
   const shownErrorRef = useRef<string | null>(null);
@@ -659,7 +693,7 @@ const { check } = useConfigReadiness();
 
   // 新建对话入口：与无会话直发共用同一套方案决策（默认解析 → 需要时弹框 → 无任何方案打开右侧配置面板）
   const newChatPrecheckInFlightRef = useRef(false);
-  const handleNewChat = useCallback(async () => {
+  const startNewChat = useCallback(async (local: boolean) => {
     if (newChatPrecheckInFlightRef.current) {
       return; // 决策在途去重（防连击重复弹框/重复创建）
     }
@@ -669,12 +703,17 @@ const { check } = useConfigReadiness();
       if (!choice) {
         return;
       }
-      const created = await createConversation(choice.kind === 'profile' ? choice.profileId : undefined, false);
-      if (created) setDirectory(null);
+      const created = await createConversation(choice.kind === 'profile' ? choice.profileId : undefined, false, local);
+      if (created) {
+        setDirectory(null);
+        requestAnimationFrame(() => draftActions.current?.focus());
+      }
     } finally {
       newChatPrecheckInFlightRef.current = false;
     }
   }, [createConversation, resolveNewConversationProfileChoice]);
+  const handleNewChat = useCallback(() => startNewChat(false), [startNewChat]);
+  const handleLocalChat = useCallback(() => startNewChat(true), [startNewChat]);
 
   // 弹框确认：把所选方案交给发起决策的一侧（无会话直发 / 新建会话），由其按既有通道创建对话
   //   （主进程校验方案存在 → 创建绑定该方案的对话 → 写入「最近选择的配置方案 ID」）
@@ -721,7 +760,7 @@ const { check } = useConfigReadiness();
     async (id: string) => {
       if (await deleteConversation(id)) {
         draftsRef.current.delete(id);
-        forget([id]);
+        await forget([id]);
       }
     },
     [deleteConversation, forget],
@@ -732,7 +771,7 @@ const { check } = useConfigReadiness();
     async (options: ConversationCleanupOptions) => {
       try {
         const result = await cleanupConversations(options);
-        forget(result.deletedIds);
+        await forget(result.deletedIds);
         for (const id of result.deletedIds) {
           draftsRef.current.delete(id); // 清理命中的会话同步清理其草稿
         }
@@ -863,21 +902,23 @@ const { check } = useConfigReadiness();
     return () => window.removeEventListener('keydown', onKey);
   }, [toggleSidebar, openSearch, panel, recordOpen, closePanel]);
 
-  return (
-    <FileViewer onDock={switchLayout} conversationId={conversationId} projectId={project?.id} onQuote={(file, excerpt) => {
+  useViewerBindings({ onDock: switchLayout, conversationId, projectId: project?.id,
+    onQuote: (file, excerpt) => {
       const duplicate = file.uploaded && (pendingFiles.some(item =>
         item.file.name === file.name && item.uploadedFile?.storageKey !== file.target) ||
         messages.some(m => m.attachments?.some(a => a.name === file.name && a.storageKey !== file.target)));
       const source = duplicate ? file.name + ' · ' + file.target : file.name;
       draftActions.current?.append('「' + source + '」' + excerpt + '\n');
-    }}>
+    },
+  });
+  return (
     <div className="workspace" ref={stageRef}>
       <div hidden={collapsed} className="sidebar-slot">
         <Sidebar onSelectProject={selectProject} historyReady={historyReady}
           onBrowse={browseProject} onHistory={showHistory} directory={directory} access={access}
           onInsert={filter === project?.id && target?.kind === directory ? insertPath : undefined}
           activeMode={target?.kind} conversations={conversations} workspace={workspace} activeConversationId={conversationId}
-          onNewChat={handleNewChat} onSearch={openSearch} onSettings={handleGoToConfig}
+          onNewChat={handleNewChat} onLocalChat={browsing?.ssh ? handleLocalChat : undefined} onSearch={openSearch} onSettings={handleGoToConfig}
           onSwitchConversation={handleSwitchConversation} onRemoveConversation={handleRemoveConversation}
           onRename={renameConversation} onCleanupClick={openCleanup} />
       </div>
@@ -892,7 +933,7 @@ const { check } = useConfigReadiness();
           onProject={() => project && browseProject(project.id, target?.kind === 'ssh' || (!project.path && !!project.ssh))}
           isRunning={showCancel} collapsed={collapsed} panel={recordOpen ? 'tasks' : panel}
           model={conversationReadiness?.profileName || (conversationModelReady && configConfigured ? '模型方案' : '配置模型')}
-          onMenuClick={toggleSidebar} onPanel={togglePanel} onSearch={openSearch} onNewChat={handleNewChat}
+          onMenuClick={toggleSidebar} onPanel={togglePanel} onSearch={openSearch} onNewChat={handleNewChat} onLocalChat={browsing?.ssh ? handleLocalChat : undefined}
           onSettingsClick={() => handleGoToConfig('model')} />
         {!welcome && <ChatArea key={conversationId} messages={messages}
           executorTaskMessages={EXECUTOR_RECORD_PANEL_ENABLED ? executorRecords.executorTaskMessages : undefined}
@@ -920,7 +961,9 @@ const { check } = useConfigReadiness();
       {quick && <QuickOpen conversations={conversations} projects={workspace.projects}
         onSelect={id => { setFilter(''); showHistory(); handleSwitchConversation(id); }} onClose={() => setQuick(false)}
         commands={[
-          { label: '新建对话', run: handleNewChat },
+          { label: browsing?.ssh ? '远端新建对话' : '新建对话', run: handleNewChat },
+          ...(browsing?.ssh ? [{ label: '本机新建对话', run: handleLocalChat }] : []),
+          { label: '新建窗口', run: () => window.electronAPI.openWindow() },
           ...(openTerminal ? [{ label: '打开终端窗口', run: openTerminal }] : []),
           ...(project?.path ? [{ label: '浏览本机目录', run: () => browseProject(project.id, false) }] : []),
           ...(project?.ssh ? [{ label: '浏览远端目录', run: () => browseProject(project.id, true) }] : []),
@@ -980,6 +1023,5 @@ const { check } = useConfigReadiness();
       </div>
       </TerminalWorkspace>
     </div>
-    </FileViewer>
   );
 }

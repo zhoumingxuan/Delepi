@@ -14,9 +14,7 @@
  *        该项与后续模型配置一律取「会话绑定方案优先」的本次 run 快照
  *        （conversation-model-profile.resolveConversationModelConfig）
  *     3. ensureConversation 确保会话存在（指令侧已校验，此处兜底）
- *     4. setConversationRunning(true) + 推送 IPC_CONV.UPDATED（emitConversationUpdated
- *        为 ipc-handlers 模块私有不可复用；本服务经 BrowserWindow.getAllWindows()
- *        向全部未销毁窗口发送同构载荷，单窗口应用行为等价）
+ *     4. setConversationRunning(true)，由工作区注册表向各窗口推送 IPC_CONV.UPDATED
  *     5. runMainAgent（传参与 chat:send 完全一致；uploadedFiles 为空数组；
  *        assistantMessageId 不传由 runMainAgent 内部生成）
  *     6. 取消语义：catch 中 ERR_ABORTED 或 signal.aborted 一律吞错收敛
@@ -31,7 +29,7 @@
  *   执行期：ERR_WATCH_EXEC_ABORTED（含 30 分钟硬超时）/ ERR_WATCH_EXEC_FAILED
  */
 
-import { BrowserWindow } from 'electron';
+import { broadcast } from '../../ipc/workspace-windows';
 import { IPC_CONV } from '@shared/ipc-channels';
 import {
   describeConversationModelResolutionFailure,
@@ -39,7 +37,7 @@ import {
 } from '../config/conversation-model-profile';
 import { ensureConversation, setConversationRunning } from '../../db';
 import type { ConversationRecord } from '../../db/types';
-import { runMainAgent } from '../main-agent/main-agent';
+import { runTask } from '../task-server/client';
 import type { WatchCommandContext } from '../watch/watch-runtime-flag';
 import {
   abortConversationRun,
@@ -56,16 +54,8 @@ export type WatchSendMessageOutcome =
   | { ok: true; content: string; messageId: string; durationMs: number }
   | { ok: false; code: string; message: string };
 
-/** 推送会话状态变化（与 ipc-handlers.emitConversationUpdated 同构：单窗口应用等价） */
 function emitConversationUpdatedFromWatch(conversation: ConversationRecord | null): void {
-  if (!conversation) {
-    return;
-  }
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) {
-      win.webContents.send(IPC_CONV.UPDATED, { conversation });
-    }
-  }
+  if (conversation) broadcast(IPC_CONV.UPDATED, { conversation });
 }
 
 /**
@@ -128,7 +118,7 @@ export async function sendUserMessageIntoConversation(
     //    uploadedFiles 为空数组；用户消息 = message 原文，单条 role='user'，零加工；
     //    模型配置取本次 run 的快照）
     const settings = runSettings;
-    const result = await runMainAgent({
+    const result = await runTask({
       conversationId,
       userMessage: message,
       modelConfig: {

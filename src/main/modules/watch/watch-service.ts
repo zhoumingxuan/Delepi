@@ -40,7 +40,8 @@
  *   In-Reply-To 命中映射的回复邮件提取用户手写正文后注入原对话（等同在当前对话输入）
  */
 
-import { app, BrowserWindow } from 'electron';
+import { app } from 'electron';
+import { latestWorkspace } from '../../ipc/workspace-windows';
 import { Buffer } from 'node:buffer';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
@@ -1288,17 +1289,13 @@ async function executeListCommand(
 /** 推送「指令已接受 → 请切到目标会话」事件 */
 function emitCommandNavigation(payload: WatchCommandNavigationPayload): void {
   try {
-    const windows = BrowserWindow.getAllWindows();
-    for (const win of windows) {
-      if (!win.isDestroyed()) {
-        win.webContents.send(IPC_WATCH.COMMAND_NAVIGATE, payload);
-      }
-    }
+    const window = latestWorkspace();
+    window?.webContents.send(IPC_WATCH.COMMAND_NAVIGATE, payload);
     writeWatchLog(
       'INFO',
       'watch.navigate',
       `requestId=${payload.requestId} command=${payload.commandType} conversationId=${payload.conversationId} `
-        + `windows=${windows.length} 已推送会话跳转事件`,
+        + `windows=${window ? 1 : 0} 已推送会话跳转事件`,
     );
   } catch (err) {
     // 推送失败不影响指令执行（跳转是界面增强，不是执行前置条件）

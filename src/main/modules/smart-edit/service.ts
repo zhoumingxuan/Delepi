@@ -1,3 +1,4 @@
+import type { ProjectPath } from '../../../shared/project-files';
 import { safeStorage } from 'electron';
 import type { EditRequest, EditResponse, EditSettings, EditSource } from '../../../shared/smart-edit';
 import { editEfforts } from '../../../shared/smart-edit';
@@ -72,7 +73,8 @@ function configure(previous: Stored, input: EditSettings, key?: string, mcpConfi
 }
 
 export function createSmartEditService(read: () => unknown, write: (value: Stored) => void,
-  capture: (rect: Electron.Rectangle) => Promise<string | undefined>, memory?: Memory) {
+  capture: (rect: Electron.Rectangle & { panel?: string }) => Promise<string | undefined>, memory?: Memory,
+  onSaved?: (file: ProjectPath) => void) {
   const sessions = new Map<string, Session>();
   void cleanAbandonedDrafts().catch(() => {});
   let stored: Stored | undefined;
@@ -124,6 +126,7 @@ export function createSmartEditService(read: () => unknown, write: (value: Store
         if (source.kind !== 'text') {
           fallback = '无法保存文件，请检查文件是否被占用以及目录权限';
           await officeFile(source, controller.signal, existing.agent.draft.serialize!());
+          onSaved?.(source.file);
         }
         const draft = existing.agent.draft.result();
         cancel(id);
@@ -186,5 +189,5 @@ export function createSmartEditService(read: () => unknown, write: (value: Store
       return { error: fallback + (status ? '（HTTP ' + status + '）' : '') };
     }
   }
-  return { handle, close };
+  return { handle, close, resetSettings() { stored = undefined; close(); } };
 }

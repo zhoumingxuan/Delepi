@@ -3,7 +3,7 @@ import { posix } from 'node:path';
 import { promisify } from 'node:util';
 import type { ChangeList, ProjectChange } from '../../../shared/project-files';
 import { projectSsh, type ProjectSsh } from '../../../shared/project-ssh';
-import { remotePath, withProjectSftp } from '../ssh/client';
+import { canonicalProjectRoot, withProjectSftp } from '../ssh/client';
 import { readSnapshot } from '../ssh/project-file';
 import { ProjectFileError, textLimit } from './common';
 import type { Store } from './version-store';
@@ -23,7 +23,7 @@ export async function remoteChanges(store: Store, target: ProjectSsh): Promise<O
   return withProjectSftp(ssh, async sftp => {
     const canonical = promisify(sftp.realpath.bind(sftp));
     const list = promisify(sftp.readdir.bind(sftp));
-    const root = await canonical(remotePath(await canonical('.'), ssh.directory));
+    const root = await canonicalProjectRoot(sftp, ssh.directory);
     const files: ProjectChange[] = [];
     const queue = [''];
     const skip = new Set(['.git', 'node_modules', '__pycache__', '.venv', '.cache']);

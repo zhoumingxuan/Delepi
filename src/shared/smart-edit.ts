@@ -25,7 +25,7 @@ export type EditRequest =
   | { action: 'testMcp'; mcpConfig: string }
   | { action: 'start'; id: string; source: EditSource; instruction: string; origin?: EditOrigin }
   | { action: 'reply'; id: string; instruction: string; approvePython?: boolean; approveMcp?: boolean }
-  | { action: 'screen'; id: string; rect?: { x: number; y: number; width: number; height: number } }
+  | { action: 'screen'; id: string; rect?: { panel?: string; x: number; y: number; width: number; height: number } }
   | { action: 'apply' | 'cancel'; id: string };
 
 export type OfficeChange = { label: string; before: string; after: string };

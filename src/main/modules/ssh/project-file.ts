@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 import { promisify } from 'node:util';
 import type { SFTPWrapper } from 'ssh2';
-import { digest, ProjectFileError, requireVersion, textLimit } from '../project-files/common';
+import { commitFile, digest, ProjectFileError, requireVersion, textLimit } from '../project-files/common';
 
 export async function readSnapshot(sftp: SFTPWrapper, path: string, limit: number) {
   const stat = await promisify(sftp.lstat.bind(sftp))(path);
@@ -36,18 +36,20 @@ export async function replaceSnapshot(
     } finally {
       await promisify(sftp.close.bind(sftp))(handle);
     }
-    const current = await readSnapshot(sftp, path, limit);
-    requireVersion(current, original.version);
-    if (current.stat.mode !== mode || current.stat.uid !== uid || current.stat.gid !== gid) {
-      throw new ProjectFileError('文件属性已变化，未覆盖原件');
-    }
-    try {
-      await promisify(sftp.ext_openssh_rename.bind(sftp))(tmp, path);
-    } catch (error) {
-      if (!(error instanceof Error) || error.message !== 'Server does not support this extended request') throw error;
-      await promisify(sftp.rename.bind(sftp))(tmp, path);
-    }
-    return { version: digest(bytes) };
+    return await commitFile('ssh:' + path, async () => {
+      const current = await readSnapshot(sftp, path, limit);
+      requireVersion(current, original.version);
+      if (current.stat.mode !== mode || current.stat.uid !== uid || current.stat.gid !== gid) {
+        throw new ProjectFileError('文件属性已变化，未覆盖原件');
+      }
+      try {
+        await promisify(sftp.ext_openssh_rename.bind(sftp))(tmp, path);
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== 'Server does not support this extended request') throw error;
+        await promisify(sftp.rename.bind(sftp))(tmp, path);
+      }
+      return { version: digest(bytes) };
+    });
   } catch (error) {
     await promisify(sftp.unlink.bind(sftp))(tmp).catch(() => {});
     throw error;

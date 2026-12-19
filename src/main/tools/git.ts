@@ -1,3 +1,4 @@
+import { desktop } from '../modules/task-server/desktop';
 import { dialog } from 'electron';
 import { openStore, type ProjectRoot } from '../modules/project-files/version-store';
 import { changes, versions } from '../modules/project-files/versions';
@@ -37,11 +38,12 @@ async function confirmCommit(target: ProjectRoot, relative: string, message: str
   if (!view.changed) throw new ProjectFileError('没有可提交的更改');
   const root = typeof target === 'string' ? target : target.username + '@' + target.host + ':' + target.port + ' ' + target.directory;
   signal?.throwIfAborted();
-  const answer = await dialog.showMessageBox({
+  const options: Electron.MessageBoxOptions = {
     type: 'question', title: '确认 Git 提交', message: '提交这一个文件的更改？',
     detail: [root, relative, message, typeof target === 'string' ? '' : '提交到本机版本库', view.patch?.slice(0, 800)].filter(Boolean).join('\n'),
     buttons: ['取消', '确认提交'], cancelId: 0, defaultId: 0, noLink: true,
-  });
+  };
+  const answer = await (desktop ? desktop.call('confirmGit', options) : dialog.showMessageBox(options));
   if (answer.response !== 1 || signal?.aborted) throw new ProjectFileError('已取消提交');
   const result = await versions({ action: 'save', target, relative, message, last: view.last, version: view.version });
   if (!result || 'error' in result) throw new ProjectFileError(result?.error ?? '提交失败');

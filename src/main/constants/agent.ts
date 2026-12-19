@@ -5,7 +5,7 @@
 
 import path from 'node:path';
 
-import { app } from 'electron';
+import { app } from '../modules/task-server/desktop';
 
 import { ROLES_DIR_NAME } from './paths';
 

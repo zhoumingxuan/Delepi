@@ -6,6 +6,9 @@
 
 // --- 聊天相关 IPC 通道 ---
 export const IPC_CHAT = {
+  VIEWING: 'chat:viewing',
+  FINISHED: 'chat:finished',
+  REVEAL: 'chat:reveal',
   /** 发送消息并启动流式对话 */
   SEND: 'chat:send',
   /** 中止当前对话 */
@@ -54,6 +57,7 @@ export const IPC_CHAT = {
 
 // --- 配置相关 IPC 通道 ---
 export const IPC_CONFIG = {
+  CHANGED: 'config:changed',
   /** 获取配置 */
   GET: 'config:get',
   /** 保存配置 */
@@ -82,6 +86,7 @@ export const IPC_CONFIG = {
 
 // --- 对话管理 IPC 通道 ---
 export const IPC_CONV = {
+  REMOVED: 'conv:removed',
   /** 获取对话列表 */
   LIST: 'conv:list',
   /** 创建对话 */
@@ -204,6 +209,7 @@ export const IPC_SSH = {
 } as const;
 
 export const IPC_PROJECT_FILES = {
+  CHANGED: 'project-files:changed',
   SMART_EDIT: 'project-files:smart-edit',
   REFRESH_REMOTE: 'project-files:refresh-remote',
   CHECK_ROOT: 'project-files:check-root',
@@ -305,6 +311,10 @@ export const IPC_LOG = {
 
 // --- 对话框 IPC 通道 ---
 export const IPC_DIALOG = {
+  NEW_WINDOW: 'dialog:new-window',
+  SHOW_WORKSPACE: 'dialog:show-workspace',
+  EDITOR_READY: 'dialog:editor-ready',
+  OPEN_EDITOR: 'dialog:open-editor',
   /** 打开文件选择对话框（渲染→主，invoke） */
   SHOW_OPEN: 'dialog:show-open',
 } as const;

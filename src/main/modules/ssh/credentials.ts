@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { app, safeStorage } from 'electron';
+import { app, desktop } from '../task-server/desktop';
+import { safeStorage } from 'electron';
 import { utils } from 'ssh2';
 import { sshStatus, sshTarget, type SshCredentials, type SshStatus, type SshTarget } from '../../../shared/project-ssh';
 
@@ -55,6 +56,7 @@ export async function forgetCredentials(input: unknown) {
 
 export async function loginCredentials(target: SshTarget, draft?: unknown) {
   if (draft !== undefined) return validate(draft);
+  if (desktop) return desktop.call('credentials', target);
   try {
     if (target.authId && await available()) {
       const data = await readFile(path.join(directory(), target.authId));

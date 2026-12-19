@@ -6,7 +6,7 @@
 import { access, mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { app } from 'electron';
+import { app } from '../task-server/desktop';
 
 import type { CustomSkillTag, SkillOwner } from '@shared/types/config';
 import { configManager } from '../config/config-manager';

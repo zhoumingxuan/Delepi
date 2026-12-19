@@ -35,3 +35,13 @@ export async function fileOperation<T>(fallback: string, run: () => Promise<T>) 
     return { error: error instanceof ProjectFileError ? error.message : fallback };
   }
 }
+
+// 只串行化同一路径的最终版本核验与替换。生成草稿、写临时文件和不同文件的保存仍可并行。
+const commits = new Map<string, Promise<unknown>>();
+export async function commitFile<T>(key: string, commit: () => Promise<T>): Promise<T> {
+  const previous = commits.get(key);
+  const next = (previous ?? Promise.resolve()).then(commit, commit);
+  commits.set(key, next);
+  try { return await next; }
+  finally { if (commits.get(key) === next) commits.delete(key); }
+}

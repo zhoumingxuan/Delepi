@@ -6,6 +6,10 @@
 
 /** 通过 contextBridge 暴露给渲染进程的 API */
 export interface ElectronAPI {
+  openWindow: () => void;
+  editorReady: () => void;
+  showWorkspace: () => void;
+  viewing: (id: string | null) => void;
   screenLock: import('@shared/screen-lock').ScreenLockApi;
   roles: import('@shared/role-tools').RoleApi;
   chat: {

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { formatPatch, structuredPatch } from 'diff';
 import type { ProjectFiles, VersionRequest, VersionSource, VersionView, ProjectChange } from '../../../shared/project-files';
 import { readSnapshot } from '../ssh/project-file';
-import { remotePath, withProjectSftp } from '../ssh/client';
+import { canonicalProjectRoot, withProjectSftp } from '../ssh/client';
 import { projectSsh } from '../../../shared/project-ssh';
 import { digest, fileOperation, ProjectFileError, textLimit, validateRelative } from './common';
 import { readLocal } from './local';
@@ -19,7 +19,7 @@ export async function currentFile({ target, relative }: VersionSource) {
     if (!ssh) throw new ProjectFileError('远端项目目录无效');
     return withProjectSftp(ssh, async sftp => {
       const canonical = promisify(sftp.realpath.bind(sftp));
-      const root = await canonical(remotePath(await canonical('.'), ssh.directory));
+      const root = await canonicalProjectRoot(sftp, ssh.directory);
       const file = path.posix.join(root, relative);
       try {
         if (await canonical(file) !== file) throw new ProjectFileError('文件位置已变化，请刷新目录');

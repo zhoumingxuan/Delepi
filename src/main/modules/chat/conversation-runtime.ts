@@ -18,6 +18,14 @@ import { ERR_ABORTED } from '../../constants';
  */
 const conversationRunMap = new Map<string, AbortController>();
 
+export function activeConversationCount() {
+  return conversationRunMap.size;
+}
+
+export function isConversationRunning(id: string) {
+  return conversationRunMap.has(id);
+}
+
 /**
  * 开始对话运行
  * 并发保护：若同一对话已在运行中则返回 null

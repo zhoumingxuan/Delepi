@@ -4,7 +4,7 @@ import { lstat, open, readdir, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { DirectoryListing } from '../../../shared/project-files';
-import { compareEntries, digest, ProjectFileError, requireVersion, textLimit } from './common';
+import { commitFile, compareEntries, digest, ProjectFileError, requireVersion, textLimit } from './common';
 
 function absolute(input: unknown) {
   if (typeof input !== 'string') throw new ProjectFileError('文件路径无效');
@@ -61,12 +61,14 @@ export async function replaceLocal(original: Awaited<ReturnType<typeof readLocal
     } finally {
       await handle.close();
     }
-    const current = await readLocal(file, limit);
-    requireVersion(current, version);
-    if (current.stat.ino !== stat.ino || current.stat.mode !== stat.mode ||
-        current.stat.uid !== stat.uid || current.stat.gid !== stat.gid) throw new ProjectFileError('文件属性已变化，未覆盖原件');
-    await rename(tmp, file);
-    return { version: digest(bytes) };
+    return await commitFile(process.platform === 'win32' ? file.toLowerCase() : file, async () => {
+      const current = await readLocal(file, limit);
+      requireVersion(current, version);
+      if (current.stat.ino !== stat.ino || current.stat.mode !== stat.mode ||
+          current.stat.uid !== stat.uid || current.stat.gid !== stat.gid) throw new ProjectFileError('文件属性已变化，未覆盖原件');
+      await rename(tmp, file);
+      return { version: digest(bytes) };
+    });
   } catch (error) {
     await unlink(tmp).catch(() => {});
     throw error;

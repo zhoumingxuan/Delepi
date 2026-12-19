@@ -950,3 +950,12 @@ export function clearExecutorTaskRecords(conversationId: string): void {
   // 任务级停止注册表同步清理（同键空间；防 Map 泄漏）
   taskStopControllers.delete(conversationId);
 }
+
+// 新窗口只获取任务索引。事件明细仍由活动会话按 sinceSeq 拉取。
+export function taskSignals(conversationId: string) {
+  const sessions = taskRecordSessions.get(conversationId);
+  return sessions ? Array.from(sessions.values(), session => ({
+    conversationId, delegateCallId: session.delegateCallId, taskId: session.taskId,
+    latestSeq: session.latestSeq, status: session.status, updatedAt: session.finishedAt ?? session.createdAt,
+  })) : [];
+}

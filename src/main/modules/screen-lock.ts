@@ -1,4 +1,4 @@
-import { app, ipcMain, type BrowserWindow } from 'electron';
+import { app, type BrowserWindow } from 'electron';
 import { pbkdf2, randomBytes, timingSafeEqual } from 'node:crypto';
 import { constants, copyFileSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -64,17 +64,28 @@ export function createScreenLock(directory: string, credential: string) {
   return { request, lock };
 }
 
+let sharedScreen: ReturnType<typeof createScreenLock> | undefined;
+const listeners = new Set<(state: { locked: boolean; enabled: boolean }) => void>();
+
 export function registerScreenLock(window: BrowserWindow, onLock: (locked: boolean) => void) {
-  const screen = createScreenLock(
+  const screen = sharedScreen ??= createScreenLock(
     app.isPackaged ? path.dirname(app.getPath('exe')) : process.cwd(),
     path.join(app.getPath('userData'), app.isPackaged ? 'screen-lock' : 'screen-lock-dev'),
   );
   const contents = window.webContents;
-  ipcMain.removeHandler(screenLockChannel);
-  ipcMain.handle(screenLockChannel, async (event, input: LockRequest) => {
+  const notify = (state: { locked: boolean; enabled: boolean }) => {
+    if (contents.isDestroyed()) return;
+    onLock(state.locked);
+    contents.send(screenLockChanged, state);
+  };
+  listeners.add(notify);
+  contents.ipc.handle(screenLockChannel, async (event, input: LockRequest) => {
     if (event.senderFrame !== contents.mainFrame) throw Error('无法操作锁屏');
     const state = await screen.request(input);
-    if (!('error' in state)) onLock(state.locked);
+    if (!('error' in state)) {
+      if (input.action === 'status') onLock(state.locked);
+      else for (const listener of listeners) listener(state);
+    }
     return state;
   });
   contents.on('before-input-event', (event, input) => {
@@ -84,11 +95,10 @@ export function registerScreenLock(window: BrowserWindow, onLock: (locked: boole
       const state = screen.lock();
       if (!state) return;
       event.preventDefault();
-      onLock(true);
-      contents.send(screenLockChanged, state);
+      for (const listener of listeners) listener(state);
     } catch {
       contents.send(screenLockChanged, { error: '锁屏失败，请检查程序目录的写入权限' });
     }
   });
-  contents.once('destroyed', () => ipcMain.removeHandler(screenLockChannel));
+  contents.once('destroyed', () => listeners.delete(notify));
 }

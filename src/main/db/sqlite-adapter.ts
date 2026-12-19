@@ -13,7 +13,7 @@ import Database from 'better-sqlite3';
 import { migrateModelProfiles } from './model-profiles';
 import fs from 'fs';
 import path from 'path';
-import { app } from 'electron';
+import { app } from '../modules/task-server/desktop';
 import {
   DB_FILE_NAME,
   DATA_DIR_NAME,
@@ -601,6 +601,13 @@ export function getDb(): Database.Database {
   }
 
   const dbPath = resolveDbPath();
+
+  // 结构初始化和迁移只在主进程启动时执行，任务服务只连接已就绪的库。
+  if (process.type === 'utility') {
+    dbInstance = new Database(dbPath, { fileMustExist: true });
+    dbInstance.pragma('foreign_keys = ON');
+    return dbInstance;
+  }
 
   // 确保数据目录存在
   const dataDir = path.dirname(dbPath);

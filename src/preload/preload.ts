@@ -27,6 +27,10 @@ import type {
 } from '@shared/types/memory';
 
 const electronAPI = {
+  openWindow: () => ipcRenderer.send(IPC_DIALOG.NEW_WINDOW),
+  showWorkspace: () => ipcRenderer.send(IPC_DIALOG.SHOW_WORKSPACE),
+  editorReady: () => ipcRenderer.send(IPC_DIALOG.EDITOR_READY),
+  viewing: (id: string | null) => ipcRenderer.send(IPC_CHAT.VIEWING, id),
   screenLock: {
     request: input => ipcRenderer.invoke(screenLockChannel, input),
     onChange: listener => {

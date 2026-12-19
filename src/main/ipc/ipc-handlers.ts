@@ -7,15 +7,15 @@
  * ExecutorAgent 事件 → EventBus → IPC（executor 三通道）→ 前端
  */
 
+import { broadcast } from './workspace-windows';
 import { app, ipcMain, BrowserWindow, dialog, shell } from 'electron';
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { mkdirSync, appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { IPC_CHAT, IPC_CONFIG, IPC_CONV, IPC_EXECUTOR, IPC_FILE, IPC_SSH, IPC_PROJECT_FILES, IPC_PYTHON, IPC_DIALOG, IPC_SKILLS, IPC_TEAM, IPC_MEMORY, IPC_LOG, IPC_WATCH, IPC_UPDATE } from '@shared/ipc-channels';
+import { IPC_CHAT, IPC_CONFIG, IPC_CONV, IPC_EXECUTOR, IPC_FILE, IPC_PROJECT_FILES, IPC_PYTHON, IPC_DIALOG, IPC_SKILLS, IPC_TEAM, IPC_MEMORY, IPC_LOG, IPC_WATCH, IPC_UPDATE } from '@shared/ipc-channels';
 import { GET_LAST_ACTIVE_CONVERSATION } from '@shared/last-active-conversation';
-import { registerScreenLock } from '../modules/screen-lock';
-import { registerWorkspacePanels } from './workspace-panels';
+
 import type {
   ChatSendFileInput,
   ChatSendParams,
@@ -47,16 +47,9 @@ import type {
   UpdateInstallParams,
 } from '@shared/types/update';
 import { eventBus } from '../modules/event-bus/event-bus';
-import { getRunningAssistantMessage } from '../modules/main-agent/running-assistant-message-map';
-import {
-  queryExecutorTaskRecord,
-  clearExecutorTaskRecords,
-  stopExecutorTask,
-  sendTaskUserMessage,
-  countRunningExecutorTasks,
-} from '../modules/executor-agent/executor-task-record-store';
+import { runTask, tasks } from '../modules/task-server/client';
+import { notifyTaskFinished } from './task-notifications';
 import { EXECUTOR_RECORD_SIGNAL_EVENT } from '../constants/events';
-import { runMainAgent, abortTitleGeneration } from '../modules/main-agent/main-agent';
 import { refreshMainTools } from '../modules/main-agent/prompt';
 import {
   deleteBuiltinOverride,
@@ -92,20 +85,6 @@ import {
 } from '../modules/config/conversation-model-profile';
 import { pythonManager, type SystemPythonInfo } from '../modules/python';
 import { snapshotTarget } from '../../shared/project-ssh';
-import { saveCredentials, forgetCredentials } from '../modules/ssh/credentials';
-import { checkProjectSsh, selectProjectSsh } from '../modules/ssh/client';
-import { refreshRemote } from '../modules/ssh/directory';
-import { list, readText, saveText } from '../modules/project-files/text';
-import { changes, versions } from '../modules/project-files/versions';
-import { projectGit } from '../modules/project-files/git';
-import { modify } from '../modules/project-files/tree';
-import { saveAs } from '../modules/project-files/save-as';
-import { checkRoot } from '../modules/project-files/root';
-import { officeCopies, preview } from '../modules/project-files/office';
-import { createSmartEditService } from '../modules/smart-edit/service';
-import { toMemoryDisplayItem, executeMemoryTool } from '../tools/memory-tools';
-import { buildMainMemoryRecordTool, buildMainMemoryQueryTool, buildMainMemoryDeleteTool } from '../modules/main-agent/memory-tools';
-
 import {
   getWatchStatus,
   setWatchRuntimeStateChangeNotifier,
@@ -126,9 +105,6 @@ import {
   listConversations,
   listRendererMessages,
   listSettings,
-  readSmartEditSettings,
-  ACTIVE_MEMORY_LIMIT,
-  listActiveMemories,
   renameConversationTitle,
   saveSetting,
   setConversationRunning,
@@ -211,6 +187,7 @@ import {
 } from '../utils/uploads';
 import {
   beginConversationRun,
+  isConversationRunning,
   finishConversationRun,
   abortConversationRun,
 } from '../modules/chat/conversation-runtime';
@@ -231,14 +208,13 @@ import {
 let lastActiveConversationId: string | null = null;
 
 function emitConversationUpdated(
-  mainWindow: BrowserWindow,
   conversation: ConversationListItem | null | undefined,
 ): void {
-  if (!conversation || mainWindow.isDestroyed()) {
+  if (!conversation) {
     return;
   }
 
-  mainWindow.webContents.send(IPC_CONV.UPDATED, { conversation });
+  broadcast(IPC_CONV.UPDATED, { conversation });
 }
 
 function resolveLocalOpenPath(target: unknown): string {
@@ -420,8 +396,7 @@ let eventBusCleanups: (() => void)[] = [];
 /** 自动更新 IPC 注册的清理函数（mac activate 二次注册时先精确清理上一轮订阅） */
 let updateIpcDispose: (() => void) | null = null;
 
-export function registerIpcHandlers(mainWindow: BrowserWindow): void {
-  registerScreenLock(mainWindow, registerWorkspacePanels(mainWindow));
+export function registerIpcHandlers(openResult: (id: string) => void): void {
 // 精确清理上次注册的 EventBus 监听器
   for (const cleanup of eventBusCleanups) {
     cleanup();
@@ -453,11 +428,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     const messageId = uuidv4();
     let stopWatchingTasks: (() => void) | undefined;
     let taskEnded = false;
-    const notifyProject = () => {
-      if (mainWindow.isDestroyed()) return;
-      try { mainWindow.webContents.send(IPC_PROJECT_FILES.TASK_ENDED, executionTarget); }
-      catch { /* 窗口已关闭，不影响任务收尾 */ }
-    };
+    const notifyProject = () => broadcast(IPC_PROJECT_FILES.TASK_ENDED, executionTarget);
 
     // AbortController 已由 beginConversationRun 创建
 
@@ -492,10 +463,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
       const uploadedFiles = await persistUploadedFiles(conversationId, params.files);
 
       // 更新对话状态为运行中
-      emitConversationUpdated(
-        mainWindow,
-        setConversationRunning(conversationId, true),
-      );
+      emitConversationUpdated(setConversationRunning(conversationId, true));
 
       // 使用发送时的项目快照，切换会话或环境不改变刷新目标。
       if (executionTarget.projectId) {
@@ -506,7 +474,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
         });
       }
       // 启动主智能体
-      const result = await runMainAgent({
+      const result = await runTask({
         executionTarget,
         conversationId,
         userMessage: params.message,
@@ -580,10 +548,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
       //   false = 条目已被替换/释放（本 run 已无闸门所有权），此时不得触碰
       //   is_running 与列表态（旧 run 退出不得踩踏新 run 的控制器与状态）。
       if (finishConversationRun(conversationId, abortController)) {
-        emitConversationUpdated(
-          mainWindow,
-          setConversationRunning(conversationId, false),
-        );
+        emitConversationUpdated(setConversationRunning(conversationId, false));
       }
     }
   });
@@ -604,10 +569,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
       abortConversationRun(conversationId);
     }
     finally {
-      emitConversationUpdated(
-        mainWindow,
-        setConversationRunning(conversationId, false),
-      );
+      emitConversationUpdated(setConversationRunning(conversationId, false));
       eventBus.emit(MAIN_AGENT_ABORTED_EVENT, { conversationId });
     }
   });
@@ -618,160 +580,70 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
 
   // main-agent:chunk → IPC chat:chunk
   eventBusCleanups.push(eventBus.on(MAIN_AGENT_CHUNK_EVENT, (payload) => {
-    if (mainWindow.isDestroyed()) {
-      return;
-    }
-    try {
-      mainWindow.webContents.send(IPC_CHAT.CHUNK, payload);
-    } catch {
-      // renderer frame 已销毁时 send 会抛错，静默吞掉
-    }
+    broadcast(IPC_CHAT.CHUNK, payload);
   }));
 
   // main-agent:thinking → IPC chat:thinking
   eventBusCleanups.push(eventBus.on(MAIN_AGENT_THINKING_EVENT, (payload) => {
-    if (mainWindow.isDestroyed()) {
-      return;
-    }
-    try {
-      mainWindow.webContents.send(IPC_CHAT.THINKING, payload);
-    } catch {
-      // renderer frame 已销毁时 send 会抛错，静默吞掉
-    }
+    broadcast(IPC_CHAT.THINKING, payload);
   }));
 
   // main-agent:tool-call → IPC chat:tool-call
   eventBusCleanups.push(eventBus.on(MAIN_AGENT_TOOL_CALL_EVENT, (payload) => {
-    if (mainWindow.isDestroyed()) {
-      return;
-    }
-    try {
-      mainWindow.webContents.send(IPC_CHAT.TOOL_CALL, payload);
-    } catch {
-      // renderer frame 已销毁时 send 会抛错，静默吞掉
-    }
+    broadcast(IPC_CHAT.TOOL_CALL, payload);
   }));
 
   // main-agent:tool-result → IPC chat:tool-result
   eventBusCleanups.push(eventBus.on(MAIN_AGENT_TOOL_RESULT_EVENT, (payload) => {
-    if (mainWindow.isDestroyed()) {
-      return;
-    }
-    try {
-      mainWindow.webContents.send(IPC_CHAT.TOOL_RESULT, payload);
-    } catch {
-      // renderer frame 已销毁时 send 会抛错，静默吞掉
-    }
+    broadcast(IPC_CHAT.TOOL_RESULT, payload);
   }));
 
   // main-agent:done → IPC chat:done
   eventBusCleanups.push(eventBus.on(MAIN_AGENT_DONE_EVENT, (payload) => {
-    if (mainWindow.isDestroyed()) {
-      return;
-    }
-    try {
-      mainWindow.webContents.send(IPC_CHAT.DONE, payload);
-    } catch {
-      // renderer frame 已销毁时 send 会抛错，静默吞掉
-    }
+    broadcast(IPC_CHAT.DONE, payload);
+    notifyTaskFinished(payload.conversationId, openResult);
   }));
 
   // main-agent:title → IPC chat:title（首轮标题生成完成后推送）
   eventBusCleanups.push(eventBus.on(MAIN_AGENT_TITLE_EVENT, (payload) => {
-    if (mainWindow.isDestroyed()) {
-      return;
-    }
-    try {
-      mainWindow.webContents.send(IPC_CHAT.TITLE, payload);
-    } catch {
-      // renderer frame 已销毁时 send 会抛错，静默吞掉
-    }
+    broadcast(IPC_CHAT.TITLE, payload);
   }));
 
   // main-agent:error → IPC chat:error
   eventBusCleanups.push(eventBus.on(MAIN_AGENT_ERROR_EVENT, (payload) => {
-    if (mainWindow.isDestroyed()) {
-      return;
-    }
-    try {
-      mainWindow.webContents.send(IPC_CHAT.ERROR, payload);
-    } catch {
-      // renderer frame 已销毁时 send 会抛错，静默吞掉
-    }
+    broadcast(IPC_CHAT.ERROR, payload);
   }));
 
   // main-agent:aborted → IPC chat:aborted
   // 前端 useChat 的 unsubAborted 监听器负责归一化 abort 状态
   eventBusCleanups.push(eventBus.on(MAIN_AGENT_ABORTED_EVENT, (payload) => {
-    if (mainWindow.isDestroyed()) {
-      return;
-    }
-    try {
-      mainWindow.webContents.send(IPC_CHAT.ABORTED, payload);
-    } catch {
-      // renderer frame 已销毁时 send 会抛错，静默吞掉
-    }
+    broadcast(IPC_CHAT.ABORTED, payload);
   }));
 
   // 历史消息附件回显：user.message.created → IPC chat:user-message-created
   //   main-agent.ts 在 insertMessage(user) 后 emit,前端 useChat 收到后替换本地乐观 user 消息
   //   payload 含 conversationId + message{id, role, content, attachments, createdAt}
   eventBusCleanups.push(eventBus.on(USER_MESSAGE_CREATED_EVENT, (payload) => {
-    if (mainWindow.isDestroyed()) {
-      return;
-    }
-    try {
-      mainWindow.webContents.send(IPC_CHAT.USER_MESSAGE_CREATED, payload);
-    } catch {
-      // renderer frame 已销毁时 send 会抛错，静默吞掉
-    }
+    broadcast(IPC_CHAT.USER_MESSAGE_CREATED, payload);
   }));
 
   eventBusCleanups.push(eventBus.on(ASSISTANT_MESSAGE_STARTED_EVENT, (payload) => {
-    if (mainWindow.isDestroyed()) {
-      return;
-    }
-    try {
-      mainWindow.webContents.send(IPC_CHAT.ASSISTANT_STARTED, payload);
-    } catch {
-      // renderer frame 已销毁时 send 会抛错，静默吞掉
-    }
+    broadcast(IPC_CHAT.ASSISTANT_STARTED, payload);
   }));
 
   eventBusCleanups.push(eventBus.on(ASSISTANT_MESSAGE_DONE_EVENT, (payload) => {
-    if (mainWindow.isDestroyed()) {
-      return;
-    }
-    try {
-      mainWindow.webContents.send(IPC_CHAT.ASSISTANT_DONE, payload);
-    } catch {
-      // renderer frame 已销毁时 send 会抛错，静默吞掉
-    }
+    broadcast(IPC_CHAT.ASSISTANT_DONE, payload);
   }));
 
   eventBusCleanups.push(eventBus.on(TOOL_MESSAGE_CREATED_EVENT, (payload) => {
-    if (mainWindow.isDestroyed()) {
-      return;
-    }
-    try {
-      mainWindow.webContents.send(IPC_CHAT.TOOL_MESSAGE_CREATED, payload);
-    } catch {
-      // renderer frame 已销毁时 send 会抛错，静默吞掉
-    }
+    broadcast(IPC_CHAT.TOOL_MESSAGE_CREATED, payload);
   }));
 
 // tool.batch.completed → IPC tool.batch.completed
   //   main-agent.ts 批次收口块在全中止判定之前 emit（含全中止批次），
   //   前端 useChat 按 isError 收口 running 快照
   eventBusCleanups.push(eventBus.on(TOOL_BATCH_COMPLETED_EVENT, (payload) => {
-    if (mainWindow.isDestroyed()) {
-      return;
-    }
-    try {
-      mainWindow.webContents.send(IPC_CHAT.TOOL_BATCH_COMPLETED, payload);
-    } catch {
-      // renderer frame 已销毁时 send 会抛错，静默吞掉
-    }
+    broadcast(IPC_CHAT.TOOL_BATCH_COMPLETED, payload);
   }));
 
   // executor:record-signal 白名单转发（主→渲染，极小信号）；
@@ -780,19 +652,21 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     if (!data?.conversationId) {
       return;
     }
-    if (mainWindow.isDestroyed()) {
-      return;
-    }
-    try {
-      mainWindow.webContents.send(IPC_EXECUTOR.RECORD_SIGNAL, data);
-    } catch {
-      // renderer frame 已销毁时 send 会抛错，静默吞掉
-    }
+    broadcast(IPC_EXECUTOR.RECORD_SIGNAL, data);
   }));
 
   // ================================================================
   // 配置处理器
   // ================================================================
+
+  function configMutation<T, R>(channel: string, handler: (event: Electron.IpcMainInvokeEvent, params: T) => Promise<R>) {
+    ipcMain.handle(channel, async (event, params: T) => {
+      const result = await handler(event, params);
+      tasks.configure();
+      broadcast(IPC_CONFIG.CHANGED, {}, event.sender);
+      return result;
+    });
+  }
 
   ipcMain.handle(IPC_CONFIG.GET, async (): Promise<ConfigGetResult> => {
     const settings = { ...configManager.getSettings() };
@@ -819,7 +693,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     profileId?: string;
   };
 
-  ipcMain.handle(IPC_CONFIG.SAVE, async (_event, params: ConfigSaveParamsWithContext): Promise<void> => {
+  configMutation(IPC_CONFIG.SAVE, async (_event, params: ConfigSaveParamsWithContext): Promise<void> => {
     // 【值守开关守卫】watchEnabled 唯一语义=用户意图，仅允许 watch:start（自检通过）/
     // watch:stop 两个用户动作服务侧出口写回；运行态回落（自检失败/轮询故障）只复位 runtimeStatus
     // 不写本键。config:save 直写该键会造成"意图与运行态不一致"的绕过态，一律拒绝。
@@ -898,6 +772,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     configManager.reload();
 // reload 可能恢复/变更 customSkillTags，同步刷新主智能体 query_skill enum
     refreshMainTools();
+    tasks.configure();
   });
 
   // ================================================================
@@ -984,7 +859,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     },
   );
 
-  ipcMain.handle(IPC_CONFIG.PROFILES_SAVE, async (_event, params: ProfileSaveParams): Promise<ProfileMutationResult> => {
+  configMutation(IPC_CONFIG.PROFILES_SAVE, async (_event, params: ProfileSaveParams): Promise<ProfileMutationResult> => {
     const name = typeof params?.name === 'string' ? params.name.trim() : '';
     if (!name) {
       throw new Error('档案名称不能为空');
@@ -1056,7 +931,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     return { profiles, activeProfileId: settings.activeProfileId };
   });
 
-  ipcMain.handle(IPC_CONFIG.PROFILES_DELETE, async (_event, params: ProfileDeleteParams): Promise<ProfileMutationResult> => {
+  configMutation(IPC_CONFIG.PROFILES_DELETE, async (_event, params: ProfileDeleteParams): Promise<ProfileMutationResult> => {
     const settings = configManager.getSettings();
     const profiles = settings.modelProfiles.filter((item) => item.id !== params.id);
     // 删除即删除：不转移激活态、不补选第一个方案、不把其他方案的槽位值写进全局运行时（零兜底）。
@@ -1080,7 +955,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     return { profiles, activeProfileId };
   });
 
-  ipcMain.handle(IPC_CONFIG.PROFILES_SWITCH, async (_event, params: ProfileSwitchParams): Promise<ProfileSwitchResult> => {
+  configMutation(IPC_CONFIG.PROFILES_SWITCH, async (_event, params: ProfileSwitchParams): Promise<ProfileSwitchResult> => {
     const settings = configManager.getSettings();
     const profile = settings.modelProfiles.find((item) => item.id === params.id);
     if (!profile) {
@@ -1206,7 +1081,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     if (!profile) {
       return { ok: false, error: '方案不存在或已被删除' };
     }
-    const win = mainWindow;
+    const win = BrowserWindow.fromWebContents(_event.sender);
     if (!win || win.isDestroyed()) {
       return { ok: false, error: '窗口不可用，无法导出' };
     }
@@ -1236,7 +1111,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     }
   });
 
-  ipcMain.handle(IPC_CONFIG.PROFILES_IMPORT, async (_event, params: ProfileImportParams): Promise<ProfileImportResult> => {
+  configMutation(IPC_CONFIG.PROFILES_IMPORT, async (_event, params: ProfileImportParams): Promise<ProfileImportResult> => {
     let rawText = '';
     try {
       rawText = await readFile(params?.filePath, 'utf-8');
@@ -1486,6 +1361,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     configManager.setSetting('customSkillTags', next);
     // enum 运行时刷新（ES live binding；放行链在每次委派时从 configManager 读取，无需另行刷新）
     refreshMainTools();
+    tasks.configure();
     return { custom: next };
   });
 
@@ -1504,6 +1380,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     saveSetting('customSkillTags', next);
     configManager.setSetting('customSkillTags', next);
     refreshMainTools();
+    tasks.configure();
     return { custom: next };
   });
 
@@ -1836,12 +1713,11 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     async (_event, params?: { modelProfileId?: string }): Promise<ConversationListItem> => {
       // 用户在新建对话弹框中显式选择方案：校验方案存在 → 创建绑定该方案的对话 → 写入全局变量。
       const selectedProfileId = params?.modelProfileId;
-      if (typeof selectedProfileId === 'string' && selectedProfileId !== '') {
-        return createConversationWithSelectedProfile(selectedProfileId);
-      }
-      // 未显式指定方案：按 resolveNewConversationProfile 两级判定取默认方案
-      //   （仅一个方案 → 全局激活方案），两级均未命中才写入空串；多方案时不取任何首项、不读内存变量。
-      return createUnboundConversation();
+      const conversation = selectedProfileId
+        ? await createConversationWithSelectedProfile(selectedProfileId)
+        : await createUnboundConversation();
+      broadcast(IPC_CONV.UPDATED, { conversation }, _event.sender);
+      return conversation;
     },
   );
 
@@ -1855,9 +1731,11 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     // 删会话时同步清理会话目录和输出文件
     //   - 先删 SQLite 记录(deleteConversationRecord)
     //   - 再删磁盘文件(removeConversationUploadDir + removeConversationOutputFiles)
+    if (isConversationRunning(id) || getConversationById(id)?.isRunning) throw new Error('对话正在执行，暂不能删除');
     deleteConversationRecord(id);
+    broadcast(IPC_CONV.REMOVED, { ids: [id] }, _event.sender);
     // 任务记录会话随会话删除同步清理（幂等；文件侧随会话目录整体删除）
-    clearExecutorTaskRecords(id);
+    tasks.clear(id);
     if (lastActiveConversationId === id) {
       lastActiveConversationId = null;
     }
@@ -1877,13 +1755,17 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
 
   ipcMain.handle(
     IPC_CONV.CLEANUP,
-    async (_event, params: ConversationCleanupOptions) =>
-      executeConversationCleanup(params, (id) => {
+    async (_event, params: ConversationCleanupOptions) => {
+      const result = await executeConversationCleanup(params, (id) => {
+        tasks.clear(id);
         // 与 conv:delete 同模式：被清理会话为 lastActive 时置空（重启后返回 null → 场景C退化）
         if (lastActiveConversationId === id) {
           lastActiveConversationId = null;
         }
-      }),
+      });
+      if (result.deletedIds.length) broadcast(IPC_CONV.REMOVED, { ids: result.deletedIds }, _event.sender);
+      return result;
+    },
   );
 
   // ================================================================
@@ -1909,7 +1791,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     const finalTitle = truncateConversationTitle(trimmedTitle, MAX_CONVERSATION_TITLE_LENGTH);
 
     // ① 安全关闭在途标题生成（titleAbortRegistry 独立取消）
-    abortTitleGeneration(params.id);
+    await tasks.cancelTitle(params.id);
     // ② 写入自定义标题
     renameConversationTitle(params.id, finalTitle);
     // ③ 推送列表态 + manual 标题事件（前端据此无条件更新并丢弃晚到的 generated）
@@ -1918,7 +1800,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
       return null;
     }
     const payload = conversation;
-    emitConversationUpdated(mainWindow, payload);
+    emitConversationUpdated(payload);
     const titlePayload = {
       conversationId: params.id,
       title: finalTitle,
@@ -1942,7 +1824,12 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     // 切换对话即校验方案绑定：绑定的方案已被删除 → 此刻把该会话方案字段置空并落库，
     // 界面随后呈现「无方案」（下拉无可选项、三块模型配置为空），绝不回填任何替代方案
     reconcileConversationModelBinding(conversationId);
+    const snapshot = await tasks.snapshot(conversationId);
     const list = listRendererMessages(conversationId);
+    // 新打开的窗口未收到先前的委派事件，只向申请快照的页面补发索引。
+    if (!_event.sender.isDestroyed()) {
+      for (const signal of snapshot?.tasks ?? []) _event.sender.send(IPC_EXECUTOR.RECORD_SIGNAL, signal);
+    }
 
     // running 快照恒优先替换同 id 库行；同一快照条目上的执行中工具占位
     //   （runningToolPlaceholders）同步合成 status='loading' 的 tool 占位消息追加返回，
@@ -1951,7 +1838,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     //   原地推进和精确收口）；批次收口与 runMainAgent 终态出口清除后不再合成，无幽灵 loading。
     //   类型转换先例：runningMsg as unknown as typeof list[number]（loading 态超出
     //   RendererChatMessage 字面量联合，仅运行态占位透传，不落库）。
-    const runningMsg = getRunningAssistantMessage(conversationId);
+    const runningMsg = snapshot?.running;
     if (runningMsg) {
       for (let index = list.length - 1; index >= 0; index -= 1) {
         if (list[index].id === runningMsg.id) {
@@ -1998,7 +1885,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   ipcMain.handle(
     IPC_EXECUTOR.GET_TASK_RECORD,
     (_event, params: import('../types/ipc').ExecutorTaskRecordQueryParams) =>
-      queryExecutorTaskRecord(params),
+      tasks.record(params),
   );
 
   /**
@@ -2019,17 +1906,14 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
    */
   ipcMain.handle(
     IPC_EXECUTOR.STOP_TASK,
-    (_event, params: { conversationId: string; delegateCallId: string }) => {
-      const result = stopExecutorTask(params.conversationId, params.delegateCallId);
-      if (result.stopped && countRunningExecutorTasks(params.conversationId) === 0) {
+    async (_event, params: { conversationId: string; delegateCallId: string }) => {
+      const { result, last } = await tasks.stop(params.conversationId, params.delegateCallId);
+      if (last) {
         // 本次整体执行内已无未终态任务：复用 chat:abort 的会话级终态收敛序列
         // （先 abort 控制器、再复位 is_running 并推送、最后发 aborted 终态信号），
         // 保证渲染层终止态先于 main-agent 真实 settle 到达，杜绝 loading 悬挂。
         if (abortConversationRun(params.conversationId)) {
-          emitConversationUpdated(
-            mainWindow,
-            setConversationRunning(params.conversationId, false),
-          );
+          emitConversationUpdated(setConversationRunning(params.conversationId, false));
           eventBus.emit(MAIN_AGENT_ABORTED_EVENT, { conversationId: params.conversationId });
         }
       }
@@ -2046,7 +1930,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   ipcMain.handle(
     IPC_EXECUTOR.SEND_TASK_MESSAGE,
     (_event, params: { conversationId: string; delegateCallId: string; message: string }) =>
-      sendTaskUserMessage(params.conversationId, params.delegateCallId, params.message),
+      tasks.message(params.conversationId, params.delegateCallId, params.message),
   );
 
   // ================================================================
@@ -2325,83 +2209,8 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   );
 
   // ================================================================
-  // SSH 连接测试与 Python 环境处理器
+  // Python 环境处理器
   // ================================================================
-
-  ipcMain.handle(IPC_SSH.SAVE, (event, target: unknown, draft: unknown) => {
-    if (event.senderFrame !== mainWindow.webContents.mainFrame) return { error: '无法保存凭据' };
-    return saveCredentials(target, draft);
-  });
-  ipcMain.handle(IPC_SSH.FORGET, (event, target: unknown) => {
-    if (event.senderFrame === mainWindow.webContents.mainFrame) return forgetCredentials(target);
-  });
-  ipcMain.handle(IPC_SSH.CHECK, (event, target: unknown, draft: unknown) => {
-    if (event.senderFrame !== mainWindow.webContents.mainFrame) return 'failed';
-    return checkProjectSsh(target, draft);
-  });
-  const selectSsh = (event: Electron.IpcMainEvent, target: unknown) => {
-    if (event.senderFrame === mainWindow.webContents.mainFrame) selectProjectSsh(target);
-  };
-  ipcMain.on(IPC_SSH.SELECT_PROJECT, selectSsh);
-  const smartEdit = createSmartEditService(readSmartEditSettings, value => saveSetting('smartEdit', value),
-    async rect => {
-      const { x, y, width, height } = rect;
-      if (!mainWindow.isFocused() || ![x, y, width, height].every(Number.isInteger) ||
-          x < 0 || y < 0 || width < 32 || height < 32 || width * height > 16000000) return;
-      const image = await mainWindow.webContents.capturePage(rect);
-      if (image.isEmpty()) return;
-      const size = image.getSize();
-      const scale = Math.min(1, 1600 / Math.max(size.width, size.height));
-      const scaled = scale < 1 ? image.resize({ width: Math.round(size.width * scale) }) : image;
-      return 'data:image/jpeg;base64,' + scaled.toJPEG(86).toString('base64');
-    }, {
-      activeMemoryItems: origin => listActiveMemories(ACTIVE_MEMORY_LIMIT, origin)
-        .map(record => toMemoryDisplayItem(record, origin.conversationId)),
-      memoryTools: [buildMainMemoryRecordTool(), buildMainMemoryQueryTool(), buildMainMemoryDeleteTool()],
-      executeMemoryTool,
-    });
-  const releaseSsh = () => {
-    smartEdit.close();
-    selectProjectSsh();
-  };
-  mainWindow.webContents.on('did-start-navigation', event => {
-    if (event.isMainFrame && !event.isSameDocument) releaseSsh();
-  });
-  mainWindow.webContents.on('render-process-gone', releaseSsh);
-  mainWindow.webContents.once('destroyed', () => {
-    ipcMain.off(IPC_SSH.SELECT_PROJECT, selectSsh);
-    releaseSsh();
-  });
-
-  const { createCopy, saveCopy } = officeCopies(async (name, extension) => {
-    const result = await dialog.showSaveDialog(mainWindow, {
-      title: '保存本机副本', defaultPath: name, filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
-    });
-    return result.canceled ? undefined : result.filePath;
-  });
-  function handleFile<T extends unknown[]>(channel: string, handler: (...args: T) => Promise<unknown>) {
-    ipcMain.handle(channel, (event, ...args: T) => {
-      if (event.senderFrame !== mainWindow.webContents.mainFrame) return { error: '无法访问文件' };
-      return handler(...args);
-    });
-  }
-  handleFile(IPC_PROJECT_FILES.SMART_EDIT, smartEdit.handle);
-  handleFile(IPC_PROJECT_FILES.LIST, list);
-  handleFile(IPC_PROJECT_FILES.REFRESH_REMOTE, refreshRemote);
-  handleFile(IPC_PROJECT_FILES.CHECK_ROOT, checkRoot);
-  handleFile(IPC_PROJECT_FILES.VERSIONS, versions);
-  handleFile(IPC_PROJECT_FILES.CHANGES, changes);
-  handleFile(IPC_PROJECT_FILES.GIT, projectGit);
-  handleFile(IPC_PROJECT_FILES.MODIFY, modify);
-  handleFile(IPC_PROJECT_FILES.SAVE_AS, saveAs(async defaultPath => {
-    const result = await dialog.showSaveDialog(mainWindow, { title: '另存为', defaultPath });
-    return result.canceled ? undefined : result.filePath;
-  }));
-  handleFile(IPC_PROJECT_FILES.READ, readText);
-  handleFile(IPC_PROJECT_FILES.SAVE, saveText);
-  handleFile(IPC_PROJECT_FILES.PREVIEW, preview);
-  handleFile(IPC_PROJECT_FILES.COPY, createCopy);
-  handleFile(IPC_PROJECT_FILES.SAVE_COPY, saveCopy);
 
   ipcMain.handle(IPC_PYTHON.SELECT_CUSTOM, async (): Promise<SystemPythonInfo> => {
     return await pythonManager.selectCustomPythonPath();
@@ -2409,6 +2218,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
 
   ipcMain.handle(IPC_PYTHON.DOWNLOAD, async (): Promise<void> => {
     await pythonManager.downloadBuiltinPython();
+    tasks.configure();
   });
 
   // ================================================================
@@ -2425,6 +2235,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     const result = await startWatch();
     // ：无论成败统一刷新主智能体工具清单（send_email 工具可见性随此联动）
     refreshMainTools();
+    tasks.configure();
     return result;
   });
 
@@ -2432,6 +2243,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     // 幂等关闭：清定时器、写回 watchEnabled=false（仅用户关闭动作）、复位状态、作废在途开启事务
     const result = await stopWatch();
     refreshMainTools();
+    tasks.configure();
     return result;
   });
 
@@ -2441,12 +2253,12 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   // 回落不写 watchEnabled，下次重启仍自动恢复重试）。
   // 值守运行态每次终态转移（开启成功/用户关闭/回落关闭/退出清理）经此 notifier 同步刷新
   // 主智能体工具清单（send_email 声明层可见性随 isWatchRuntimeRunning 联动）。
-  setWatchRuntimeStateChangeNotifier(() => refreshMainTools());
+  setWatchRuntimeStateChangeNotifier(() => { refreshMainTools(); tasks.configure(); });
   startWatchService();
 
   // 文件选择对话框
   ipcMain.handle(IPC_DIALOG.SHOW_OPEN, async (_event, options: Electron.OpenDialogOptions) => {
-    const win = mainWindow;
+    const win = BrowserWindow.fromWebContents(_event.sender);
     if (!win || win.isDestroyed()) {
       return { canceled: true, filePaths: [] };
     }
@@ -2483,15 +2295,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     updateManager.install(params));
   ipcMain.handle(IPC_UPDATE.GET_STATE, async () => updateManager.getSnapshot());
 
-  const unsubscribeUpdateState = updateManager.subscribe((snapshot) => {
-    try {
-      if (!mainWindow.isDestroyed()) {
-        mainWindow.webContents.send(IPC_UPDATE.STATE_CHANGED, snapshot);
-      }
-    } catch {
-      // 窗口销毁瞬间 send 可能抛错，静默忽略（下次注册会重新订阅）
-    }
-  });
+  const unsubscribeUpdateState = updateManager.subscribe(snapshot => broadcast(IPC_UPDATE.STATE_CHANGED, snapshot));
   updateIpcDispose = () => {
     for (const channel of updateChannels) {
       ipcMain.removeHandler(channel);

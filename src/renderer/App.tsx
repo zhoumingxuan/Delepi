@@ -10,8 +10,11 @@
 import { ConfigProvider, App as AntApp, theme } from 'antd';
 import type { ThemeConfig } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
-import { ChatShell } from './components/ChatShell';
-import { UpdatePrompt } from './components/UpdatePrompt';
+import { lazy, Suspense } from 'react';
+const file = new URLSearchParams(window.location.hash.slice(1)).get('file');
+import { FileViewer } from './components/FileViewer';
+const ChatShell = lazy(() => import('./components/ChatShell').then(m => ({ default: m.ChatShell })));
+const UpdatePrompt = lazy(() => import('./components/UpdatePrompt').then(m => ({ default: m.UpdatePrompt })));
 import { ScreenLock } from './components/ScreenLock';
 
 /**
@@ -60,8 +63,9 @@ export default function App() {
     >
       <AntApp>
         <ScreenLock>
-          <ChatShell />
-          <UpdatePrompt />
+          <FileViewer initialPath={file}>
+            <Suspense fallback={null}><ChatShell /><UpdatePrompt /></Suspense>
+          </FileViewer>
         </ScreenLock>
       </AntApp>
     </ConfigProvider>

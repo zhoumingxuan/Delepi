@@ -6,7 +6,7 @@ import type { TreeAction, VersionSource } from '@shared/project-files';
 import { EditingFiles } from './EditorWorkspace';
 
 export const TreeContext = createContext<{
-  target: VersionSource['target']; refresh: () => void; actions?: HTMLElement | null;
+  target: VersionSource['target']; refresh: (parent: string, removed?: string) => void; actions?: HTMLElement | null;
   history: (relative: string) => void;
   repository: (relative: string) => void;
 }>({
@@ -70,9 +70,13 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
         target, relative, directory, action, ...(action === 'delete' ? {} : { name: value }),
       });
       if ('error' in result) return setError(result.error);
-      if (action === 'newFile' || action === 'newFolder') expand?.();
+      if (action === 'newFile' || action === 'newFolder') {
+        refresh(relative);
+        expand?.();
+      } else {
+        refresh(relative.split('/').slice(0, -1).join('/'), relative);
+      }
       setAction(undefined);
-      refresh();
     } catch { setError('无法更新目录，请刷新后核对'); }
     finally { setPending(false); }
   }

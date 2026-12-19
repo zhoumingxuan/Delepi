@@ -27,7 +27,7 @@
 
 import { accessSync, constants, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { app } from 'electron';
+import { app, desktop } from '../modules/task-server/desktop';
 import { configManager } from '../modules/config/config-manager';
 import {
   maskAuthCode,
@@ -714,13 +714,15 @@ export async function executeSendEmailTool(
     // 出站邮件映射登记侧：出站邮件映射（不依赖指令上下文——本地对话发起的 run 同样登记），
     // 供收信侧把「用户直接回复本邮件」关联回原对话；登记失败不影响发送结果（内部已收敛）
     if (conversationId && outcome.declaredMessageId) {
-      registerOutboundMail({
+      const entry = {
         messageId: outcome.declaredMessageId,
         conversationId,
         sentTo: resolvedTo,
         subject,
         sentAtIso: new Date().toISOString(),
-      });
+      };
+      if (desktop) desktop.notify('sentMail', entry);
+      else registerOutboundMail(entry);
     }
     return buildToolResult({
       success: true,

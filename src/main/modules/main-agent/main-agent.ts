@@ -17,7 +17,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { mkdir } from 'node:fs/promises';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { app } from 'electron';
+import { app } from '../task-server/desktop';
 import { streamChat, type ModelConfig } from '../llm/openai-client';
 import type { WatchCommandContext } from '../watch/watch-runtime-flag';
 import { initAdapterWithFallback, warnCodingPlanMismatch } from '../llm/adapters/adapter-factory';

@@ -1,3 +1,4 @@
+import { useFileChanges } from '../hooks/useFileChanges';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Alert, Button, Spin, Upload } from 'antd';
 import { CodeHighlighter } from '@ant-design/x';
@@ -62,11 +63,12 @@ function SourceFile({ data, name }: { data: ArrayBuffer; name: string }) {
 
 export default function FilePreview({ file, conversationId, onQuote, onDraftChange }: {
   onDraftChange?: (active: boolean) => void;
-  file: WorkspaceFile; conversationId: string | null; onQuote: (excerpt: string) => void;
+  file: WorkspaceFile; conversationId: string | null; onQuote?: (excerpt: string) => void;
 }) {
   const kind = fileKind(file.name);
   const [content, setContent] = useState<React.ReactNode>(<Spin />);
   const [failed, setFailed] = useState('');
+  const [external, setExternal] = useState<'save' | 'rename' | 'delete'>();
   const [officeData, setOfficeData] = useState<ArrayBuffer>();
   const [revision, setRevision] = useState(0);
   const smart = useSmartEdit({
@@ -84,6 +86,14 @@ export default function FilePreview({ file, conversationId, onQuote, onDraftChan
       };
     },
   });
+  useFileChanges(file, setExternal);
+  useEffect(() => {
+    if (!smart.activeDraft && external === 'save') {
+      setExternal(undefined);
+      setContent(<Spin />);
+      setRevision(n => n + 1);
+    }
+  }, [external, smart.activeDraft]);
   useEffect(() => {
     setFailed('');
     setOfficeData(undefined);
@@ -133,6 +143,8 @@ export default function FilePreview({ file, conversationId, onQuote, onDraftChan
     return () => { controller.abort(); if (blob) URL.revokeObjectURL(blob); };
   }, [kind, file, conversationId, onQuote, revision]);
   return <div className="file-preview">
+    {external && <Alert type="warning" title={external === 'save' ? '其他窗口已更新文件，结束当前草稿后刷新预览。'
+      : external === 'rename' ? '文件或上级目录已改名，请从新位置打开。' : '文件已删除，当前显示的是此前的预览。'} />}
     {smart.visible && <div className="smart-office">{smart.button}{smart.panel}</div>}
     {failed ? <Alert type="warning" title={failed} /> : content}
   </div>;

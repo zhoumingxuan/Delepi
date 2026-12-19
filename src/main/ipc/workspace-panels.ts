@@ -6,7 +6,7 @@ import { createTerminal } from '../modules/ssh/terminal';
 
 export function registerWorkspacePanels(main: BrowserWindow) {
   const owner = main.webContents;
-  const panels = new Set<BrowserWindow>();
+  const panels = new Map<string, BrowserWindow>();
   const terminals = new Map<string, ReturnType<typeof createTerminal>>();
   let locked = false;
 
@@ -31,12 +31,14 @@ export function registerWorkspacePanels(main: BrowserWindow) {
     if (locked) return { action: 'deny' };
     return { action: 'allow', overrideBrowserWindowOptions: {
       minWidth: 460, minHeight: 260, autoHideMenuBar: true,
+      // 空白分离页须与创建者共用渲染环境，才能迁移现有编辑节点。
+      webPreferences: { sandbox: false, nodeIntegration: false, contextIsolation: true },
     } };
   });
   owner.on('did-create-window', (win, { url, frameName }) => {
     if (!panel(url, frameName)) return;
-    panels.add(win);
-    win.once('closed', () => panels.delete(win));
+    panels.set(frameName, win);
+    win.once('closed', () => panels.delete(frameName));
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('will-navigate', event => event.preventDefault());
     if (locked) win.hide();
@@ -44,7 +46,7 @@ export function registerWorkspacePanels(main: BrowserWindow) {
   function release() {
     for (const terminal of terminals.values()) terminal.close();
     terminals.clear();
-    for (const win of panels) win.destroy();
+    for (const win of panels.values()) win.destroy();
     panels.clear();
   }
   owner.once('destroyed', release);
@@ -52,12 +54,18 @@ export function registerWorkspacePanels(main: BrowserWindow) {
   owner.on('did-start-navigation', event => {
     if (event.isMainFrame && !event.isSameDocument) release();
   });
-  return (next: boolean) => {
+  function setLocked(next: boolean) {
     if (locked === next) return;
     locked = next;
-    for (const win of panels) {
+    for (const win of panels.values()) {
       if (locked) win.hide();
       else win.showInactive();
     }
-  };
+  }
+  function captureWindow(name?: string) {
+    if (locked) return;
+    if (!name) return main;
+    return name.startsWith('delepi-panel-editor-') ? panels.get(name) : undefined;
+  }
+  return { setLocked, captureWindow };
 }

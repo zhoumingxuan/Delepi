@@ -3,19 +3,22 @@
  * 创建 BrowserWindow，初始化数据库、注册 IPC 处理器、挂载客户端自动更新调度
  */
 
-import { app, BrowserWindow, Menu } from 'electron';
+import { app, BrowserWindow } from 'electron';
 import path from 'path';
+import { IPC_DIALOG } from '@shared/ipc-channels';
 import { mkdir, readdir, rm } from 'node:fs/promises';
-import { spawnSync } from 'node:child_process';
 import { getDb } from './db/sqlite-adapter';
 import {
   resetInterruptedRuntimeState,
   listConversations,
-  getLastStoredMessage,
-  insertMessage,
   listStoredExecutionLogPaths,
   listTeamMembers,
 } from './db';
+import { repairInterruptedBatch } from './modules/task-server/recovery';
+import { tasks } from './modules/task-server/client';
+import { createWorkspaceLifecycle } from './ipc/workspace-lifecycle';
+import { createWorkspaceManager, launchFiles, type WindowRequest } from './ipc/workspace-windows';
+import { registerWindowIpc } from './ipc/workspace-handlers';
 import { registerIpcHandlers, writeMainLog } from './ipc/ipc-handlers';
 import { configManager } from './modules/config/config-manager';
 import { pythonManager } from './modules/python';
@@ -32,8 +35,6 @@ import {
   ensureAllMemberRoleSkillsDirs,
   syncAllRoleSkillsFromTemplate,
 } from './modules/skill-system/role-skills';
-import { resolveWindowsPowerShellPath, resolveWindowsTaskkillPath } from './utils/windows-system-exe';
-console.log('[sandbox-diag] argv =', JSON.stringify(process.argv));
 console.log('[sandbox-diag] ELECTRON_DISABLE_SANDBOX =', process.env.ELECTRON_DISABLE_SANDBOX ?? '(unset)');
 
 // writeMainLog 位于 ./ipc/ipc-handlers.ts 并导出：
@@ -50,109 +51,46 @@ process.on('uncaughtException', (err) => {
   console.error('[uncaughtException]', err);
 });
 
-let mainWindow: BrowserWindow | null = null;
-
-/**
- * 单窗口运行·旧实例清理：
- * 找到【相同进程名称】&&【进程ID不同（非自身）】&&【对应启动路径相同】的进程 → kill 掉。
- * - 进程名称与启动路径均以当前进程 process.execPath 为基准比对，
- *   天然区分本项目 dev 态 electron（E:\work\Delepi\node_modules\electron\dist\electron.exe）
- *   与其他项目的同名 electron.exe 进程；
- * - 通过 PID 比对排除自身进程；本函数运行于主进程模块加载期（app ready 之前），
- *   自身渲染/GPU 子进程尚未创建，不会误杀自身子进程；
- * - kill 后等待旧实例退出（释放单实例锁）再继续，最终由 requestSingleInstanceLock 兜底；
- * - 任何失败均不阻断启动，绝不破坏单窗口运行设计。
- */
-function killStaleSamePathInstances(): void {
-  if (process.platform !== 'win32') return; // 非 Windows 平台由下方单实例锁兜底
-  const selfExePath = process.execPath;
-  const selfExeName = path.basename(selfExePath);
-  const normalizeWinPath = (p: string): string => path.win32.normalize(p).toLowerCase();
-  const selfPathKey = normalizeWinPath(selfExePath);
-  const syncSleepMs = (ms: number): void => {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-  };
-  try {
-    const wqlName = selfExeName.replace(/'/g, "''");
-    const query =
-      '[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; ' +
-      `Get-CimInstance Win32_Process -Filter "Name='${wqlName}'" | ` +
-      'ForEach-Object { "$($_.ProcessId)|$($_.ExecutablePath)" }';
-    const listed = spawnSync(resolveWindowsPowerShellPath(), ['-NoProfile', '-NonInteractive', '-Command', query], {
-      encoding: 'utf8',
-      timeout: 10000,
-      windowsHide: true,
+const lifecycle = createWorkspaceLifecycle(app);
+const pendingFiles = new WeakMap<BrowserWindow, WindowRequest[]>();
+const workspaces = createWorkspaceManager(app, {
+  create: createWindow,
+  bind(window, open) {
+    lifecycle.bind(window, open);
+    registerWindowIpc(window, open);
+    const contents = window.webContents;
+    pendingFiles.set(window, []);
+    contents.on('did-start-navigation', event => {
+      if (event.isMainFrame && !event.isSameDocument && !pendingFiles.has(window)) pendingFiles.set(window, []);
     });
-    if (listed.error || listed.status !== 0) {
-      writeMainLog('WARN', 'killStaleSamePathInstances', '进程枚举失败，跳过清理（由单实例锁兜底）',
-        listed.error ?? `exit=${listed.status} stderr=${listed.stderr}`);
-      return;
-    }
-    for (const line of (listed.stdout ?? '').split(/\r?\n/)) {
-      const record = line.trim();
-      if (!record) continue;
-      const separatorIndex = record.indexOf('|');
-      if (separatorIndex <= 0) continue;
-      const pid = Number.parseInt(record.slice(0, separatorIndex), 10);
-      const exePath = record.slice(separatorIndex + 1);
-      if (!Number.isSafeInteger(pid) || pid <= 0 || !exePath) continue;
-      if (pid === process.pid) continue; // 条件②：进程ID与自身相同 → 排除自身进程
-      if (path.basename(exePath).toLowerCase() !== selfExeName.toLowerCase()) continue; // 条件①：进程名称不同 → 排除
-      if (normalizeWinPath(exePath) !== selfPathKey) continue; // 条件③：启动路径不同 → 排除
-      const killed = spawnSync(resolveWindowsTaskkillPath(), ['/PID', String(pid), '/T', '/F'], {
-        encoding: 'utf8',
-        timeout: 10000,
-        windowsHide: true,
-      });
-      if (killed.error || killed.status !== 0) {
-        writeMainLog('WARN', 'killStaleSamePathInstances', `kill 失败 pid=${pid}`,
-          killed.error ?? `exit=${killed.status} stderr=${killed.stderr}`);
-        continue;
-      }
-      writeMainLog('INFO', 'killStaleSamePathInstances',
-        `已 kill 同名同路径旧实例 pid=${pid} name=${selfExeName} path=${exePath}`);
-      // 等待旧实例完全退出（确保释放单实例锁），避免新实例因锁未释放而误自退
-      const deadline = Date.now() + 5000;
-      while (Date.now() < deadline) {
-        let alive = true;
-        try {
-          process.kill(pid, 0);
-        } catch {
-          alive = false;
-        }
-        if (!alive) break;
-        syncSleepMs(50);
-      }
-    }
-  } catch (err) {
-    writeMainLog('WARN', 'killStaleSamePathInstances', '进程清理异常，跳过（由单实例锁兜底）', err);
-  }
-}
+    contents.ipc.on(IPC_DIALOG.EDITOR_READY, event => {
+      if (event.senderFrame !== contents.mainFrame) return;
+      const queue = pendingFiles.get(window);
+      pendingFiles.delete(window);
+      queue?.forEach(item => contents.send(IPC_DIALOG.OPEN_EDITOR, item));
+    });
+  },
+  async load(window, request) {
+    if (!request.file) await ensureChatServices();
+    if (!window.isDestroyed()) loadWorkspace(window, request);
+  },
+  async deliver(window, request) {
+    if (!request.file) await ensureChatServices();
+    if (window.isDestroyed()) return;
+    if (!request.file) window.setTitle('Delepi');
+    const queue = pendingFiles.get(window);
+    if (queue) queue.push(request);
+    else window.webContents.send(IPC_DIALOG.OPEN_EDITOR, request);
+  },
+}, launchFiles(process.argv, process.cwd(), process.defaultApp));
 
-killStaleSamePathInstances();
-
-// 单实例锁：防止应用多开，确保同一时间只有一个实例运行
-const gotTheLock = app.requestSingleInstanceLock();
-if (!gotTheLock) {
-  app.quit();
-} else {
-  app.on('second-instance', () => {
-    // 当用户尝试二次启动时，聚焦已有窗口
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
-  });
-}
-
-
-function createWindow(): void {
-  mainWindow = new BrowserWindow({
+function createWindow({ file }: WindowRequest): BrowserWindow {
+  return new BrowserWindow({
     width: 1280,
     height: 800,
     minWidth: 900,
     minHeight: 600,
-    title: 'Delepi',
+    title: file ? path.basename(file) + ' — Delepi' : 'Delepi',
     webPreferences: {
       preload: path.join(__dirname, '..', PRELOAD_PATH_SEGMENT, PRELOAD_FILE_NAME),
       contextIsolation: true,
@@ -161,7 +99,9 @@ function createWindow(): void {
       sandbox: false,
     },
   });
+}
 
+function loadWorkspace(mainWindow: BrowserWindow, request: WindowRequest) {
   mainWindow.on('page-title-updated', (event) => {
     event.preventDefault();
   });
@@ -195,20 +135,19 @@ function createWindow(): void {
 
   // 开发环境加载 Vite dev server，生产环境加载打包文件
   // VITE_DEV_SERVER_URL 是 Electron+Vite 框架运行时的必要依赖，不可去除
+  const hash = new URLSearchParams(request).toString();
   if (process.env.VITE_DEV_SERVER_URL) {
-    mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
-    mainWindow.webContents.openDevTools();
+    const url = new URL(process.env.VITE_DEV_SERVER_URL);
+    url.hash = hash;
+    mainWindow.loadURL(url.href);
+    if (!request.file) mainWindow.webContents.openDevTools();
   } else {
     mainWindow
-      .loadFile(path.join(__dirname, '..', RENDERER_PATH_SEGMENT, RENDERER_INDEX_FILE))
+      .loadFile(path.join(__dirname, '..', RENDERER_PATH_SEGMENT, RENDERER_INDEX_FILE), { hash })
       .catch((err) => {
         writeMainLog('ERROR', 'loadFile', '页面加载失败', err);
       });
   }
-
-  mainWindow.on('closed', () => {
-    mainWindow = null;
-  });
 }
 
 /**
@@ -294,82 +233,23 @@ function collectPreservedTaskDirKeys(): Set<string> {
   return keys;
 }
 
-/**
- * 启动自愈：孤儿 assistant(tool_calls) 检测与补写。
- * 客户端在任务执行中途被关闭（进程终止）时批次末 tool 消息未落库，库内末条为含
- * tool_calls 的 assistant 行（孤儿态）——下次回放（按 seq 直读）将出现 tool_calls 无配对
- * tool 结果。此处逐会话取末条 message：role=assistant 且 payload.tool_calls（双键名兼容
- * toolCalls）为非空数组时，逐 tool_call 补一条 role='tool' 的『任务取消』消息闭环配对
- * （补写 payload 逐键对齐 tool 消息结构，读侧零适配）。
- * 必须先于 createWindow / registerIpcHandlers（首轮 conv:get-messages 读取与 chat:send
- * 回放/取号均要求孤儿已补写）；insertMessage 单条写入不动 conversations.updated_at（会话
- * 列表排序不变）；异常仅记日志不阻断启动（对齐启动链既有容错惯例）。
- * @returns 本次补写的 tool 消息总条数
- */
-async function healOrphanToolCallMessages(): Promise<number> {
-  const conversations = listConversations();
-  let healedCount = 0;
-  for (const conversation of conversations) {
+function healOrphanToolCallMessages() {
+  let total = 0;
+  for (const conversation of listConversations()) {
     try {
-      const lastMessage = getLastStoredMessage(conversation.id);
-      if (!lastMessage || lastMessage.role !== 'assistant') {
-        continue;
-      }
-      const payload = lastMessage.payload;
-      const rawToolCalls = Array.isArray(payload.tool_calls)
-        ? payload.tool_calls
-        : Array.isArray(payload.toolCalls)
-          ? payload.toolCalls
-          : undefined;
-      if (!rawToolCalls || rawToolCalls.length === 0) {
-        continue;
-      }
-      const healedAt = new Date().toISOString();
-      for (const toolCallValue of rawToolCalls) {
-        const toolCall = toolCallValue as {
-          id?: string;
-          function?: { name?: string; arguments?: string };
-        };
-        insertMessage({
-          conversationId: conversation.id,
-          role: 'tool',
-          payload: {
-            toolCallId: toolCall.id ?? '',
-            name: toolCall.function?.name ?? '',
-            arguments: toolCall.function?.arguments ?? '',
-            result: JSON.stringify(
-              {
-                current_task_execution_result: {
-                  success: false,
-                  message: '客户端在任务执行期间关闭，该委派任务已中断（启动补记）。未确认执行结果，已经发生的操作或文件需核实，不自动重试。',
-                  data: {},
-                },
-              },
-              null,
-              2,
-            ),
-            isError: true,
-            startedAt: lastMessage.createdAt,
-            finishedAt: healedAt,
-          },
-        });
-        healedCount += 1;
-      }
-      writeMainLog('INFO', 'healOrphanToolCallMessages',
-        `孤儿 tool_calls 已补记 conversationId=${conversation.id} assistantSeq=${lastMessage.seq} toolCallCount=${rawToolCalls.length}`);
-    } catch (err) {
-// 单会话检测/补写失败仅记日志不阻断启动（含外键极值/脏数据场景）
-      writeMainLog('WARN', 'healOrphanToolCallMessages',
-        `会话孤儿检测/补写失败，已跳过 conversationId=${conversation.id}`, err);
+      total += repairInterruptedBatch(conversation.id);
+    } catch (error) {
+      writeMainLog('WARN', 'healOrphanToolCallMessages', '补记中断任务失败 ' + conversation.id, error);
     }
   }
-  return healedCount;
+  return total;
 }
 
-app.whenReady().then(async () => {
+app.whenReady().then(() => {
+  if (!workspaces.primary) return;
   writeMainLog('INFO', 'whenReady', '启动链开始');
   try {
-    Menu.setApplicationMenu(null);
+    lifecycle.menu(workspaces.open);
     writeMainLog('INFO', 'Menu.setApplicationMenu', 'OK');
   } catch (err) {
     writeMainLog('ERROR', 'Menu.setApplicationMenu', '失败', err);
@@ -381,6 +261,24 @@ app.whenReady().then(async () => {
   } catch (err) {
     writeMainLog('ERROR', 'getDb', '失败', err);
   }
+  // 初始化配置
+  try {
+    configManager.reload();
+    writeMainLog('INFO', 'configManager.reload', 'OK');
+  } catch (err) {
+    writeMainLog('ERROR', 'configManager.reload', '失败', err);
+  }
+
+  workspaces.start();
+});
+
+// 仅打开文件时跳过任务修复、技能同步、邮件轮询和更新检查。首次显示聊天的窗口共用同一轮初始化。
+let chatReady: Promise<void> | undefined;
+function ensureChatServices() {
+  return chatReady ??= startChatServices();
+}
+
+async function startChatServices() {
   try {
     resetInterruptedRuntimeState();
     writeMainLog('INFO', 'resetInterruptedRuntimeState', 'OK');
@@ -388,11 +286,9 @@ app.whenReady().then(async () => {
     writeMainLog('ERROR', 'resetInterruptedRuntimeState', '失败', err);
   }
 
-// 启动自愈：孤儿 assistant(tool_calls) 补写 role=tool 任务取消消息——
-  //   紧随 resetInterruptedRuntimeState（同为启动期数据库状态修复，语义聚类）；必须先于
-  //   createWindow/registerIpcHandlers（首轮 conv:get-messages 读取与 chat:send 回放/取号要求闭环）。
+  // 在首次读取对话或提交新消息之前，给上次未完成的工具调用补记取消结果。
   try {
-    const healedToolMessageCount = await healOrphanToolCallMessages();
+    const healedToolMessageCount = healOrphanToolCallMessages();
     writeMainLog('INFO', 'healOrphanToolCallMessages', `OK 补记消息条数=${healedToolMessageCount}`);
   } catch (err) {
     writeMainLog('ERROR', 'healOrphanToolCallMessages', '失败', err);
@@ -436,14 +332,6 @@ app.whenReady().then(async () => {
     writeMainLog('ERROR', 'cleanupStaleTasksDirsOnStartup', '失败', err);
   }
 
-  // 初始化配置
-  try {
-    configManager.reload();
-    writeMainLog('INFO', 'configManager.reload', 'OK');
-  } catch (err) {
-    writeMainLog('ERROR', 'configManager.reload', '失败', err);
-  }
-
   // 后台异步初始化 Python 内置环境（不阻塞窗口创建）
   let useBuiltinPython = true;
   try {
@@ -454,7 +342,7 @@ app.whenReady().then(async () => {
     writeMainLog('ERROR', 'getSettings', '失败，默认使用内置 Python', err);
   }
   if (useBuiltinPython) {
-    pythonManager.init().catch((err) => {
+    pythonManager.init().then(() => tasks.configure()).catch((err) => {
       writeMainLog('ERROR', 'pythonManager.init', '初始化失败', err);
       console.error('[PythonManager] 初始化失败:', err);
     });
@@ -462,57 +350,29 @@ app.whenReady().then(async () => {
   } else {
     writeMainLog('INFO', 'pythonManager.init', '跳过（useBuiltinPython=false）');
   }
-// 先注册IPC处理器（含get-last-active-conversation handler），
-  //   确保preload在页面加载期间通过ipcRenderer.invoke调用时handler已就绪。
-  //   createWindow() 创建 BrowserWindow 并触发异步页面加载（loadURL/loadFile），
-  //   registerIpcHandlers() 是同步函数紧随其后执行，
-  //   页面HTML加载→解析→执行JS的过程远慢于同步函数调用，
-  //   因此 ipcMain.handle(GET_LAST_ACTIVE_CONVERSATION, ...) 在页面JS首次调用
-  //   ipcRenderer.invoke 前必然已注册。
-  
-  // 创建窗口
-  try {
-    createWindow();
-    writeMainLog('INFO', 'createWindow', 'OK');
-  } catch (err) {
-    writeMainLog('ERROR', 'createWindow', '失败', err);
-  }
 
-  // 注册 IPC 处理器（必须在页面did-finish-load前完成）
-  try {
-    if (mainWindow) {
-      registerIpcHandlers(mainWindow);
-    }
-    writeMainLog('INFO', 'registerIpcHandlers', 'OK');
-  } catch (err) {
-    writeMainLog('ERROR', 'registerIpcHandlers', '失败', err);
-  }
+  if (draining) return;
+  registerIpcHandlers(workspaces.openResult);
 
   // 客户端自动更新：启动缓存扫描（判定/清理）+ 30 秒首检调度（异步，不阻塞窗口创建）
   void initUpdateManager()
     .then(() => writeMainLog('INFO', 'initUpdateManager', 'OK'))
     .catch((err) => writeMainLog('ERROR', 'initUpdateManager', '失败', err));
+}
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
-      if (mainWindow) {
-        registerIpcHandlers(mainWindow);
-      }
-    }
-  });
-});
-
-app.on('before-quit', () => {
-  // 客户端自动更新：清调度定时器 + 中止在途下载（幂等）
-  disposeUpdateManager();
-  // 值守服务退出清理（与 registerIpcHandlers 内 startWatchService 对称）——清轮询定时器、
-  // 复位运行态与恢复标志；不写 watchEnabled（保留用户意图跨重启），并作废在途开启事务。
-  stopWatchService();
-});
-
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    app.quit();
+let draining = false;
+app.on('will-quit', event => {
+  if (!workspaces.primary || draining) return;
+  draining = true;
+  if (chatReady) {
+    disposeUpdateManager();
+    stopWatchService();
+  }
+  const stopped = tasks.shutdown();
+  if (stopped) {
+    event.preventDefault();
+    void stopped.then(() => app.quit());
   }
 });
+
+app.on('window-all-closed', () => app.quit());

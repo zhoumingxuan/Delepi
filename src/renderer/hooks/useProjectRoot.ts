@@ -36,13 +36,13 @@ export function useProjectRoot(root?: Root) {
   useEffect(() => { set(undefined); }, [key]);
 
   useEffect(() => {
-    if (!root) return;
+    // 正常的远端目录由展开分支的增量刷新检查，失败时再单独探测根目录。
+    if (!root || (typeof root !== 'string' && !problem)) return;
     const probe = () => { if (visible()) void check(); };
     window.addEventListener('focus', probe);
     document.addEventListener('visibilitychange', probe);
     // 远端连接失败后只在用户回到窗口或主动重试时复查。
-    const timer = typeof root !== 'string' && problem ? undefined :
-      window.setInterval(probe, typeof root === 'string' ? 5000 : 60000);
+    const timer = typeof root === 'string' ? window.setInterval(probe, 5000) : undefined;
     return () => {
       clearInterval(timer);
       window.removeEventListener('focus', probe);

@@ -3,7 +3,7 @@ import { isAbsolute } from 'node:path';
 import { promisify } from 'node:util';
 import type { ProjectFiles } from '../../../shared/project-files';
 import { projectSsh } from '../../../shared/project-ssh';
-import { remotePath, SshError, withProjectSftp } from '../ssh/client';
+import { projectDirectoryPath, SshError, withProjectSftp } from '../ssh/client';
 
 // 仅打开并关闭目录句柄。即使项目有数万文件也无需扫描，检查不会创建目录或初始化 Git。
 export const checkRoot: ProjectFiles['checkRoot'] = async target => {
@@ -17,8 +17,8 @@ export const checkRoot: ProjectFiles['checkRoot'] = async target => {
       const ssh = projectSsh(target);
       if (!ssh) return { error: '请检查远端连接设置' };
       await withProjectSftp(ssh, async sftp => {
-        const home = await promisify(sftp.realpath.bind(sftp))('.');
-        const handle = await promisify(sftp.opendir.bind(sftp))(remotePath(home, ssh.directory));
+        const folder = await projectDirectoryPath(sftp, ssh.directory);
+        const handle = await promisify(sftp.opendir.bind(sftp))(folder);
         await promisify(sftp.close.bind(sftp))(handle);
       });
     }

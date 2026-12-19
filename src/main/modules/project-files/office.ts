@@ -34,7 +34,8 @@ function checkOffice(bytes: Buffer, extension: string) {
 }
 
 // 一个窗口只持有一份用户选定的副本。回写只接受该副本的编号。
-export function officeCopies(choosePath: (name: string, extension: string) => Promise<string | undefined>) {
+export function officeCopies(choosePath: (name: string, extension: string) => Promise<string | undefined>,
+  onSaved?: (file: RemotePath) => void) {
   let active: { id: string; path: string; file: RemotePath; version: string } | undefined;
   const createCopy: ProjectFiles['createCopy'] = async file => {
     if (file?.kind !== 'ssh' || typeof file.relative !== 'string' || !/\.(docx|xlsx)$/i.test(file.relative)) {
@@ -71,7 +72,10 @@ export function officeCopies(choosePath: (name: string, extension: string) => Pr
           requireVersion(original, version);
           return replaceSnapshot(sftp, name, original, local.bytes, officeLimit);
         });
-      if ('version' in result) copy.version = result.version;
+      if ('version' in result) {
+        copy.version = result.version;
+        onSaved?.(file);
+      }
       return result;
     });
   };

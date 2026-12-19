@@ -1,3 +1,5 @@
+import { FileConflict } from './FileConflict';
+import { useFileChanges } from '../hooks/useFileChanges';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject, type ReactNode } from 'react';
 import { App, Button, Spin } from 'antd';
 import { CloseOutlined, ExpandOutlined, LayoutOutlined, MinusOutlined, CopyOutlined, RedoOutlined, ReloadOutlined, SearchOutlined, UndoOutlined } from '@ant-design/icons';
@@ -39,7 +41,7 @@ const suggestions = [
 
 type Props = {
   windowButton?: ReactNode;
-  file: WorkspaceFile; onClose: () => void; docked: boolean; wide: boolean; onToggle: () => void;
+  file: WorkspaceFile; onClose?: () => void; docked: boolean; wide: boolean; onToggle?: () => void;
   guard: RefObject<((action: () => void) => void) | null>;
   visible?: boolean; group?: number; tabs?: ReactNode; heading: ReactNode; preview?: PreviewFormat;
   onMinimize?: () => void; onActivate?: () => void; onDirty?: (value: boolean) => void;
@@ -61,6 +63,7 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
   const [pending, setPending] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState('');
+  const [external, setExternal] = useState<{ action: 'save' | 'rename' | 'delete'; revision: number }>();
   const [readOnly, setReadOnly] = useState('');
   const [label, setLabel] = useState('');
   const address = file.remote ? file.remote.target.username + '@' + file.remote.target.host + ':' + file.remote.target.port : '本机';
@@ -73,13 +76,15 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
       editor.current?.focus();
     }
   }, [panelDocument, visible, loading, preview]);
+  const [draft, setDraft] = useState(false);
   const lastDirty = useRef(false);
   useLayoutEffect(() => {
-    if (lastDirty.current !== dirty) {
-      lastDirty.current = dirty;
-      onDirty?.(dirty);
+    const changed = dirty || draft;
+    if (lastDirty.current !== changed) {
+      lastDirty.current = changed;
+      onDirty?.(changed);
     }
-  }, [dirty, onDirty]);
+  }, [dirty, draft, onDirty]);
   useEffect(() => () => { editor.current?.destroy(); editor.current = null; }, []);
   useEffect(() => {
     if (!dirty && !pending) return;
@@ -125,6 +130,7 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
       setLabel(mode.label);
       setWritten(false);
       setReadOnly(result.readOnly ?? '');
+      setExternal(undefined);
       setDirty(false);
       setError('');
     }
@@ -133,19 +139,21 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
     return () => { active = false; };
   }, [file, revision]);
 
-  async function save() {
+  async function save(version?: string, compared?: string) {
     const view = editor.current;
-    if (!view || !saved.current || loading || saving.current || readOnly) return;
+    if (!view || !saved.current || loading || saving.current || readOnly || (external && !version)) return;
     const doc = view.state.doc;
-    if (doc.eq(saved.current.doc)) return;
+    if (version && compared !== doc.toString()) return setError('内容已改变，请重新比较。');
+    if (!version && doc.eq(saved.current.doc)) return;
     saving.current = true;
     setPending(true);
     setError('');
     try {
       const result = await window.electronAPI.projectFiles.saveText(file.remote ?? { kind: 'local', path: file.target },
-        { text: doc.toString(), version: saved.current.version });
+        { text: doc.toString(), version: version ?? saved.current.version });
       if ('error' in result) return setError(result.error);
       saved.current = { doc, version: result.version };
+      setExternal(current => current === external ? undefined : current);
       setDirty(!view.state.doc.eq(doc));
       setWritten(true);
     } catch {
@@ -169,7 +177,7 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
   });
   const ready = !loading && !!editor.current;
   const smart = useSmartEdit({
-    available: ready && !readOnly, suspended: !!preview,
+    available: ready && !readOnly, suspended: !!preview, onDraftChange: setDraft,
     scope: selected ? '仅选区' : '当前文件',
     capture() {
       const view = editor.current!;
@@ -189,10 +197,22 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
       };
     },
   });
+  useFileChanges(file, action => {
+    const view = editor.current;
+    setWritten(false);
+    if (action !== 'save' || saving.current || smart.activeDraft || (view && !saved.current?.doc.eq(view.state.doc))) {
+      setExternal(previous => ({ action, revision: (previous?.revision ?? 0) + 1 }));
+    } else {
+      setLoading(true);
+      setRevision(n => n + 1);
+    }
+  });
+  const reload = () => discard(() => { setLoading(true); setRevision(n => n + 1); });
+  const content = () => editor.current!.state.doc.toString();
   return <section aria-label="文件编辑" className="text-editor" data-docked={docked} hidden={!visible}
     data-group={group} onFocusCapture={onActivate} onPointerDownCapture={onActivate}
     onKeyDown={e => {
-      if (e.currentTarget.contains(e.target as Node) && e.key === 'Escape' && !e.defaultPrevented && !e.nativeEvent.isComposing) {
+      if (onClose && e.currentTarget.contains(e.target as Node) && e.key === 'Escape' && !e.defaultPrevented && !e.nativeEvent.isComposing) {
         e.preventDefault();
         discard(onClose);
       }
@@ -213,15 +233,15 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
       <span className="editor-status" data-dirty={dirty} aria-live="polite">
         {dirty ? '未保存' : written ? '已保存' : ''}
       </span>
-      {!readOnly && <Button className="editor-save" type="primary" loading={pending} disabled={!ready || !dirty}
-        title={/Mac/.test(navigator.platform) ? '⌘ S' : 'Ctrl S'} onClick={save}>
+      {!readOnly && <Button className="editor-save" type="primary" loading={pending} disabled={!ready || !dirty || !!external}
+        title={/Mac/.test(navigator.platform) ? '⌘ S' : 'Ctrl S'} onClick={() => void save()}>
         {file.remote ? '保存到远端' : '保存'}</Button>}
       {wide && <Button type="text" title={docked ? '放大编辑区' : '与对话并排'} aria-label={docked ? '放大编辑区' : '与对话并排'}
         icon={docked ? <ExpandOutlined /> : <LayoutOutlined />} onClick={onToggle} />}
       {!wide && onMinimize && <Button type="text" title="收起编辑器" aria-label="收起编辑器"
         icon={<MinusOutlined />} onClick={onMinimize} />}
       {windowButton}
-      <Button type="text" icon={<CloseOutlined />} aria-label="关闭编辑器" disabled={pending} onClick={() => discard(onClose)} />
+      {onClose && <Button type="text" icon={<CloseOutlined />} aria-label="关闭编辑器" disabled={pending} onClick={() => discard(onClose)} />}
     </DockTitle>
     {tabs}
     <div className="editor-bar" role="group" aria-label="编辑工具">
@@ -236,11 +256,14 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
         <Button size="small" type="text" title="重做" aria-label="重做" disabled={!ready || !canRedo}
           icon={<RedoOutlined />} onClick={() => redo(editor.current!)} />
       </>}
-      <Button size="small" type="text" title="复制全文" aria-label="复制全文" disabled={!ready}
+      {!external && <><Button size="small" type="text" title="复制全文" aria-label="复制全文" disabled={!ready}
         icon={<CopyOutlined />} onClick={() => copyText(editor.current!.state.doc.toString())} />
       <Button size="small" type="text" title="重新载入" aria-label="重新载入" disabled={loading || pending}
-        icon={<ReloadOutlined />} onClick={() => discard(() => { setLoading(true); setRevision(n => n + 1); })} />
+        icon={<ReloadOutlined />} onClick={reload} /></>}
     </div>
+    {external && ready && <FileConflict key={external.revision} action={external.action}
+      file={file.remote ?? { kind: 'local', path: file.target }} content={content}
+      copy={() => void copyText(content())} reload={reload} replace={save} />}
     {error && <div role="alert" className="editor-error">{error}</div>}
     {smart.panel}
     <div className="editor-body">

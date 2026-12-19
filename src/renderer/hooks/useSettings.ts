@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AppSettings } from '@shared/types/config';
+import { IPC_CONFIG } from '@shared/ipc-channels';
 import { DEFAULT_APP_SETTINGS } from '@shared/constants';
 
 export function useSettings() {
@@ -35,6 +36,15 @@ export function useSettings() {
 
   useEffect(() => {
     void loadConfig();
+    let timer: number | undefined;
+    const off = window.electronAPI?.on(IPC_CONFIG.CHANGED, payload => {
+      if ((payload as { smartEdit?: boolean })?.smartEdit) return;
+      clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        void loadConfig();
+      }, 80);
+    });
+    return () => { clearTimeout(timer); off?.(); };
   }, [loadConfig]);
 
   const configRef = useRef(config);
