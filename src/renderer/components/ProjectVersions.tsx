@@ -4,6 +4,7 @@ import { BranchesOutlined, CompressOutlined, ExpandOutlined, FileOutlined, Reloa
 import type { ChangeList, FileError, GitState, VersionRequest, VersionSource, VersionView } from '@shared/project-files';
 import { GitPanel } from './GitPanel';
 import { IPC_PROJECT_FILES } from '@shared/ipc-channels';
+import { projectLocation, relativeTo, type FileLocation } from '@shared/project-location';
 import { targetKey, type ExecutionTarget } from '@shared/project-ssh';
 import { usePaneSide } from './DockLayout';
 import { DiffView } from './DiffView';
@@ -77,11 +78,12 @@ function BatchCommit({ target, list, close, onSaved }: {
   </Modal>;
 }
 
-export function ProjectChanges({ projectId, target, revision, selected, select, repository, refreshTree }: {
-  projectId: string; target: VersionSource['target']; revision: number; selected: string; select: (file: string) => void;
+export function ProjectChanges({ projectId, target, onIgnored, selected, select, repository, refreshTree }: {
+  projectId: string; target: VersionSource['target']; onIgnored: (paths: string[]) => void; selected: string; select: (file: string) => void;
   repository?: { folder: string }; refreshTree: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const section = useRef<HTMLDivElement>(null);
   const { message } = App.useApp();
   const [data, setData] = useState<ChangeList | FileError | GitState | { uninitialized: true }>();
   const [folder, setFolder] = useState<string | null>('');
@@ -91,7 +93,8 @@ export function ProjectChanges({ projectId, target, revision, selected, select, 
   const [filter, setFilter] = useState('');
   const [expanded, setExpanded] = useState(false);
   const [batch, setBatch] = useState<ChangeList>();
-  const [refresh, reload] = useState(0);
+  const reload = useRef<(discover?: boolean) => void>(() => {});
+  const expandedList = useRef(false);
   const [initializing, setInitializing] = useState(false);
   async function initialize() {
     if (loading || initializing) return;
@@ -100,63 +103,98 @@ export function ProjectChanges({ projectId, target, revision, selected, select, 
       const result = await window.electronAPI.projectFiles.versions({ action: 'init', target });
       if (result && 'error' in result) return message.error(result.error);
       refreshTree();
+      reload.current(true);
     } catch { message.error('无法建立 Git 仓库，请检查目录权限'); }
     finally { setInitializing(false); }
   }
   function choose(value: string | null) {
     if (busy || initializing) return;
+    expandedList.current = true;
     setOpen(true);
+    if (folder === value) return reload.current(true);
     setFolder(value);
     setData(undefined);
     setFilter('');
     select('');
-    reload(n => n + 1);
   }
   useEffect(() => { if (repository) choose(repository.folder); }, [repository]);
   useEffect(() => {
-    if (!open) return;
-    let timer: number | undefined;
-    const stop = window.electronAPI.on(IPC_PROJECT_FILES.TASK_ENDED, payload => {
+    const api = window.electronAPI.projectFiles;
+    const root = projectLocation(target, folder ?? '');
+    const visible = () => !document.hidden && section.current?.checkVisibility({ visibilityProperty: true });
+    let disposed = false;
+    let running = false;
+    let pending = false;
+    async function read(discover: boolean) {
+      if (folder !== null && api.git) {
+        const result = await api.git({ action: 'status', target, folder, discover });
+        if ('error' in result || 'root' in result || 'uninitialized' in result) return result;
+        if (!('cache' in result)) return { error: '无法读取仓库状态' };
+      }
+      // SFTP 缓存比较需要读取文件内容，只有查看列表时才做。
+      if (disposed || !expandedList.current) return;
+      const result = await api.changes(target);
+      if ('uninitialized' in result && result.uninitialized) {
+        if (!disposed && folder === null) setFolder('');
+        return folder === null ? undefined : { uninitialized: true as const };
+      }
+      return result;
+    }
+    // 轮询和点击复用当前查询。任务或编辑在查询中完成时，只补一次最新状态。
+    async function refresh(discover = false, changed = false) {
+      if (!visible()) { pending = true; return; }
+      if (running) { pending ||= changed; return; }
+      running = true;
+      pending = false;
+      setLoading(true);
+      try {
+        const result = await read(discover);
+        if (disposed || !result) return;
+        if ('root' in result) {
+          const paths = result.ignored ?? [];
+          onIgnored(folder ? paths.map(path => folder + '/' + path) : paths);
+          if (discover || result.repositories.length) setRepositories(previous =>
+            discover && !folder ? result.repositories : [...new Set([...previous, ...result.repositories])]);
+        } else if ('uninitialized' in result) onIgnored([]);
+        setData(result);
+      } catch {
+        if (!disposed) setData({ error: '无法查看更改' });
+      } finally {
+        running = false;
+        if (!disposed) {
+          if (pending && visible()) void refresh();
+          else setLoading(false);
+        }
+      }
+    }
+    reload.current = discover => void refresh(discover);
+    const applied = (event: Event) => {
+      if (relativeTo(root, (event as CustomEvent<FileLocation>).detail)) void refresh(false, true);
+    };
+    const stopTask = window.electronAPI.on(IPC_PROJECT_FILES.TASK_ENDED, payload => {
       const task = payload as ExecutionTarget;
       if (task.projectId !== projectId) return;
       if (typeof target === 'string'
         ? task.kind !== 'local' || task.projectDirectory !== target
         : task.kind !== 'ssh' || targetKey(task) !== targetKey({ kind: 'ssh', projectId, ssh: target })) return;
-      // 并行任务连续结束时合并刷新，避免重复遍历远端目录。
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => reload(n => n + 1), 250);
+      void refresh(false, true);
     });
-    return () => { stop(); window.clearTimeout(timer); };
-  }, [open, projectId, target]);
-  useEffect(() => {
-    if (!open) return;
-    let active = true;
-    setLoading(true);
-    const api = window.electronAPI.projectFiles;
-    async function load() {
-      if (folder !== null && api.git) {
-        const result = await api.git({ action: 'status', target, folder });
-        if ('error' in result || 'root' in result || 'uninitialized' in result) return result;
-        if (!('cache' in result)) return { error: '无法读取仓库状态' };
-      }
-      if (!active) return;
-      const result = await api.changes(target);
-      if ('uninitialized' in result && result.uninitialized) {
-        // 查看缓存期间被外部删除，重新探测远端，避免误显示建仓入口。
-        if (active && folder === null) setFolder('');
-        return folder === null ? undefined : { uninitialized: true as const };
-      }
-      return result;
-    }
-    load().then(result => {
-      if (!active || !result) return;
-      if ('root' in result) setRepositories(previous => folder
-        ? [...new Set([...previous, folder, ...result.repositories])] : result.repositories);
-      setData(result);
-    }, () => { if (active) setData({ error: '无法查看更改' }); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [open, target, folder, revision, refresh]);
+    const resume = () => { if (pending && !running && visible()) void refresh(expandedList.current); };
+    const observer = new IntersectionObserver(resume);
+    if (section.current) observer.observe(section.current);
+    window.addEventListener('smart-edit-applied', applied);
+    document.addEventListener('visibilitychange', resume);
+    void refresh(expandedList.current);
+    const timer = window.setInterval(() => { if (!running && visible()) void refresh(); }, 30_000);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+      observer.disconnect();
+      window.removeEventListener('smart-edit-applied', applied);
+      document.removeEventListener('visibilitychange', resume);
+      stopTask();
+    };
+  }, [target, projectId, folder, onIgnored]);
   const native = data && 'root' in data ? data : undefined;
   const list = data && 'last' in data ? data : undefined;
   const rows = list?.files.filter(f => f.relative.toLowerCase().includes(filter.toLowerCase())) ?? [];
@@ -169,14 +207,19 @@ export function ProjectChanges({ projectId, target, revision, selected, select, 
   const cache = remote && (!!list || folder === null);
   const showCache = remote && (folder === null || native?.hasCache || (cache && choices.length > 1));
   const expandLabel = expanded ? '恢复目录和更改' : '展开更改面板';
-  return <div className="project-changes" data-open={open} data-expanded={open && expanded}>
+  return <div ref={section} className="project-changes" aria-busy={loading || busy} data-open={open} data-expanded={open && expanded}>
+    {(loading || busy) && <span className="git-progress" role="progressbar" aria-label={loading ? '正在检查更改' : '正在执行 Git 操作'} />}
     <div className="changes-toolbar">
       <button className="changes-heading" aria-expanded={open} aria-label={open ? '收起更改' : '查看更改'}
-        title="Git 更改" disabled={busy || initializing} onClick={() => { setOpen(!open); select(''); }}>
+        title="Git 更改" disabled={busy || initializing} onClick={() => {
+          expandedList.current = !open;
+          setOpen(!open);
+          select('');
+          if (!open) reload.current(true);
+        }}>
         <RightOutlined rotate={open ? 90 : 0} /><BranchesOutlined />更改
-        {open && <span>{native ? new Set(native.files.map(f => f.relative)).size : list?.files.length}</span>}
+        {(native || (open && list)) && <span>{native ? new Set(native.files.map(f => f.relative)).size : list?.files.length}</span>}
       </button>
-      {open && loading && <Spin size="small" />}
       {open && (showCache || choices.length > 1 || native?.prefix) &&
         <Select size="small" variant="borderless" aria-label="选择 Git 仓库" disabled={busy || initializing} className="git-repository"
           popupMatchSelectWidth={240}
@@ -196,15 +239,15 @@ export function ProjectChanges({ projectId, target, revision, selected, select, 
         {remote ? '建立 Git 仓库（本机缓存）' : '建立 Git 仓库'}
       </Button>}
     {batch && <BatchCommit target={target} list={batch} close={() => setBatch(undefined)}
-      onSaved={() => { setBatch(undefined); select(''); reload(n => n + 1); }} />}
+      onSaved={() => { setBatch(undefined); select(''); reload.current(); }} />}
     {open && native && <GitPanel key={native.root + native.branch} target={target} folder={folder ?? ''} state={native}
       busy={busy} setBusy={setBusy} loading={loading} historyOpen={!!selected}
-      refresh={tree => tree ? refreshTree() : reload(n => n + 1)} />}
+      refresh={tree => { if (tree) refreshTree(); reload.current(); }} />}
     {open && !native && <>
     {list && (list.files.length > 8 || filter) && <Input size="small" prefix={<SearchOutlined />} allowClear
       placeholder="筛选文件" value={filter} onChange={e => setFilter(e.target.value)} />}
     {data && 'error' in data ? <div role="alert" className="remote-state">{data.error}
-      <Button type="link" size="small" disabled={loading} onClick={() => reload(n => n + 1)}>重试</Button>
+      <Button type="link" size="small" disabled={loading} onClick={() => reload.current()}>重试</Button>
     </div> : list &&
       <div className="changes-scroll">
         {list.notice && <div className="remote-state">{list.notice}</div>}
@@ -220,7 +263,7 @@ export function ProjectChanges({ projectId, target, revision, selected, select, 
       </div>}
     </>}
     {selected && <ProjectVersions key={selected} source={{ target, relative: selected }} close={() => select('')}
-      afterSave={() => reload(n => n + 1)} />}
+      afterSave={() => reload.current()} />}
   </div>;
 }
 

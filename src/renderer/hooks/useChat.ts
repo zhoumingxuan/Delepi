@@ -1854,12 +1854,6 @@ const scheduleProjection = useCallback(() => {
       },
     );
     cleanups.push(unsubConversationUpdated);
-    cleanups.push(window.electronAPI.on(IPC_CONV.REMOVED, (payload: unknown) => {
-      const removed = new Set((payload as { ids: string[] }).ids);
-      for (const id of removed) conversationRuntimeStoreRef.current.delete(id);
-      setConversations(list => list.filter(item => !removed.has(item.id)));
-      if (conversationIdRef.current && removed.has(conversationIdRef.current)) switchConversation(null);
-    }));
 
     // ============================================================
     // chat:user-message-created

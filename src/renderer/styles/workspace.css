@@ -7,7 +7,10 @@
   content: ''; position: absolute; inset: 0 -1px; background: #4382db;
 }
 .workspace {
-  --line: #e5eaf2;
+  --line: #e2e7ee;
+  --sidebar-bg: #f6f8fb;
+  --row-hover: #eaeef4;
+  --row-selected: #e0ecfc;
   --muted: #63718a;
   --blue: #1266d9;
   display: flex;
@@ -29,19 +32,19 @@
 .workspace :where(button, .conversation-row) { transition: background-color .15s, color .15s; }
 .workspace *, .file-preview, .quick-list { scrollbar-width: thin; scrollbar-color: #c9d2e2 transparent; }
 .workspace-sidebar, .workspace-main, .workspace-inspector { display: flex; flex-direction: column; min-width: 0; height: 100%; }
-.workspace-sidebar { width: min(30vw, var(--sidebar-width, clamp(228px, 18vw, 276px))); background: #f6f8fb; border-right: 1px solid var(--line); }
+.workspace-sidebar { width: min(30vw, var(--sidebar-width, clamp(228px, 18vw, 276px))); background: var(--sidebar-bg); border-right: 1px solid var(--line); }
 .workspace-main { flex: 1; container-type: inline-size; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 22px 23px 20px; font: 700 22px/1.3 'Segoe UI', sans-serif; letter-spacing: -.7px; color: #112448; }
 .brand img { width: 33px; height: 33px; border-radius: 9px; }
-.brand .open-workspace { margin-inline-start: auto; color: #536780; }
 .nav-actions > .ant-btn { min-height: 2.5em; border-radius: 10px; }
 .nav-actions { display: grid; padding: 0 16px 10px; gap: 7px; }
-.nav-actions .ant-btn-primary { height: 39px; border-radius: 10px; font-weight: 500; box-shadow: 0 3px 8px #255bda1c; }
+.nav-actions .ant-btn-primary { height: 39px; border-radius: 10px; font-weight: 500; box-shadow: none; }
 .workspace .nav-item, .project-filter { display: flex; align-items: center; gap: 11px; width: 100%; padding: 0 12px; min-height: 36px; color: #374660; border-radius: 8px; }
 .nav-item > .anticon, .project-filter > .anticon { font-size: 16px; color: #516580; }
-.workspace .nav-item:hover, .conversation-row:hover, .workspace .history-heading button:hover { background: #e9eef6; }
+.workspace .nav-item:hover, .conversation-row:hover, .workspace .history-heading button:hover { background: var(--row-hover); }
 .nav-item kbd { margin-left: auto; color: #69778e; font: 12px 'Segoe UI', sans-serif; border: 1px solid #dce2ec; border-radius: 5px; padding: 1px 6px 2px; background: #fff9; }
-.project-filter { width: auto; margin: 0 16px; padding: 0 6px 0 12px; background: #fff; border: 1px solid #e0e6ef; gap: 2px; }
+.project-filter { width: auto; margin: 0 16px; padding: 0 6px 0 12px; gap: 2px; }
+.project-filter:is(:hover, :focus-within) { background: var(--row-hover); }
 .project-filter .ant-select { flex: 1; min-width: 0; }
 .project-filter .ant-btn { color: #62738e; }
 .workspace-sidebar .project-tabs { flex: 1; min-height: 0; margin-top: 8px; }
@@ -74,7 +77,8 @@
 .history-empty { font-size: 13px; color: #738199; text-align: center; padding: 36px 8px; }
 .history-list h3 { font-weight: 400; font-size: 12px; color: #748298; margin: 13px 10px 6px; }
 .conversation-row { display: grid; grid-template-columns: minmax(0, 1fr) 30px; align-items: center; border-radius: 9px; margin-bottom: 2px; color: #35445c; }
-.conversation-row[data-active=true], .workspace button[aria-pressed=true]:not(.example-tabs button) { background: #e2efff; color: #155bb8; }
+.conversation-row[data-active=true], .workspace :is(.panel-actions, .history-heading, .compose-bar, .changes-scroll) button[aria-pressed=true] {
+  background: var(--row-selected); color: #155bb8; }
 .workspace .conversation-open { display: flex; align-items: center; padding: 9px 0 9px 11px; gap: 10px; font-size: 13.5px; min-width: 0; }
 .conversation-open > :first-child { color: #74839c; }
 .conversation-row[data-active=true] .conversation-open > :first-child { color: inherit; }
@@ -85,6 +89,32 @@
 .conversation-row:is(:hover,:focus-within,[data-active=true]) .row-menu, .conversation-row .ant-dropdown-open { opacity: 1; }
 .sidebar-footer { border-top: 1px solid var(--line); padding: 10px 16px; }
 .local-note { display: flex; gap: 8px; align-items: center; color: #6c7a90; padding: 10px 12px 4px; font-size: 12px; }
+/* 文件树和更改共用侧栏高度。底部入口横排，给两个列表留出独立滚动空间。 */
+.workspace-sidebar:has(.project-tabs) .sidebar-footer {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr .8fr;
+  padding: .42em .6em;
+}
+.workspace-sidebar:has(.project-tabs) .sidebar-footer .nav-item {
+  flex-direction: column;
+  justify-content: center;
+  font-size: .86em;
+  gap: .28em;
+  padding: .4em 0;
+  white-space: nowrap;
+}
+.workspace-sidebar:has(.project-tabs) .local-note { display: none; }
+.workspace-sidebar:has(.project-tabs) .brand { padding-block: clamp(.48em, 1.6vh, 1em); }
+.workspace-sidebar:has(.project-tabs) .nav-actions { gap: .3em; padding-bottom: .35em; }
+@container stage (height < 44rem) {
+  .workspace-sidebar:has(.project-tabs) .nav-actions:has(.ant-btn + .ant-btn) {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.3em), 1fr));
+    padding-inline: .62em;
+  }
+  .workspace-sidebar .nav-actions .ant-btn { height: auto; gap: .3em; padding-inline: .18em; font-size: .92em; }
+  .workspace-sidebar .nav-actions:has(.ant-btn + .ant-btn) .ant-btn-icon { display: none; }
+  .workspace-sidebar .nav-actions .nav-item { grid-column: 1 / -1; }
+}
 .workspace-header, .workspace-inspector .task-heading { flex: none; height: 58px; display: flex; align-items: center; gap: 6px; padding: 0 18px; border-bottom: 1px solid var(--line); }
 .workspace-header .ant-btn { color: #50617b; }
 .workspace-title { flex: 1; font-size: 15px; font-weight: 600; padding-left: 3px; }
@@ -115,10 +145,10 @@
 .start-heading { text-align: center; position: relative; }
 .brand-wave { width: 88%; height: 108px; max-width: 650px; display: block; margin: 0 auto; }
 .start-heading h1 { margin: 4px 0 32px; font-size: clamp(26px, 3.4cqw, 32px); line-height: 1.35; letter-spacing: .5px; font-weight: 600; color: #172642; }
-.compose-box { padding: 10px 13px 12px; position: relative; background: white; border: 1px solid #d7dfed; border-radius: 18px; box-shadow: 0 4px 16px #2137620a; transition: box-shadow .2s, border-color .2s; }
-.start-workspace .compose-box { padding: 15px 15px 14px; border-radius: 20px; box-shadow: 0 8px 32px #35598a10, 0 2px 6px #38537308; }
-.compose-box:focus-within { border-color: #88aefa; box-shadow: 0 0 0 3px #3878ff10, 0 8px 30px #35598a0d; }
-.compose-box[data-dragging=true] { outline: 2px dashed #4586d9; outline-offset: -3px; background: #f0f7ff; }
+.compose-box { padding: 10px 13px 12px; position: relative; background: #fff; border: 1px solid #d7dce3; border-radius: 1em; transition: border-color .15s; }
+.start-workspace .compose-box { padding: 15px 15px 14px; border-radius: 1.15em; }
+.compose-box:focus-within { border-color: #818d9e; }
+.compose-box[data-dragging=true] { border-color: transparent; }
 .compose-box textarea.ant-input { font-size: 15px; line-height: 1.7; padding: 4px 7px; resize: none; }
 .compose-box textarea::placeholder { color: #8491a8; }
 .compose-bar { display: flex; gap: 2px; align-items: center; margin-top: 8px; }
@@ -302,7 +332,11 @@
 .memory-summary .ant-tag { background: #e9f5f4; color: #1d716b; }
 .memory-library .ant-table-cell { padding: 12px 8px !important; }
 .memory-library .ant-table-tbody .ant-btn-dangerous:not(:hover) { color: #69788d; }
-.chat-message-list .ant-bubble-list-scroll-content { gap: 18px; }
+/* 消息之间只保留列表间距，避免气泡上下内边距叠加。 */
+.chat-message-list .ant-bubble-list-scroll-content { gap: 1.2em; }
+.chat-message-list .ant-bubble-list-scroll-content > .ant-bubble { padding-block: 0; }
+.chat-message-list .chat-user-bubble .chat-user-bubble-footer { margin-block-start: .2em; }
+.chat-message-list .chat-user-bubble:has(.chat-user-copy-action) + .ant-bubble { margin-top: -.65em; }
 .chat-message-list .ant-bubble-list-scroll-content > .ant-bubble.memory-bubble {
   padding-block: 0;
   contain-intrinsic-size: auto 32px;
@@ -344,22 +378,22 @@
 .sheet-title .ant-select { width: 180px; min-width: 100px; }
 .sheet-title small { font-size: 12px; }
 .sheet-bar .ant-input-affix-wrapper { width: 180px; }
-.cell-bar { grid-column: 1/-1; padding: 6px 10px; min-height: 40px; border: 1px solid #dce5ee; border-radius: 7px; background: #f7f9fc; }
+.cell-bar { grid-column: 1/-1; padding: 6px 10px; min-height: 40px; background: #f5f7fa; }
 .cell-bar strong { color: #106a56; padding-right: 12px; border-right: 1px solid #cedce6; }
 .cell-bar .cell-value, .cell-bar code { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; color: #192943; font-variant-numeric: tabular-nums; }
 .cell-bar code { color: #2364af; }
 .cell-bar small { flex-shrink: 0; font-size: 12px; }
 .cell-bar .ant-btn { margin-left: auto; flex: none; }
-.sheet-scroll { grid-column: 1/-1; max-height: 49vh; overflow: auto; border-radius: 8px; border: 1px solid #dce5ee; }
+.sheet-scroll { grid-column: 1/-1; max-height: 49vh; overflow: auto; border-block-start: 1px solid #dce5ee; border-inline-start: 1px solid #dce5ee; }
 .empty-sheet { padding: 44px; text-align: center; }
 .sheet-scroll table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 14px; color: #182a43; font-variant-numeric: tabular-nums; }
 .sheet-scroll :is(th, td) { border: none; border-right: 1px solid #e3eaf1; border-bottom: 1px solid #e3eaf1; padding: 0; min-width: 104px; }
 .sheet-scroll th { position: sticky; font-size: 12px; font-weight: 500; background: #f2f6fa; color: #576884; z-index: 1; height: 30px; }
 .sheet-scroll thead th { top: 0; }
-.sheet-scroll th:first-child { left: 0; min-width: 48px; }
+.sheet-scroll th:first-child { left: 0; width: 1%; min-width: 4em; padding-inline: .5em; white-space: nowrap; }
 .sheet-scroll thead th:first-child { z-index: 2; }
 .sheet-scroll tr:hover { background: #f5f9ff; }
-.sheet-scroll td button { display: block; width: 100%; max-width: 340px; height: 35px; margin: 0; padding: 6px 10px; background: transparent; border: 0; color: inherit; cursor: pointer; font: inherit; text-align: left; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.sheet-scroll td button { display: block; width: 100%; contain: inline-size; height: 2.5em; margin: 0; padding: 6px 10px; background: transparent; border: 0; color: inherit; cursor: pointer; font: inherit; text-align: left; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .sheet-scroll button[data-number=true] { text-align: right; }
 .sheet-scroll button[data-missing=true] { color: #9c5617; }
 .sheet-scroll button[aria-pressed=true], .sheet-scroll button:focus-visible { background: #e9f7f2; outline: 2px solid #18856e; outline-offset: -2px; }

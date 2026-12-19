@@ -1,11 +1,11 @@
 import { useContext, useEffect, useState } from 'react';
 import { App, Button, Drawer, Dropdown, Input, Spin } from 'antd';
-import { ArrowDownOutlined, ArrowUpOutlined, BranchesOutlined, CheckOutlined, CloudDownloadOutlined,
+import { SyncOutlined, ArrowUpOutlined, BranchesOutlined, CheckOutlined, CloudDownloadOutlined,
   FileOutlined, MinusOutlined, MoreOutlined, PlusOutlined, SearchOutlined, UndoOutlined } from '@ant-design/icons';
 import { canDiscard, type GitAction, type GitItem, type GitState, type VersionSource } from '@shared/project-files';
 import { usePaneSide } from './DockLayout';
 import { DiffView } from './DiffView';
-import { EditingFiles } from './EditorWorkspace';
+import { EditingFiles } from '../lib/editing-files';
 
 type Repo = { target: VersionSource['target']; folder: string; state: GitState };
 type Props = Repo & {
@@ -13,7 +13,7 @@ type Props = Repo & {
   refresh: (tree?: boolean) => void;
 };
 const labels = { A: '新增', M: '修改', D: '删除', U: '未跟踪', C: '冲突' };
-const verbs = { stage: '暂存', unstage: '取消暂存', restore: '放弃更改', commit: '提交', fetch: '获取', pull: '拉取', push: '推送', publish: '发布分支' };
+const verbs = { stage: '暂存', unstage: '取消暂存', restore: '放弃更改', commit: '提交', fetch: '获取', pull: '拉取', sync: '同步', push: '推送', publish: '发布分支' };
 const same = (a: GitItem | undefined, b: GitItem) => a?.relative === b.relative && a.staged === b.staged;
 
 function GitDiff({ target, folder, state, file, close }: Repo & { file: GitItem; close: () => void }) {
@@ -60,6 +60,7 @@ export function GitPanel({ target, folder, state, busy, setBusy, loading, histor
     setBusy(true);
     setPending(action);
     const { root, head, index } = state;
+    let refreshTree = false;
     try {
       const request = {
         action, target, folder, expected: { root, branch, head, index, remote, destination: state.destination },
@@ -67,9 +68,7 @@ export function GitPanel({ target, folder, state, busy, setBusy, loading, histor
       };
       let result = await window.electronAPI.projectFiles.git(request);
       if ('restoreVersion' in result && paths?.length) {
-        const opened = editors.some(({ versionSource: source }) => source &&
-          JSON.stringify(source.target) === JSON.stringify(target) &&
-          paths.some(path => source.relative === (folder ? folder + '/' + path : path)));
+        const opened = paths.some(path => editors.inUse(target, folder ? folder + '/' + path : path));
         if (opened) return message.warning('请先关闭要放弃更改的文件');
         const deleting = new Set(result.untracked);
         const local = typeof target === 'string';
@@ -90,6 +89,7 @@ export function GitPanel({ target, folder, state, busy, setBusy, loading, histor
       }
       if ('error' in result) message.error(result.error);
       else if ('done' in result) {
+        refreshTree = action === 'pull' || action === 'restore' || !!result.worktreeChanged;
         if (action === 'commit') setSummary('');
         if (action !== 'stage' && action !== 'unstage') message.success(verbs[action] + '完成');
       }
@@ -97,7 +97,7 @@ export function GitPanel({ target, folder, state, busy, setBusy, loading, histor
     finally {
       setPending(undefined);
       setBusy(false);
-      refresh(action === 'pull' || action === 'restore');
+      refresh(refreshTree);
     }
   }
 
@@ -124,7 +124,7 @@ export function GitPanel({ target, folder, state, busy, setBusy, loading, histor
         return <div className="git-line git-file" key={relative} data-active={active}>
           <button className="change-file" data-kind={status} title={relative} aria-pressed={active}
             onClick={() => select(file)}>
-            <FileOutlined /><span>{relative.slice(split + 1)}{split > 0 && <small>{relative.slice(0, split)}</small>}</span>
+            <FileOutlined /><span><span className="git-name">{relative.slice(split + 1)}</span>{split > 0 && <small>{relative.slice(0, split)}</small>}</span>
             <b title={labels[status]} aria-label={labels[status]}>{status}</b>
           </button>
           {canDiscard(file) && restore([relative], '放弃更改 ' + relative)}
@@ -137,19 +137,19 @@ export function GitPanel({ target, folder, state, busy, setBusy, loading, histor
 
   const canPull = sync && !!remote && !files.length;
   const canPush = sync && !!remote && !behind && ahead > 0;
-  const pullTitle = files.length ? '请先处理当前更改' : '拉取 ' + upstream + '（仅快进）';
-  const pushTitle = behind ? '请先拉取上游更改' : !ahead ? '没有待推送的提交' : '推送到 ' + upstream;
+  const syncTitle = state.prefix ? '请在仓库根目录同步' : files.length ? '请先处理未提交的更改' :
+    '从 ' + upstream + ' 拉取并推送本地提交';
+  const publish = !upstream && (remotes.includes('origin') ? 'origin' : remotes.length === 1 ? remotes[0] : '');
+  const pushTitle = state.prefix ? '请在仓库根目录推送' : behind ? '请先拉取上游更改' :
+    !ahead ? '没有待推送的提交' : '推送 ' + ahead + ' 个提交到 ' + upstream;
   const visible = files.some(f => f.relative.toLowerCase().includes(filter.toLowerCase()));
   return <div className="git-panel">
     <div className="git-line git-branch">
       <BranchesOutlined />
       <span title={state.root + (upstream ? ' → ' + upstream : '')}>{branch || state.head.slice(0, 8)}</span>
-      {!!remote && <>
-        <Button size="small" type="text" icon={<ArrowDownOutlined />} title={pullTitle} aria-label="拉取"
-          loading={pending === 'pull'} disabled={blocked || !canPull} onClick={() => run('pull')}>{behind || null}</Button>
-        <Button size="small" type="text" icon={<ArrowUpOutlined />} title={pushTitle} aria-label="推送"
-          loading={pending === 'push'} disabled={blocked || !canPush} onClick={() => run('push')}>{ahead || null}</Button>
-      </>}
+      {!!remote && <span className="git-tracking" title={upstream + ' · 待拉取 ' + behind + '，待推送 ' + ahead}>
+        ↓{behind} ↑{ahead}
+      </span>}
       {!!remotes.length && <Dropdown trigger={['click']} disabled={blocked} menu={{ items: [
         ...remotes.map(name => ({ key: 'fetch:' + name, icon: <CloudDownloadOutlined />, label: '获取 ' + name,
           disabled: !!state.prefix, onClick: () => run('fetch', undefined, name) })),
@@ -159,9 +159,19 @@ export function GitPanel({ target, folder, state, busy, setBusy, loading, histor
         ] : remotes.map(name => ({ key: 'publish:' + name, label: '发布分支到 ' + name,
           disabled: !sync, onClick: () => run('publish', undefined, name) }))),
       ] }}>
-        <Button type="text" size="small" icon={<MoreOutlined />} aria-label="Git 同步" title="Git 同步" />
+        <Button type="text" size="small" icon={<MoreOutlined />} aria-label="更多 Git 操作" title="更多 Git 操作" />
       </Dropdown>}
     </div>
+    {!!remote && <div className="git-actions">
+      <Button size="small" type="text" icon={<SyncOutlined />} aria-label="同步" title={syncTitle} loading={pending === 'sync'}
+        disabled={blocked || !canPull} onClick={() => run('sync')}>同步</Button>
+      <Button size="small" type="text" icon={<ArrowUpOutlined />} aria-label="推送" title={pushTitle} loading={pending === 'push'}
+        disabled={blocked || !canPush} onClick={() => run('push')}>推送</Button>
+    </div>}
+    {publish && <Button size="small" type="text" block icon={<ArrowUpOutlined />} loading={pending === 'publish'}
+      disabled={blocked || !sync} title={state.prefix ? '请在仓库根目录发布分支' :
+        !state.head ? '请先提交更改' : '推送当前分支并设置上游'}
+      onClick={() => run('publish', undefined, publish)}>发布分支到 {publish}</Button>}
     <div className="git-line git-commit">
       <Input size="small" value={summary} aria-label="提交说明" maxLength={500} disabled={busy}
         placeholder="提交说明" onChange={e => setSummary(e.target.value)} />
@@ -173,7 +183,7 @@ export function GitPanel({ target, folder, state, busy, setBusy, loading, histor
     {(files.length > 8 || filter) && <Input size="small" prefix={<SearchOutlined />} allowClear
       placeholder="筛选文件" value={filter} onChange={e => setFilter(e.target.value)} />}
     {group(true)}{group(false)}
-    {!visible && <div className="history-empty">{filter ? '无匹配文件' : '暂无更改'}</div>}
+    {!visible && <div className="history-empty">{filter ? '无匹配文件' : '没有未提交的更改'}</div>}
     {diff && !historyOpen && <GitDiff state={state} folder={folder} target={target} file={diff} close={() => select(undefined)} />}
   </div>;
 }

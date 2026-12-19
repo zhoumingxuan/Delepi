@@ -1,7 +1,7 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import { App, Button, Dropdown, Input, Modal, Select, Tabs } from 'antd';
 import {
-  SwitcherOutlined, CloudServerOutlined, DesktopOutlined, FolderOutlined, FolderAddOutlined, ClearOutlined, DatabaseOutlined, DeleteOutlined, EditOutlined, HddOutlined,
+  CloudServerOutlined, DesktopOutlined, FolderOutlined, FolderAddOutlined, ClearOutlined, DatabaseOutlined, DeleteOutlined, EditOutlined, HddOutlined,
   MessageOutlined, MoreOutlined, PlusOutlined, SearchOutlined, SettingOutlined, TeamOutlined,
 } from '@ant-design/icons';
 import type { ConversationListItem } from '../hooks/useChat';
@@ -65,9 +65,6 @@ export const Sidebar = memo(function Sidebar({
   const project = projects.find(p => p.id === filter);
   const hasLocal = !!project && isAbsoluteDirectory(project.path);
   const remoteReader = useMemo(() => project?.ssh && createDirectoryReader(project.ssh), [project?.id, project?.ssh]);
-  useEffect(() => {
-    if (directory !== 'ssh') return remoteReader?.listen(() => {});
-  }, [directory, remoteReader]);
   const folder = directory === 'ssh' ? project?.ssh : directory === 'local' && hasLocal ? project?.path : undefined;
   const [editor, setEditor] = useState<ProjectDetails | null>(null);
   const editProject = useCallback(() => { if (project) setEditor(project); }, [project]);
@@ -161,10 +158,7 @@ export const Sidebar = memo(function Sidebar({
 
   return (
     <aside className="workspace-sidebar" aria-label="对话导航">
-      <DockTitle pane="sidebar" className="brand"><img src={logo} draggable={false} alt="" />Delepi
-        <Button type="text" className="open-workspace" title={/Mac/.test(navigator.platform) ? '新建窗口 (⌘ N)' : '新建窗口 (Ctrl N)'} aria-label="新建窗口"
-          icon={<SwitcherOutlined />} onClick={() => window.electronAPI.openWindow()} />
-      </DockTitle>
+      <DockTitle pane="sidebar" className="brand"><img src={logo} draggable={false} alt="" />Delepi</DockTitle>
       <div className="nav-actions">
         {project?.ssh && onLocalChat ? <>
           <Button type="primary" block aria-label="远端新建对话" icon={<CloudServerOutlined />} title={'连接 ' + project.ssh.host + '，在远端目录中执行任务'}

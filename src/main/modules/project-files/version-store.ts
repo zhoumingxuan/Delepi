@@ -58,12 +58,11 @@ export function gitAt(cwd: string, signal?: AbortSignal) {
   return (args: string[], input?: Buffer, index?: string) => new Promise<Buffer>((resolve, reject) => {
     const child = execFile(gitLocation, ['--no-pager', '-c', 'core.quotepath=false',
       '-c', 'core.fsmonitor=false', '-c', 'color.ui=false', ...args], {
-      cwd, env: index ? { ...env, GIT_INDEX_FILE: index } : args[0] === 'check-ignore' ? { ...env, GIT_LITERAL_PATHSPECS: '0' } : env,
+      cwd, env: index ? { ...env, GIT_INDEX_FILE: index } : env,
       signal, windowsHide: true,
       timeout: ['fetch', 'pull', 'push'].includes(args[0]) ? 90000 : 20000, maxBuffer: 8 * 1024 * 1024, encoding: 'buffer',
     }, (error, stdout, stderr) => {
-      if (!error || (error.code === 1 && (args[0] === 'check-ignore' ||
-          (args[0] === 'diff' && args[1] === '--no-index')))) return resolve(stdout);
+      if (!error || (error.code === 1 && args[0] === 'diff' && args[1] === '--no-index')) return resolve(stdout);
       const reason = stderr.toString().trim();
       reject(new ProjectFileError(signal?.aborted ? '已取消' :
         error.code === 'ENOENT' ? '未找到内置 Git 或项目目录' :

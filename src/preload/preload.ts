@@ -27,7 +27,7 @@ import type {
 } from '@shared/types/memory';
 
 const electronAPI = {
-  openWindow: () => ipcRenderer.send(IPC_DIALOG.NEW_WINDOW),
+  openMainWindow: () => ipcRenderer.send(IPC_DIALOG.OPEN_MAIN),
   showWorkspace: () => ipcRenderer.send(IPC_DIALOG.SHOW_WORKSPACE),
   editorReady: () => ipcRenderer.send(IPC_DIALOG.EDITOR_READY),
   viewing: (id: string | null) => ipcRenderer.send(IPC_CHAT.VIEWING, id),

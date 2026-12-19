@@ -1,6 +1,6 @@
 import type { ProjectSsh } from './project-ssh';
 
-export type DirectoryEntry = { name: string; type: 'directory' | 'file' | 'link'; ignored?: boolean };
+export type DirectoryEntry = { name: string; type: 'directory' | 'file' | 'link' };
 export type DirectoryListing = { directory: string; entries: DirectoryEntry[]; mtime?: number } | FileError;
 export type DirectoryProbe = { relative: string; mtime?: number };
 
@@ -26,19 +26,20 @@ export const canDiscard = (file: GitItem) =>
   !file.staged && (file.status === 'M' || file.status === 'D' || file.status === 'U');
 export type GitState = {
   hasCache?: boolean;
+  ignored?: string[];
   root: string; branch: string; head: string; prefix: string; index: string;
   files: GitItem[]; repositories: string[]; outside: boolean; conflicts: boolean;
   upstream: string; remote: string; remotes: string[]; destination: string; ahead: number; behind: number;
 };
-export type GitAction = 'stage' | 'unstage' | 'restore' | 'commit' | 'fetch' | 'pull' | 'push' | 'publish';
+export type GitAction = 'stage' | 'unstage' | 'restore' | 'commit' | 'fetch' | 'pull' | 'push' | 'sync' | 'publish';
 type GitLocation = { target: VersionSource['target']; folder: string };
 export type GitRequest = GitLocation & (
-  | { action: 'status' }
+  | { action: 'status'; discover?: boolean }
   | { action: 'diff'; file: GitItem; root: string }
   | { action: GitAction; expected: Pick<GitState, 'root' | 'branch' | 'head' | 'index' | 'remote' | 'destination'>;
       paths?: string[]; message?: string; remote?: string; restoreVersion?: string }
 );
-export type GitResult = GitState | FileError | { patch?: string; notice?: string } | { cache: true } | { done: true } | { uninitialized: true }
+export type GitResult = GitState | FileError | { patch?: string; notice?: string } | { cache: true } | { done: true; worktreeChanged?: boolean } | { uninitialized: true }
   | { restoreVersion: string; untracked: string[] };
 export type VersionRequest =
   | { action: 'init'; target: string | ProjectSsh }
@@ -60,7 +61,7 @@ export interface ProjectFiles {
   git: (request: GitRequest) => Promise<GitResult>;
   watchDirectory: (directory: string, changed: () => void) => (() => void) | undefined;
   refreshRemote: (target: ProjectSsh, folders: DirectoryProbe[]) =>
-    Promise<{ relative: string; listing: DirectoryListing }[] | FileError>;
+    Promise<{ relative: string; listing?: DirectoryListing }[] | FileError>;
   checkRoot: (target: VersionSource['target']) => Promise<FileError | null>;
   modify: (request: TreeRequest) => Promise<{ ok: true } | FileError>;
   saveAs: (file: VersionSource) => Promise<{ path: string } | FileError | null>;

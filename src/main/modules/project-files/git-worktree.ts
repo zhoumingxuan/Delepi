@@ -1,7 +1,6 @@
 import { readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import type { Client } from 'ssh2';
-import type { DirectoryEntry } from '../../../shared/project-files';
 import { projectSsh } from '../../../shared/project-ssh';
 import { withProjectClient } from '../ssh/client';
 import { ProjectFileError, validateRelative } from './common';
@@ -19,14 +18,13 @@ function remoteCommand(client: Client, directory: string, folder: string) {
   const enter = 'cd ' + dir + ' && ' + (folder
     ? 'base=$(pwd -P) && cd ' + quote('./' + folder) + ' && [ "$(pwd -P)" = "${base%/}/"' + quote(folder) + ' ] && ' : '');
   return (args: string[], input?: Buffer) => new Promise<Buffer>((resolve, reject) => {
-    const env = 'LC_ALL=C GIT_LITERAL_PATHSPECS=' + (args[0] === 'check-ignore' ? '0' : '1') +
-      ' GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0';
+    const env = 'LC_ALL=C GIT_LITERAL_PATHSPECS=1 GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0';
     const command = enter + env + ' git --no-pager -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false ';
     let expired = false;
     const deadline = setTimeout(() => {
       expired = true;
       reject(new ProjectFileError('远端 Git 未响应，请刷新后核对'));
-    }, args[0] === 'check-ignore' ? 1500 : 15000);
+    }, 15000);
     client.exec(command + args.map(quote).join(' '), (error, channel) => {
       clearTimeout(deadline);
       if (error) return reject(error.message === 'Unable to exec'
@@ -38,7 +36,7 @@ function remoteCommand(client: Client, directory: string, folder: string) {
       const timer = setTimeout(() => {
         reject(new ProjectFileError('远端 Git 操作超时，请刷新后核对'));
         channel.close();
-      }, args[0] === 'check-ignore' ? 1500 : 90000);
+      }, 90000);
       channel.stderr.on('data', chunk => { if (reason.length < 1024) reason += chunk.toString(); });
       channel.on('data', (chunk: Buffer) => {
         if ((size += chunk.length) <= 8 * 1024 * 1024) output.push(chunk);
@@ -49,7 +47,7 @@ function remoteCommand(client: Client, directory: string, folder: string) {
         clearTimeout(timer);
         if (code === 127 || (args[0] === 'rev-parse' && /This service allows sftp connections only/i.test(reason + output[0]?.toString()))) {
           reject(new GitUnavailable('远端不支持 Git 命令'));
-        } else if (code === 0 || (code === 1 && args[0] === 'check-ignore')) resolve(Buffer.concat(output));
+        } else if (code === 0) resolve(Buffer.concat(output));
         else reject(new ProjectFileError(reason.trim().replace(/(https?:\/\/)[^\s/]+@/gi, '$1').slice(0, 420) || '远端 Git 命令失败'));
       });
       channel.end(input);
@@ -109,18 +107,4 @@ export async function subrepositories(target: ProjectRoot) {
     }
   }
   return result;
-}
-
-// 当前层只查询一次，不递归遍历被忽略的目录。
-export async function markIgnored(target: ProjectRoot, entries: DirectoryEntry[]) {
-  const directory = typeof target === 'string' ? target : target.directory;
-  if (!entries.length || directory.split(/[\\/]/).includes('.git')) return;
-  try {
-    const names = entries.filter(e => e.name !== '.git').map(e => './' + e.name + (e.type === 'directory' ? '/' : ''));
-    if (!names.length) return;
-    const bytes = await withWorktree(target, '', git =>
-      git(['check-ignore', '-z', '--stdin'], Buffer.from(names.join('\0') + '\0')));
-    const ignored = new Set(bytes.toString().split('\0').map(s => s.replace(/^\.\//, '').replace(/\/$/, '')));
-    for (const entry of entries) if (ignored.has(entry.name)) entry.ignored = true;
-  } catch { /* 无仓库、远端没有 Git 或只有 SFTP 时仍可浏览目录 */ }
 }

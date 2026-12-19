@@ -6,9 +6,10 @@ const { execFileSync } = require('node:child_process');
 
 // electron-builder 会整目录复制 electronDist，只交给它运行文件，避免混入开发时生成的 data。
 async function installedElectron({ packager, platformName, version, arch }) {
-  if (platformName !== 'win32' || process.platform !== 'win32') return;
+  if (platformName !== process.platform) return;
   const dist = path.join(packager.projectDir, 'node_modules', 'electron', 'dist');
-  const exe = path.join(dist, 'electron.exe');
+  const binary = { win32: 'electron.exe', darwin: 'Electron.app/Contents/MacOS/Electron', linux: 'electron' };
+  const exe = path.join(dist, binary[platformName]);
   if (!fs.existsSync(exe)) return;
   const actual = execFileSync(exe, ['-p', 'process.versions.electron + "/" + process.arch'], {
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', NODE_OPTIONS: '' },
@@ -17,6 +18,11 @@ async function installedElectron({ packager, platformName, version, arch }) {
   if (actual !== version + '/' + arch) {
     console.log(`[electron] 已安装 ${actual}，目标 ${version}/${arch}，改用打包器缓存`);
     return;
+  }
+  // macOS 的打包器只复制 Electron.app。Linux 会复制整个目录，不能带上开发数据。
+  if (platformName === 'darwin') return dist;
+  if (platformName === 'linux') {
+    return fs.existsSync(path.join(dist, 'data')) ? undefined : dist;
   }
   const files = [
     'electron.exe', 'LICENSE', 'LICENSES.chromium.html', 'resources.pak', 'icudtl.dat',
@@ -55,7 +61,12 @@ async function rebuildNative(buildPath, electronVersion, platform, arch) {
 
 exports.beforePack = async ({ packager, arch, electronPlatformName }) => {
   const { Arch } = require('electron-builder');
-  if (electronPlatformName === 'win32') packager.config.electronDist ??= installedElectron;
+  require('./build-cache.cjs').configureBuildCache();
+  packager.config.electronDist ??= installedElectron;
+  packager.config.electronDownload ??= {};
+  packager.config.electronDownload.cache ??= process.env.ELECTRON_CACHE;
+  // macOS 和 Linux 保留 electron-builder 原有的原生依赖重建流程。
+  if (electronPlatformName !== 'win32') return;
   await rebuildNative(packager.info.appDir, packager.info.framework.version, electronPlatformName, Arch[arch]);
 };
 

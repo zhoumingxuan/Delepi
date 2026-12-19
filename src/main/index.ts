@@ -3,7 +3,7 @@
  * 创建 BrowserWindow，初始化数据库、注册 IPC 处理器、挂载客户端自动更新调度
  */
 
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, dialog } from 'electron';
 import path from 'path';
 import { IPC_DIALOG } from '@shared/ipc-channels';
 import { mkdir, readdir, rm } from 'node:fs/promises';
@@ -56,7 +56,7 @@ const pendingFiles = new WeakMap<BrowserWindow, WindowRequest[]>();
 const workspaces = createWorkspaceManager(app, {
   create: createWindow,
   bind(window, open) {
-    lifecycle.bind(window, open);
+    lifecycle.bind(window);
     registerWindowIpc(window, open);
     const contents = window.webContents;
     pendingFiles.set(window, []);
@@ -73,6 +73,12 @@ const workspaces = createWorkspaceManager(app, {
   async load(window, request) {
     if (!request.file) await ensureChatServices();
     if (!window.isDestroyed()) loadWorkspace(window, request);
+  },
+  async duplicate(window) {
+    await dialog.showMessageBox(window, {
+      type: 'error', title: 'Delepi', message: 'Delepi 主窗口已打开',
+      detail: '只能打开一个主窗口。你可以同时打开多个文件编辑器。', buttons: ['确定'], noLink: true,
+    });
   },
   async deliver(window, request) {
     if (!request.file) await ensureChatServices();
@@ -249,7 +255,7 @@ app.whenReady().then(() => {
   if (!workspaces.primary) return;
   writeMainLog('INFO', 'whenReady', '启动链开始');
   try {
-    lifecycle.menu(workspaces.open);
+    lifecycle.menu();
     writeMainLog('INFO', 'Menu.setApplicationMenu', 'OK');
   } catch (err) {
     writeMainLog('ERROR', 'Menu.setApplicationMenu', '失败', err);

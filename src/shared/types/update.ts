@@ -20,6 +20,7 @@ export type UpdatePlatform = 'win10' | 'linux' | 'mac';
 export interface UpdatePackageInfo {
   fileName: string;
   size: number;
+  downloadSize?: number;
   sha256: string;
 }
 

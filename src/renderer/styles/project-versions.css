@@ -13,19 +13,37 @@
 .version-comparison [role=status] { padding: 40px 10px; text-align: center; color: #546682; }
 .version-comparison pre { margin: 0; font: 13px/1.7 Consolas, monospace; }
 .directory-tree { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.project-changes { display: flex; flex-direction: column; padding: 4px 10px; border-top: 1px solid #dfe6ee; }
+.git-progress {
+  position: absolute;
+  inset: 0 0 auto;
+  height: .14rem;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--ant-color-primary, #3676da), transparent) no-repeat;
+  background-size: 45% 100%;
+  animation: git-progress 1.3s linear infinite;
+}
+@keyframes git-progress { from { background-position: -85% 0; } to { background-position: 185% 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .git-progress { animation: none; background-size: 100% 100%; }
+}
+.git-tracking { margin-inline-start: .35em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.git-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4em; }
+.git-actions .ant-btn-text:enabled, .git-panel > .ant-btn-text:enabled { color: var(--blue); }
+.git-actions .ant-btn, .git-panel > .ant-btn { min-width: 0; font-size: .93em; gap: .28em; }
+.git-panel > .ant-btn > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.project-changes { position: relative; display: flex; flex-direction: column; padding: 4px 10px; border-top: 1px solid var(--line); }
 .project-changes[data-open=true] { max-height: 45%; min-height: 36px; padding-bottom: 8px; gap: 3px; }
 .changes-toolbar { display: flex; align-items: center; gap: 5px; }
 .changes-toolbar .ant-btn { font-size: 12px; }
 .workspace .changes-toolbar .changes-heading { flex: 1; }
 .workspace .changes-heading { display: flex; flex: none; align-items: center; gap: 6px; padding: 5px 7px;
   height: 30px; border-radius: 6px; font-weight: 600; color: #354864; font-size: 13px; }
-.changes-heading:hover { background: #e9eff6; }
+.changes-heading:hover { background: var(--row-hover); }
 .changes-heading > .anticon:first-child { font-size: 10px; color: #657996; }
 .changes-heading > span:not(.anticon) { color: #6a7891; font-weight: 400; margin-left: auto; }
 .project-changes .history-empty { padding: 12px 0; }
 .changes-scroll { min-height: 0; overflow: auto; }
-.project-changes[data-open=true]:has(.git-panel) { max-height: min(68%, max(262px, 52%)); }
+.project-changes[data-open=true]:has(.git-panel) { max-height: min(62%, max(56%, 14em)); }
 .project-changes[data-expanded=true]:has(.git-panel) { flex: 1; max-height: none; }
 .remote-panel:has(.project-changes[data-expanded=true] .git-panel) .directory-tree { display: none; }
 .changes-toolbar:has(.git-repository) { gap: 1px; }
@@ -39,9 +57,15 @@
 .git-branch, .git-heading { color: #516681; font-size: 12px; padding: 2px 0 2px 6px; }
 .git-branch > span:nth-child(2), .git-heading > span { flex: 1; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .git-commit { margin: 3px 0 6px; }
+@container stage (height < 44rem) {
+  .workspace .remote-panel header { padding-top: .2em; }
+  .project-changes[data-open=true] { padding-block: .2em; gap: .1em; }
+  .git-commit { margin-block: .18em; }
+  .git-branch, .git-heading { padding-block: 0; }
+}
 .git-commit input { min-width: 0; font-size: 13px; }
-.git-group { border-top: 1px solid #e2e9f3; }
-.git-heading { position: sticky; top: 0; background: #f5f8fc; z-index: 1; }
+.git-group + .git-group { margin-top: .35em; }
+.git-heading { position: sticky; top: 0; background: var(--sidebar-bg); z-index: 1; }
 .git-heading strong { font-weight: 500; }
 .git-file { gap: 0; border-radius: 6px; }
 .workspace .git-file .change-file { min-width: 0; padding: 4px 3px 4px 6px; text-align: left; }
@@ -50,15 +74,18 @@
 .git-restore-paths > div { display: flex; gap: 10px; padding-block: 2px; }
 .git-restore-paths span { flex: none; font-weight: 500; }
 .git-restore-paths span[data-remove=true] { color: #b63838; }
-.git-file:hover, .git-file[data-active=true] { background: #e3eefc; }
+.git-file:hover, .changes-scroll .change-file:hover { background: var(--row-hover); }
+.git-file[data-active=true] { background: var(--row-selected); }
 .git-file [data-kind=U] b { color: #147563; }
 .git-file [data-kind=C] b { color: #b63838; }
 .workspace .change-file { display: flex; align-items: center; gap: 8px; width: 100%; font-size: 13px;
   padding: 7px 8px; border-radius: 6px; color: #32435e; line-height: 20px; }
-.change-file:hover { background: #eaf0f9; }
 .change-file span:nth-child(2), .change-file small { display: block; flex: 1; min-width: 0; overflow: hidden;
   white-space: nowrap; text-overflow: ellipsis; }
 .change-file small { color: #63738c; font-size: 12px; line-height: 16px; }
+.git-file .change-file > span:nth-child(2) { display: flex; align-items: baseline; gap: .45em; }
+.git-file .change-file .git-name { flex: 0 0 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.git-file .change-file small { flex: 1 1 0; }
 .change-file b, .batch-files b { flex: 0 0 16px; text-align: center; font: 600 13px/20px "Segoe UI", sans-serif; color: #9a5900; }
 .change-file[data-kind=A] b, .batch-files b[data-kind=A] { color: #147563; }
 .change-file[data-kind=D] b, .batch-files b[data-kind=D] { color: #b63838; }

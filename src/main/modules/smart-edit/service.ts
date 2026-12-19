@@ -1,4 +1,3 @@
-import type { ProjectPath } from '../../../shared/project-files';
 import { safeStorage } from 'electron';
 import type { EditRequest, EditResponse, EditSettings, EditSource } from '../../../shared/smart-edit';
 import { editEfforts } from '../../../shared/smart-edit';
@@ -73,8 +72,7 @@ function configure(previous: Stored, input: EditSettings, key?: string, mcpConfi
 }
 
 export function createSmartEditService(read: () => unknown, write: (value: Stored) => void,
-  capture: (rect: Electron.Rectangle & { panel?: string }) => Promise<string | undefined>, memory?: Memory,
-  onSaved?: (file: ProjectPath) => void) {
+  capture: (rect: Electron.Rectangle & { panel?: string }) => Promise<string | undefined>, memory?: Memory) {
   const sessions = new Map<string, Session>();
   void cleanAbandonedDrafts().catch(() => {});
   let stored: Stored | undefined;
@@ -126,7 +124,6 @@ export function createSmartEditService(read: () => unknown, write: (value: Store
         if (source.kind !== 'text') {
           fallback = '无法保存文件，请检查文件是否被占用以及目录权限';
           await officeFile(source, controller.signal, existing.agent.draft.serialize!());
-          onSaved?.(source.file);
         }
         const draft = existing.agent.draft.result();
         cancel(id);
@@ -136,7 +133,7 @@ export function createSmartEditService(read: () => unknown, write: (value: Store
         return { error: '请输入 1 至 8000 字的编辑要求' };
       }
       if (request.action === 'start') {
-        if (existing || sessions.size >= 8) return { error: '请先关闭其他未完成的智能编辑' };
+        if (existing) return { error: '当前编辑会话已开始，请继续编辑或放弃草稿' };
         const { source } = request;
         owned = { source, busy: true, ready: false, controller: new AbortController() };
         sessions.set(id, owned);
@@ -189,5 +186,5 @@ export function createSmartEditService(read: () => unknown, write: (value: Store
       return { error: fallback + (status ? '（HTTP ' + status + '）' : '') };
     }
   }
-  return { handle, close, resetSettings() { stored = undefined; close(); } };
+  return { handle, close };
 }

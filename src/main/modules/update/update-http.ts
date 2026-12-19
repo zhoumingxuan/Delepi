@@ -13,6 +13,8 @@ import https from 'node:https';
 import type { ClientRequest, IncomingHttpHeaders, IncomingMessage, RequestOptions } from 'node:http';
 import { createHash, verify } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import { restoreInstaller, type NativeDelta } from './native-delta';
 import { UPDATE_ACCESS_KEY_HEADER } from '@shared/update-constants';
 import { UPDATE_ERROR_CODES } from '@shared/update-error-codes';
 import type { UpdatePackageInfo, UpdatePlatform } from '@shared/types/update';
@@ -47,6 +49,7 @@ export interface UpdateCheckPayload {
   updateNotes: string;
   hasPackage: boolean;
   package: UpdatePackageInfo | null;
+  delta?: NativeDelta;
 }
 
 interface TextResponse {
@@ -257,10 +260,25 @@ export async function requestUpdateCheck(params: {
   const url = buildEndpoint(params.baseUrl, '/check');
   url.searchParams.set('version', params.currentVersion);
   url.searchParams.set('platform', params.platform);
+  if (params.platform !== 'win10') url.searchParams.set('arch', process.arch);
   if (params.build) url.searchParams.set('buildId', params.build.id);
   const response = await requestText(url, params.accessKey, RESPONSE_TIMEOUT_MS);
   const result = parseUpdateCheckPayload(response.body);
   const pkg = result.package;
+  if (pkg && params.platform !== 'win10') {
+    const ext = params.platform === 'mac' ? '.dmg' : '.appimage';
+    const name = pkg.fileName.toLowerCase();
+    const arch = /-(arm64|x64|x86_64|aarch64)\./.exec(name)?.[1];
+    if (!name.endsWith(ext) || (arch && (arch === 'arm64' || arch === 'aarch64') !== (process.arch === 'arm64'))) {
+      throw new UpdateRequestError(UPDATE_ERROR_CODES.BAD_RESPONSE, '安装包与本机系统或架构不匹配');
+    }
+    const { delta } = JSON.parse(response.body);
+    if (delta && Number.isSafeInteger(delta.size) && delta.size > 4 && delta.size < pkg.size
+        && typeof delta.sha256 === 'string' && /^[a-f0-9]{64}$/.test(delta.sha256)
+        && typeof delta.baseSha256 === 'string' && /^[a-f0-9]{64}$/.test(delta.baseSha256)) {
+      result.delta = { size: delta.size, sha256: delta.sha256, baseSha256: delta.baseSha256 };
+    }
+  }
   if (pkg && params.platform === 'win10') {
     const signature = JSON.parse(response.body).package.signature;
     const patch = pkg.fileName.startsWith('Delepi-Update-');
@@ -284,6 +302,7 @@ export interface DownloadPackageParams {
   partPath: string;
   expectedSize: number;
   artifactId?: string;
+  delta?: NativeDelta & { basePath: string };
   signal: AbortSignal;
   onProgress: (receivedBytes: number, totalBytes: number) => void;
 }
@@ -297,8 +316,31 @@ export interface DownloadPackageParams {
 export async function downloadUpdatePackage(
   params: DownloadPackageParams,
 ): Promise<{ receivedBytes: number; sha256: string }> {
+  if (params.delta) {
+    const { delta, ...full } = params;
+    const patch = params.partPath + '.delta.part';
+    try {
+      const result = await downloadUpdatePackage({
+        ...full, partPath: patch, expectedSize: delta.size, artifactId: delta.sha256,
+      });
+      if (result.receivedBytes !== delta.size || result.sha256 !== delta.sha256) {
+        throw new UpdateRequestError(UPDATE_ERROR_CODES.HASH_MISMATCH, '差分文件校验失败');
+      }
+      try {
+        return await restoreInstaller(delta.basePath, patch, params.partPath, params.expectedSize, params.signal);
+      } catch (error) {
+        if (params.signal.aborted) throw new UpdateRequestError(UPDATE_ERROR_CODES.CANCELLED, '已取消下载');
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code && code !== 'ENOENT') throw error;
+        throw new UpdateRequestError(UPDATE_ERROR_CODES.HASH_MISMATCH, '无法还原安装包');
+      }
+    } finally {
+      await rm(patch, { force: true });
+    }
+  }
   const url = buildEndpoint(params.baseUrl, '/download');
   url.searchParams.set('platform', params.platform);
+  if (params.platform !== 'win10') url.searchParams.set('arch', process.arch);
   if (params.version) {
     url.searchParams.set('version', params.version);
   }

@@ -1,9 +1,10 @@
 import {
-  createContext, lazy, Suspense, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState,
+  createContext, lazy, Suspense, useCallback, useContext, useLayoutEffect, useRef, useState,
   type DragEvent, type ReactElement, type ReactNode, type RefObject,
 } from 'react';
 import { Button, Dropdown, Spin } from 'antd';
 import { CloseOutlined, EditOutlined, EyeOutlined, SplitCellsOutlined, MergeCellsOutlined, ImportOutlined, HolderOutlined, MinusOutlined, LayoutOutlined, ExpandOutlined } from '@ant-design/icons';
+import { createEditingFiles } from '../lib/editing-files';
 import { displayPath, fileKind, previewFormat, type PreviewFormat, type WorkspaceFile } from '../lib/workspace-files';
 import '../styles/editor-workspace.css';
 import { PanelWindow, WindowButton, separateWindow } from './PanelWindow';
@@ -51,7 +52,6 @@ function normalize(tabs: Tab[]) {
   return tabs;
 }
 
-export const EditingFiles = createContext<WorkspaceFile[]>([]);
 export const ReturnToEditor = createContext<(() => void) | undefined>(undefined);
 export function ResumeEditor() {
   const show = useContext(ReturnToEditor);
@@ -111,7 +111,8 @@ export function useEditorWorkspace(initialPath?: string | null) {
     if (popup) set(prev => normalize(prev.map(t => t === tab ? { ...t, active: false, popup } : t)));
   }, []);
   const close = (tab: Tab) => set(prev => normalize(prev.filter(t => t.id !== tab.id)));
-  const files = useMemo(() => tabs.map(t => t.file), [tabs]);
+  const [files] = useState(createEditingFiles);
+  useLayoutEffect(() => { files.update(tabs); }, [files, tabs]);
   const move = useCallback((tab: Tab, popup?: Window) => {
     set(prev => {
       const next = prev.map(t => t.id === tab.id ? { ...t, popup, active: false } : t);
@@ -240,6 +241,7 @@ export function EditorWorkspace({ workspace, docked, wide, onToggle, standalone,
       enter(event);
       setOver(false);
       setReturning(undefined);
+      if (standalone) showChat();
       if (returning) workspace.move(returning);
       window.focus();
     }
@@ -251,7 +253,7 @@ export function EditorWorkspace({ workspace, docked, wide, onToggle, standalone,
       window.removeEventListener('dragleave', leave, true);
       window.removeEventListener('drop', putBack, true);
     };
-  }, [returning, workspace.move]);
+  }, [returning, workspace.move, standalone, showChat]);
   const [vertical, stack] = useState(false);
   const [drop, hint] = useState<Group>();
   const panel = useRef<HTMLDivElement>(null);
@@ -281,7 +283,10 @@ export function EditorWorkspace({ workspace, docked, wide, onToggle, standalone,
     const controls = surface
       ? <Button type="text" size="small" title="在主窗口中打开" aria-label="在主窗口中打开"
           icon={<ImportOutlined />} onClick={showChat} />
-      : <WindowButton editor popup={tab.popup} label={tab.file.name} move={popup => workspace.move(tab, popup)} />;
+      : <WindowButton editor popup={tab.popup} label={tab.file.name} move={popup => {
+          if (!popup && standalone) showChat();
+          workspace.move(tab, popup);
+        }} />;
     const bar = panels.length > 1 && tab.active ? <TabBar item={tab} workspace={workspace} /> : null;
     const visible = !!tab.popup || (tab.active && !minimized);
     const close = () => workspace.close(tab);

@@ -29,7 +29,7 @@
  *   执行期：ERR_WATCH_EXEC_ABORTED（含 30 分钟硬超时）/ ERR_WATCH_EXEC_FAILED
  */
 
-import { broadcast } from '../../ipc/workspace-windows';
+import { sendToWorkspace } from '../../ipc/workspace-windows';
 import { IPC_CONV } from '@shared/ipc-channels';
 import {
   describeConversationModelResolutionFailure,
@@ -55,7 +55,7 @@ export type WatchSendMessageOutcome =
   | { ok: false; code: string; message: string };
 
 function emitConversationUpdatedFromWatch(conversation: ConversationRecord | null): void {
-  if (conversation) broadcast(IPC_CONV.UPDATED, { conversation });
+  if (conversation) sendToWorkspace(IPC_CONV.UPDATED, { conversation });
 }
 
 /**

@@ -37,7 +37,7 @@ function QuoteIcon() {
 }
 
 const FileRow = memo(function FileRow({ name, type, ignored, path, onInsert, target, relative }: BrowserProps & {
-  path: string; relative: string;
+  path: string; relative: string; ignored?: boolean;
 } & DirectoryEntry) {
   const view = useFileViewer();
   const kind = type === 'link' ? 'link' : fileKind(name);
@@ -72,12 +72,13 @@ type BranchProps = BrowserProps & {
   folder?: string;
   path?: string;
   ignored?: boolean;
+  ignoredPaths: ReadonlySet<string>;
 };
 
 const pageSize = 80;
 
 const Branch = memo(function DirectoryBranch({
-  target, onInsert, relative, revision, folder, path, ignored, onFailure, subscribe, reader,
+  target, onInsert, relative, revision, folder, path, ignored, ignoredPaths, onFailure, subscribe, reader,
 }: BranchProps) {
   const [open, setOpen] = useState(!folder);
   const [limit, setLimit] = useState(pageSize);
@@ -123,11 +124,10 @@ const Branch = memo(function DirectoryBranch({
 
   useEffect(() => {
     if (!open || pending || !data || 'error' in data) return;
-    return subscribe(relative, { path: data.directory, mtime: data.mtime, update: listing => {
+    return subscribe(relative, { path: data.directory, mtime: data.mtime, verified: () => reader.verified(relative), update: listing => {
       reader.remember(relative, listing);
       if ('error' in listing || (data.directory === listing.directory && data.entries.length === listing.entries.length &&
-        data.entries.every((item, i) => item.name === listing.entries[i].name && item.type === listing.entries[i].type &&
-          item.ignored === listing.entries[i].ignored))) return;
+        data.entries.every((item, i) => item.name === listing.entries[i].name && item.type === listing.entries[i].type))) return;
       setResult({ revision, data: listing });
     } });
   }, [open, pending, data, subscribe, relative, revision, reader]);
@@ -161,9 +161,9 @@ const Branch = memo(function DirectoryBranch({
           const path = data.directory + (data.directory.endsWith(separator) ? '' : separator) + item.name;
           const child = relative ? `${relative}/${item.name}` : item.name;
           return item.type === 'directory'
-            ? <Branch key={item.name} target={target} onInsert={onInsert} folder={item.name} path={path} ignored={ignored || item.ignored || item.name === '.git'}
-                relative={child} reader={reader} revision={revision} onFailure={onFailure} subscribe={subscribe} />
-            : <FileRow key={item.name} target={target} relative={child} name={item.name} type={item.type} ignored={ignored || item.ignored} path={path} onInsert={onInsert} />;
+            ? <Branch key={item.name} target={target} onInsert={onInsert} folder={item.name} path={path} ignored={ignored || ignoredPaths.has(child) || item.name === '.git'}
+                relative={child} ignoredPaths={ignoredPaths} reader={reader} revision={revision} onFailure={onFailure} subscribe={subscribe} />
+            : <FileRow key={item.name} target={target} relative={child} name={item.name} type={item.type} ignored={ignored || ignoredPaths.has(child)} path={path} onInsert={onInsert} />;
         })}
         {limit < data.entries.length && <Button type="link" size="small" onClick={() => setLimit(n => n + pageSize)}>
           显示更多（剩余 {data.entries.length - limit}）
@@ -179,12 +179,14 @@ export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
   const reader = useMemo(() => typeof target !== 'string' && remoteReader
     ? remoteReader : createDirectoryReader(target), [target, remoteReader]);
   const [revision, setRevision] = useState(0);
-  const [changes, setChanges] = useState(0);
-  useEffect(() => reader.listen(() => setChanges(n => n + 1)), [reader]);
+  const [ignoredPaths, setIgnoredPaths] = useState(() => new Set<string>());
+  const updateIgnored = useCallback((paths: string[]) => {
+    setIgnoredPaths(previous => paths.length === previous.size && paths.every(path => previous.has(path))
+      ? previous : new Set(paths));
+  }, []);
   const refresh = useCallback((parent?: string, removed?: string) => {
     reader.invalidate(parent, removed);
     if (parent === undefined) setRevision(n => n + 1);
-    setChanges(n => n + 1);
   }, [reader]);
   const subscribe = useDirectoryRefresh(target, access);
   const [actions, setActions] = useState<HTMLSpanElement | null>(null);
@@ -217,7 +219,7 @@ export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
         </Button>
       </Dropdown> : <>{local ? <HddOutlined /> : <CloudServerOutlined />}{label}</>}
       <span className="root-actions" ref={setActions} />
-      {!access.problem && <Button type="text" size="small" aria-label="刷新目录" title="刷新目录和更改" icon={<ReloadOutlined />}
+      {!access.problem && <Button type="text" size="small" aria-label="刷新目录" title="刷新目录" icon={<ReloadOutlined />}
         onClick={() => refresh()} />}
     </header>
     {access.problem ? <div className="root-problem" role="alert">
@@ -230,10 +232,10 @@ export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
       if ((e.target as Element).closest('.remote-file, .remote-root, .remote-folder')) select('');
     }}>
       <TreeContext.Provider value={tree}>
-        <Branch reader={reader} target={target} revision={revision} relative="" onInsert={onInsert} onFailure={access.check} subscribe={subscribe} />
+        <Branch ignoredPaths={ignoredPaths} reader={reader} target={target} revision={revision} relative="" onInsert={onInsert} onFailure={access.check} subscribe={subscribe} />
       </TreeContext.Provider>
     </div>
-    <ProjectChanges projectId={projectId} target={target} revision={changes} selected={selection} select={select}
+    <ProjectChanges projectId={projectId} target={target} onIgnored={updateIgnored} selected={selection} select={select}
       repository={repository} refreshTree={refresh} />
     </>}
   </section>;

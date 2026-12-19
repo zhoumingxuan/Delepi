@@ -32,6 +32,7 @@ import { resolveEffectiveUpdateDefaults } from './update-build-overrides';
 import {
   resolveEffectiveUpdateBaseUrl,
 } from './update-resolve';
+import { matchesBase, type NativeDelta } from './native-delta';
 import { resolveUpdatePlatform } from './update-platform';
 import { compareUpdateVersion, isPrereleaseVersion } from './update-version';
 import {
@@ -114,6 +115,7 @@ class UpdateManager {
   /** 生效地址代际：updateBaseUrl 变更时自增，旧地址的下载流程据此放弃状态回写 */
   private downloadGeneration = 0;
   private cachedPackage: CachedUpdatePackage | null = null;
+  private delta?: NativeDelta & { basePath: string };
   private consecutiveFailures = 0;
   private lastManualCheckAt = 0;
   private lastHttpStatus: number | null = null;
@@ -190,7 +192,8 @@ class UpdateManager {
       latestVersion: this.state.latestVersion,
       hasPackage: this.state.hasPackage,
       updateNotes: this.state.updateNotes,
-      packageInfo: this.state.packageInfo ? { ...this.state.packageInfo } : null,
+      packageInfo: this.state.packageInfo
+        ? { ...this.state.packageInfo, downloadSize: this.delta?.size } : null,
       progress: this.state.progress ? { ...this.state.progress } : null,
       lastCheckedAt: this.state.lastCheckedAt,
       nextCheckAt: this.state.nextCheckAt,
@@ -337,6 +340,7 @@ class UpdateManager {
     this.downloadAbort = null;
     // 内存缓存包引用与缓存版本号一并清空：下一次检查不可能命中「缓存版本 == 最新」
     this.cachedPackage = null;
+    this.delta = undefined;
     this.setState({
       phase: 'idle',
       latestVersion: null,
@@ -474,8 +478,14 @@ class UpdateManager {
     const localIsPrerelease = isPrereleaseVersion(currentVersion);
     const shouldUpdate = comparison > 0 && !(remoteIsPrerelease && !localIsPrerelease);
 
+    this.delta = undefined;
+    const currentBaseUrlHost = extractEndpointHost(snapshot.effectiveBaseUrl);
+    // AppImage 本身就是旧安装包。macOS 只保留自动更新下载且已通过完整性检查的当前版本 DMG。
+    const currentDmg = platform === 'mac' && this.cachedPackage?.version === currentVersion
+      && this.cachedPackage.baseUrlHost === currentBaseUrlHost && this.cachedPackage.fileName.endsWith('.dmg')
+      ? this.cachedPackage : null;
     if (!shouldUpdate) {
-      await this.clearCachedPackages('no_update');
+      if (!currentDmg) await this.clearCachedPackages('no_update');
       this.setState({
         phase: 'up-to-date',
         latestVersion,
@@ -490,7 +500,6 @@ class UpdateManager {
     }
 
     // 启动缓存判定：已下载包版本 == 接口最新版本，且来源主机 == 当前生效地址主机 → 直接进入可安装提示
-    const currentBaseUrlHost = extractEndpointHost(this.buildSnapshot().effectiveBaseUrl);
     if (
       this.cachedPackage
       && this.cachedPackage.version === latestVersion
@@ -531,8 +540,13 @@ class UpdateManager {
         reason: 'base_url_host_mismatch',
       });
     }
-    // 版本不匹配（或元数据缺失已在启动扫描时删除）/ 来源主机不一致 → 直接清理旧源安装包
-    await this.clearCachedPackages(cachedVersionMatched ? 'base_url_mismatch' : 'version_mismatch');
+    const basePath = platform === 'linux' && app.isPackaged ? process.env.APPIMAGE : currentDmg?.filePath;
+    if (payload.delta && basePath && (!currentDmg || currentDmg.sha256 === payload.delta.baseSha256)) {
+      this.delta = { ...payload.delta, basePath };
+    }
+    if (!currentDmg || !this.delta) {
+      await this.clearCachedPackages(cachedVersionMatched ? 'base_url_mismatch' : 'version_mismatch');
+    }
     this.setState({
       phase: 'update-available',
       latestVersion,
@@ -607,7 +621,7 @@ class UpdateManager {
     this.downloadAbort = abortController;
     this.setState({
       phase: 'downloading',
-      progress: { receivedBytes: 0, totalBytes: packageInfo.size },
+      progress: { receivedBytes: 0, totalBytes: this.delta?.size ?? packageInfo.size },
       lastError: null,
       packageInfo: { ...packageInfo },
       hasPackage: true,
@@ -621,7 +635,12 @@ class UpdateManager {
     let verifyAttempt = 0;
     try {
       await ensureUpdateDir();
-      await this.ensureDiskSpace(packageInfo.size);
+      if (this.delta && process.platform === 'linux') {
+        const matches = await matchesBase(this.delta.basePath, this.delta.baseSha256, abortController.signal);
+        this.assertDownloadGeneration(generation);
+        if (!matches) this.delta = undefined;
+      }
+      await this.ensureDiskSpace(packageInfo.size + (this.delta?.size ?? 0));
       const platform = resolveUpdatePlatform();
       if (!platform) {
         throw new UpdateRequestError(
@@ -644,7 +663,8 @@ class UpdateManager {
             version,
             partPath,
             expectedSize: packageInfo.size,
-            artifactId: platform === 'win10' ? packageInfo.sha256 : undefined,
+            artifactId: packageInfo.sha256,
+            delta: this.delta,
             signal: abortController.signal,
             onProgress: (receivedBytes, totalBytes) => {
               if (generation !== this.downloadGeneration) {
@@ -677,6 +697,8 @@ class UpdateManager {
             baseUrlHost,
           });
           this.assertDownloadGeneration(generation);
+          const previous = this.cachedPackage;
+          this.delta = undefined;
           this.cachedPackage = {
             version,
             fileName: packageInfo.fileName,
@@ -687,6 +709,8 @@ class UpdateManager {
             baseUrlHost,
             downloadedAt: nowIso(),
           };
+          if (previous && previous.version !== version) await removePackageArtifacts(previous.version);
+          this.assertDownloadGeneration(generation);
           this.setState({
             phase: 'downloaded',
             latestVersion: version,
@@ -718,7 +742,10 @@ class UpdateManager {
           });
           const isVerifyFailure = requestError.code === UPDATE_ERROR_CODES.SIZE_MISMATCH
             || requestError.code === UPDATE_ERROR_CODES.HASH_MISMATCH;
-          if (isVerifyFailure && verifyAttempt < 1) {
+          const unusableDelta = this.delta && requestError.code === UPDATE_ERROR_CODES.NO_PACKAGE;
+          if ((isVerifyFailure || unusableDelta) && verifyAttempt < 1) {
+            this.assertDownloadGeneration(generation);
+            this.delta = undefined;
             verifyAttempt += 1;
             await removePackageArtifacts(version);
             writeUpdateLog('WARN', 'update.verify.retry', {

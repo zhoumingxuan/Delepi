@@ -657,6 +657,7 @@ class ExecutorTaskRecordSessionImpl implements ExecutorTaskRecordSession {
       }
       consumed += 1;
     }
+    if (consumed) this.emitSignal(true);
     return consumed;
   }
 

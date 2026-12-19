@@ -4,7 +4,7 @@ import { Alert, Button, Spin, Upload } from 'antd';
 import { CodeHighlighter } from '@ant-design/x';
 import { copyText, fileKind, localUrl, type WorkspaceFile } from '../lib/workspace-files';
 import { WordPreview } from './WordPreview';
-import { useSmartEdit } from './SmartEdit';
+import { notifySmartEdit, useSmartEdit } from './SmartEdit';
 import { DiffView } from './DiffView';
 import { PreviewImage } from './PreviewImage';
 
@@ -82,7 +82,12 @@ export default function FilePreview({ file, conversationId, onQuote, onDraftChan
       return {
         source: { kind: kind === 'word' ? 'word' : 'sheet', name: file.name,
           file: file.remote ?? { kind: 'local', path: file.target }, version },
-        apply() { setOfficeData(undefined); setContent(<Spin />); setRevision(n => n + 1); },
+        apply() {
+          notifySmartEdit(file.remote ?? { kind: 'local', path: file.target });
+          setOfficeData(undefined);
+          setContent(<Spin />);
+          setRevision(n => n + 1);
+        },
       };
     },
   });
@@ -145,7 +150,7 @@ export default function FilePreview({ file, conversationId, onQuote, onDraftChan
   return <div className="file-preview">
     {external && <Alert type="warning" title={external === 'save' ? '其他窗口已更新文件，结束当前草稿后刷新预览。'
       : external === 'rename' ? '文件或上级目录已改名，请从新位置打开。' : '文件已删除，当前显示的是此前的预览。'} />}
-    {smart.visible && <div className="smart-office">{smart.button}{smart.panel}</div>}
+    {smart.visible && <div className="smart-office">{smart.panel}</div>}
     {failed ? <Alert type="warning" title={failed} /> : content}
   </div>;
 }

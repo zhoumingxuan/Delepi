@@ -963,7 +963,6 @@ const { check } = useConfigReadiness();
         commands={[
           { label: browsing?.ssh ? '远端新建对话' : '新建对话', run: handleNewChat },
           ...(browsing?.ssh ? [{ label: '本机新建对话', run: handleLocalChat }] : []),
-          { label: '新建窗口', run: () => window.electronAPI.openWindow() },
           ...(openTerminal ? [{ label: '打开终端窗口', run: openTerminal }] : []),
           ...(project?.path ? [{ label: '浏览本机目录', run: () => browseProject(project.id, false) }] : []),
           ...(project?.ssh ? [{ label: '浏览远端目录', run: () => browseProject(project.id, true) }] : []),

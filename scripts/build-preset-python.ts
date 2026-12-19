@@ -12,17 +12,17 @@
  *   3. 配置 _pth 文件（取消注释 import site、添加 Lib/site-packages）
  *   4. 安装 pip（ensurepip → get-pip.py fallback）
  *   5. 安装预装依赖（python -m pip install --target Lib/site-packages）
- *   6. 清理（__pycache__/、pip 缓存、get-pip.py）
+ *   6. 清理（__pycache__/、pip 缓存）
  *   7. 验证（python --version / pip --version / import 各预装包）
  *   8. 移动到最终位置 resources/python/python-3.14.6/ 并生成 .beez-preset
  *   9. 重建后再次校验最终 outputDir（失败则非零退出码）
  */
 
 import { createHash } from 'node:crypto';
-import { createWriteStream, existsSync, mkdirSync, unlinkSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync } from 'node:fs';
 import { copyFile, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { get } from 'node:https';
-import { IncomingMessage } from 'node:http';
+import type { IncomingMessage } from 'node:http';
 import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -40,9 +40,11 @@ const PBS_LINUX_TRIPLE = 'x86_64-unknown-linux-gnu';
 const pbsTarballName = (triple: string) => `cpython-${PYTHON_VERSION}+${PBS_TAG}-${triple}-install_only.tar.gz`;
 /** PBS 下载 URL 模板（GitHub release 下载经多级 302 重定向，downloadFile 已支持） */
 const pbsUrl = (triple: string) => `https://github.com/astral-sh/python-build-standalone/releases/download/${PBS_TAG}/cpython-${PYTHON_VERSION}+${PBS_TAG}-${triple}-install_only.tar.gz`;
-const CACHE_DIR = path.join(__dirname, 'cache');
-const BUILD_DIR = path.join(__dirname, '.build');
-const OUTPUT_DIR = path.join(__dirname, '..', 'resources', 'python', `python-${PYTHON_VERSION}`);
+const LOCAL_CACHE = path.join(import.meta.dirname, 'cache');
+const SHARED_CACHE = process.env.DELEPI_BUILD_CACHE?.trim();
+const CACHE_DIR = SHARED_CACHE ? path.resolve(SHARED_CACHE) : LOCAL_CACHE;
+const BUILD_DIR = path.join(import.meta.dirname, '.build');
+const OUTPUT_DIR = path.join(import.meta.dirname, '..', 'resources', 'python', `python-${PYTHON_VERSION}`);
 const PRESET_MARKER_FILE = '.beez-preset';
 const GET_PIP_URL = 'https://bootstrap.pypa.io/get-pip.py';
 const PIP_INDEX_URL = process.env.DELEPI_PIP_INDEX_URL || 'https://mirrors.cloud.tencent.com/pypi/simple/';
@@ -51,9 +53,9 @@ const EXEC_TIMEOUT_MS = 1800_000;  // 2026-09-04 fix: 预装依赖大包下载�
 
 // ================================================================
 // 构建变体（Win10 差异化打包，2026-08-22 新增；mac/Linux 差异化打包，2026-08-22 新增）
-// 无参数 = default 变体：路径与命令与历史版本完全一致；
+// 无参数跟随宿主系统。Windows 保留历史 default 变体。
 // 传入 --win10 / win10 / --preset=win10 = win10 变体：
-//   独立输出目录 resources/python-win10、独立缓存 scripts/cache/win10、
+//   独立输出目录 resources/python-win10、与普通版共用同版本的 Python 发行包、
 //   独立包清单 requirements/requirements-preset-win10.txt、独立 .beez-preset 标记。
 // 传入 --mac / mac / --preset=mac = mac 变体（须在 macOS 宿主执行，PBS 运行时）：
 //   独立输出目录 resources/python-mac、独立缓存 scripts/cache/mac、
@@ -67,54 +69,42 @@ const EXEC_TIMEOUT_MS = 1800_000;  // 2026-09-04 fix: 预装依赖大包下载�
 interface BuildVariant {
   /** 最终输出目录 */
   outputDir: string;
-  /** 发行包缓存路径（embed=嵌入式 zip；pbs=PBS tarball；win10 独立，避免复用主线缓存） */
-  cacheZipPath: string;
   /** 临时构建目录名（scripts/.build/<name>） */
   buildDirName: string;
   /** requirements 包清单文件；null = 使用 PRESET_PACKAGES 常量（主线行为） */
   requirementsFile: string | null;
-  /** pip 是否禁用本地缓存（win10：规避用户级 wheels 缓存权限问题，2026-08-22 实测 Errno13） */
-  pipNoCacheDir: boolean;
   /** 运行时来源：embed = python.org Windows embeddable zip；pbs = python-build-standalone 便携 tarball（mac/linux） */
   runtime: 'embed' | 'pbs';
-  /** 构建宿主平台（mac/linux 变体在 main 入口做宿主防呆校验；default/win10 恒为 win32，不新增校验） */
+  /** 运行时所需的宿主平台 */
   hostPlatform: 'win32' | 'darwin' | 'linux';
 }
 
 const VARIANTS: Record<'default' | 'win10' | 'mac' | 'linux', BuildVariant> = {
   default: {
     outputDir: OUTPUT_DIR,
-    cacheZipPath: path.join(CACHE_DIR, `python-${PYTHON_VERSION}-embed-amd64.zip`),
     buildDirName: `python-${PYTHON_VERSION}`,
     requirementsFile: null,
-    pipNoCacheDir: false,
     runtime: 'embed',
     hostPlatform: 'win32',
   },
   win10: {
-    outputDir: path.join(__dirname, '..', 'resources', 'python-win10', `python-${PYTHON_VERSION}`),
-    cacheZipPath: path.join(CACHE_DIR, 'win10', `python-${PYTHON_VERSION}-embed-amd64.zip`),
+    outputDir: path.join(import.meta.dirname, '..', 'resources', 'python-win10', `python-${PYTHON_VERSION}`),
     buildDirName: `python-${PYTHON_VERSION}-win10`,
-    requirementsFile: path.join(__dirname, '..', 'requirements', 'requirements-preset-win10.txt'),
-    pipNoCacheDir: true,
+    requirementsFile: path.join(import.meta.dirname, '..', 'requirements', 'requirements-preset-win10.txt'),
     runtime: 'embed',
     hostPlatform: 'win32',
   },
   mac: {
-    outputDir: path.join(__dirname, '..', 'resources', 'python-mac', `python-${PYTHON_VERSION}`),
-    cacheZipPath: path.join(CACHE_DIR, 'mac', pbsTarballName(PBS_MAC_TRIPLE)),
+    outputDir: path.join(import.meta.dirname, '..', 'resources', 'python-mac', `python-${PYTHON_VERSION}`),
     buildDirName: `python-${PYTHON_VERSION}-mac`,
-    requirementsFile: path.join(__dirname, '..', 'requirements', 'requirements-preset-mac.txt'),
-    pipNoCacheDir: false,
+    requirementsFile: path.join(import.meta.dirname, '..', 'requirements', 'requirements-preset-mac.txt'),
     runtime: 'pbs',
     hostPlatform: 'darwin',
   },
   linux: {
-    outputDir: path.join(__dirname, '..', 'resources', 'python-linux', `python-${PYTHON_VERSION}`),
-    cacheZipPath: path.join(CACHE_DIR, 'linux', pbsTarballName(PBS_LINUX_TRIPLE)),
+    outputDir: path.join(import.meta.dirname, '..', 'resources', 'python-linux', `python-${PYTHON_VERSION}`),
     buildDirName: `python-${PYTHON_VERSION}-linux`,
-    requirementsFile: path.join(__dirname, '..', 'requirements', 'requirements-preset-linux.txt'),
-    pipNoCacheDir: false,
+    requirementsFile: path.join(import.meta.dirname, '..', 'requirements', 'requirements-preset-linux.txt'),
     runtime: 'pbs',
     hostPlatform: 'linux',
   },
@@ -130,7 +120,7 @@ const VARIANT_ARG = process.argv.slice(2).find(
 );
 const VARIANT_KEY: 'default' | 'win10' | 'mac' | 'linux' = VARIANT_ARG
   ? (VARIANT_ARG.includes('win10') ? 'win10' : VARIANT_ARG.includes('mac') ? 'mac' : 'linux')
-  : 'default';
+  : process.platform === 'darwin' ? 'mac' : process.platform === 'linux' ? 'linux' : 'default';
 const VARIANT = VARIANTS[VARIANT_KEY];
 
 // 复用/校验命令行开关（2026-10-26 新增）：
@@ -237,6 +227,33 @@ function log(msg: string): void {
 
 function logError(msg: string): void {
   console.error(`[build-preset-python] ${msg}`);
+}
+
+// 只在完整写入后发布缓存。兼容既有 scripts/cache 和 Win10 的独立压缩包。
+async function cachedDownload(url: string, relative: string, legacy?: string): Promise<string> {
+  const dest = path.join(CACHE_DIR, relative);
+  const candidates = [dest, path.join(LOCAL_CACHE, relative)];
+  if (legacy) candidates.push(path.join(LOCAL_CACHE, legacy));
+  for (const file of new Set(candidates)) {
+    const info = await stat(file).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== 'ENOENT') throw err;
+    });
+    if (info?.isFile() && info.size > 0) {
+      log(`复用缓存: ${file}`);
+      return file;
+    }
+  }
+  mkdirSync(path.dirname(dest), { recursive: true });
+  const partial = `${dest}.${process.pid}.part`;
+  try {
+    log(`下载: ${url}`);
+    await downloadFile(url, partial);
+    if (!(await stat(partial)).size) throw new Error('下载内容为空');
+    await rename(partial, dest);
+    return dest;
+  } finally {
+    await rm(partial, { force: true });
+  }
 }
 
 /** 下载文件到指定路径（支持重定向、超时保护） */
@@ -422,15 +439,9 @@ async function installPip(pythonExe: string, cwd: string): Promise<void> {
     log('ensurepip 失败或未生效，尝试 get-pip.py');
   }
 
-  // 方式2: 下载 get-pip.py 并执行
-  const getPipPath = path.join(cwd, 'get-pip.py');
-  try {
-    await downloadFile(GET_PIP_URL, getPipPath);
-    await runCommand(pythonExe, [getPipPath], cwd);
-  } finally {
-    // 清理 get-pip.py
-    try { unlinkSync(getPipPath); } catch { /* ignore */ }
-  }
+  // 方式2: 使用已缓存的引导脚本
+  const getPipPath = await cachedDownload(GET_PIP_URL, 'get-pip.py');
+  await runCommand(pythonExe, [getPipPath, '--disable-pip-version-check'], cwd);
 
   const pipOk = await checkPip(pythonExe);
   if (!pipOk) {
@@ -465,14 +476,10 @@ async function removePycacheDirs(rootDir: string): Promise<void> {
   }
 }
 
-/** 清理构建产物：删除 __pycache__、pip 缓存、get-pip.py（对不存在路径容错：pbs 变体无 get-pip.py、无 Lib 布局） */
+/** 清理构建产物：删除 __pycache__、pip 缓存 */
 async function cleanup(buildPythonDir: string, runtime: 'embed' | 'pbs'): Promise<void> {
   // 删除所有 __pycache__ 目录
   await removePycacheDirs(buildPythonDir);
-
-  // 删除 get-pip.py（若存在）
-  const getPipPath = path.join(buildPythonDir, 'get-pip.py');
-  try { unlinkSync(getPipPath); } catch { /* ignore */ }
 
   // 删除 pip 缓存目录（构建产物内可能残留；pbs 变体为 lib/pythonX.Y 布局；rm force 对不存在路径容错）
   const pipCacheDir = runtime === 'embed'
@@ -543,12 +550,13 @@ function canonicalizePackageName(name: string): string {
  * 计算复用指纹：当前变体 + Python 版本 + 包清单内容（包名+版本约束，按包名排序）+ 构建后端固定版本。
  * 包清单只影响指纹，不改变既有 marker 字段语义。
  */
-function computePresetFingerprint(presetPackages: Record<string, string>): string {
+function computePresetFingerprint(presetPackages: Record<string, string>, legacy = false): string {
   const packageSpecs = Object.keys(presetPackages)
     .sort()
     .map((name) => `${name}${presetPackages[name]}`);
   const payload = JSON.stringify({
     variant: VARIANT_KEY,
+    ...(!legacy && VARIANT.runtime === 'pbs' ? { triple: VARIANT_KEY === 'mac' ? PBS_MAC_TRIPLE : PBS_LINUX_TRIPLE, tag: PBS_TAG } : {}),
     pythonVersion: PYTHON_VERSION,
     packages: packageSpecs,
     buildBackend: BUILD_BACKEND_SPECS,
@@ -691,6 +699,11 @@ async function verifyPresetEnvironment(
   const expectedFingerprint = computePresetFingerprint(presetPackages);
   if (typeof marker.fingerprint !== 'string' || marker.fingerprint.length === 0) {
     failures.push('标记文件缺少 fingerprint 字段（旧版标记不可复用，需全量重建一次）');
+  } else if (VARIANT.runtime === 'pbs' && marker.fingerprint === computePresetFingerprint(presetPackages, true)) {
+    // 老版标记未记录 CPU 架构。在 Apple 芯片上，能运行的 Python 也可能是 Intel 版本。
+    const machine = await runCommand(pythonExe, ['-B', '-c', 'import platform; print(platform.machine())'], outputDir);
+    const expected = process.arch === 'arm64' ? 'arm64' : 'x86_64';
+    if (machine.stdout.trim() !== expected) failures.push('Python 架构与当前打包目标不符');
   } else if (marker.fingerprint !== expectedFingerprint) {
     failures.push(`标记文件 fingerprint 不匹配: 期望 ${expectedFingerprint}, 实际 ${marker.fingerprint}`);
   }
@@ -777,17 +790,12 @@ async function writePresetMarker(outputDir: string, pythonExe: string, presetPac
 
 async function main() {
   log('Starting...');
-  // 宿主防呆校验：pbs 变体（PBS tarball + 宿主 tar 解压 + 平台专属包）必须在对应平台执行；default/win10 不新增校验（保持原行为）
-  if (VARIANT_KEY === 'mac' && process.platform !== VARIANT.hostPlatform) {
-    logError(`mac 变体必须在 macOS 宿主执行（当前平台: ${process.platform}）；请在 macOS 上运行 npm run build:preset-python-mac`);
-    process.exit(1);
-  }
-  if (VARIANT_KEY === 'linux' && process.platform !== VARIANT.hostPlatform) {
-    logError(`linux 变体必须在 Linux 宿主执行（当前平台: ${process.platform}）；请在 Linux 上运行 npm run build:preset-python-linux`);
-    process.exit(1);
+  const supported = VARIANT_KEY === 'mac' ? ['arm64', 'x64'] : ['x64'];
+  if (process.platform !== VARIANT.hostPlatform || !supported.includes(process.arch)) {
+    throw new Error(`预置环境 ${VARIANT_KEY} 需要 ${VARIANT.hostPlatform} (${supported.join(' / ')})，当前为 ${process.platform}-${process.arch}`);
   }
   if (VARIANT_KEY === 'win10') {
-    log('Win10 差异化变体: requirements-preset-win10.txt / resources/python-win10 / 独立缓存 / pip --no-cache-dir');
+    log('Win10 预置环境: requirements-preset-win10.txt / resources/python-win10');
   }
   if (VARIANT_KEY === 'mac' || VARIANT_KEY === 'linux') {
     log(`${VARIANT_KEY === 'mac' ? 'Mac' : 'Linux'} 差异化变体（PBS 运行时）: requirements-preset-${VARIANT_KEY}.txt / resources/python-${VARIANT_KEY} / 独立缓存`);
@@ -832,25 +840,17 @@ async function main() {
     logVerificationFailures(reuseResult.failures);
   }
 
-  // ---- Step 1: 检查缓存，必要时下载发行包（embed=python.org embeddable zip；pbs=python-build-standalone tarball）----
-  mkdirSync(path.dirname(VARIANT.cacheZipPath), { recursive: true });
-  const cacheZip = VARIANT.cacheZipPath;
-  // win10 独立缓存：优先复制主线缓存中的同一份官方 zip（上游原样发行物，不含包集，复制零污染）；缺失才联网下载
-  const mainlineCacheZip = path.join(CACHE_DIR, `python-${PYTHON_VERSION}-embed-amd64.zip`);
-  if (VARIANT_KEY === 'win10' && !existsSync(cacheZip) && existsSync(mainlineCacheZip)) {
-    await copyFile(mainlineCacheZip, cacheZip);
-    log(`Win10 缓存初始化: 复制主线缓存 -> ${cacheZip}`);
-  }
-  if (existsSync(cacheZip)) {
-    log(`缓存命中，跳过下载: ${cacheZip}`);
-  } else {
-    // embed 变体走 python.org embeddable zip；pbs 变体（mac/linux）走 python-build-standalone tarball（tag 固定 20260804）
-    const downloadUrl = VARIANT.runtime === 'embed'
-      ? EMBED_URL
-      : pbsUrl(VARIANT_KEY === 'mac' ? PBS_MAC_TRIPLE : PBS_LINUX_TRIPLE);
-    log(`缓存未命中，开始下载: ${downloadUrl}`);
-    await downloadFile(downloadUrl, cacheZip);
-    log(`下载完成: ${cacheZip}`);
+  // Windows 嵌入版和 Win10 包使用相同的发行包，安装目录仍按变体隔离。
+  const embed = `python-${PYTHON_VERSION}-embed-amd64.zip`;
+  const triple = VARIANT_KEY === 'mac' ? PBS_MAC_TRIPLE : PBS_LINUX_TRIPLE;
+  const cacheZip = VARIANT.runtime === 'embed'
+    ? await cachedDownload(EMBED_URL, embed, path.join('win10', embed))
+    : await cachedDownload(pbsUrl(triple), path.join(VARIANT_KEY, pbsTarballName(triple)));
+
+  // 指定长期缓存时按系统和架构隔离原生 wheel。Windows 仍复用原有目录。
+  if (SHARED_CACHE || VARIANT.runtime === 'embed') {
+    process.env.PIP_CACHE_DIR ||= VARIANT.runtime === 'embed'
+      ? path.join(CACHE_DIR, 'pip') : path.join(CACHE_DIR, 'pip', triple);
   }
 
   // ---- Step 2: 解压到临时构建目录 ----
@@ -864,7 +864,7 @@ async function main() {
       '-NoProfile',
       '-NonInteractive',
       '-Command',
-      `Expand-Archive -Path '${cacheZip}' -DestinationPath '${buildPythonDir}' -Force`,
+      `Expand-Archive -LiteralPath '${cacheZip.replaceAll("'", "''")}' -DestinationPath '${buildPythonDir.replaceAll("'", "''")}' -Force`,
     ]);
   } else {
     // pbs 变体：PBS install_only tar.gz，宿主 tar 解压到临时目录，再上提顶层唯一目录 python/
@@ -883,7 +883,7 @@ async function main() {
   const pythonExeRel = VARIANT.runtime === 'embed' ? 'python.exe' : path.join('bin', `python${PYTHON_SHORT}`);
   const pythonExe = path.join(buildPythonDir, pythonExeRel);
   if (!existsSync(pythonExe)) {
-    throw new Error(`解压后未找到 python.exe: ${pythonExe}`);
+    throw new Error(`解压后未找到 Python 可执行文件: ${pythonExe}`);
   }
 
   // ---- Step 3: 配置 _pth 文件（仅 embed；PBS 发行版无 ._pth、site-packages 原生生效，整段跳过） ----
@@ -916,7 +916,7 @@ async function main() {
   // pip 默认构建隔离注入 sitecustomize 失效，需关闭隔离并由宿主 site-packages 提供 setuptools.build_meta
   await runCommand(
     pythonExe,
-    ['-m', 'pip', 'install', '--disable-pip-version-check', ...(VARIANT.pipNoCacheDir ? ['--no-cache-dir'] : []), '-i', PIP_INDEX_URL, ...BUILD_BACKEND_SPECS, '--target', sitePackagesDir],
+    ['-m', 'pip', 'install', '--disable-pip-version-check', '-i', PIP_INDEX_URL, ...BUILD_BACKEND_SPECS, '--target', sitePackagesDir],
     buildPythonDir,
   );
   const pkgSpecs: string[] = [];
@@ -925,7 +925,7 @@ async function main() {
   }
   await runCommand(
     pythonExe,
-    ['-m', 'pip', 'install', '--disable-pip-version-check', ...(VARIANT.pipNoCacheDir ? ['--no-cache-dir'] : []), '--no-build-isolation', '-i', PIP_INDEX_URL, ...pkgSpecs, '--target', sitePackagesDir],
+    ['-m', 'pip', 'install', '--disable-pip-version-check', '--no-build-isolation', '-i', PIP_INDEX_URL, ...pkgSpecs, '--target', sitePackagesDir],
     buildPythonDir,
   );
   log(`预装依赖安装完成: ${pkgSpecs.length} 个包`);

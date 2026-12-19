@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, App, Button, Flex, Form, Input, Select, Spin, Switch, Typography } from 'antd';
-import { EditOutlined } from '@ant-design/icons';
+import { SmartEditIcon } from './SmartEditIcon';
 import type { EditSettings } from '@shared/smart-edit';
 import '../styles/smart-edit.css';
 
@@ -60,7 +60,7 @@ export function AssistantSettingsTab({ effortOptions }: { effortOptions: { value
   const dirty = saved !== form || key !== undefined || mcp !== savedMcp;
   return <section aria-label="智能编辑配置" className="assistant-settings">
     <Flex align="center" justify="space-between">
-      <Typography.Title level={5} style={{ margin: 0 }}><EditOutlined />　智能编辑</Typography.Title>
+      <Typography.Title level={5} style={{ margin: 0 }}><SmartEditIcon /> 智能编辑</Typography.Title>
       <Switch aria-label="启用智能编辑" checked={saved.enabled} loading={busy}
         onChange={enabled => enabled ? save({ ...form, enabled }, key, mcp) : save({ ...saved, enabled })} />
     </Flex>

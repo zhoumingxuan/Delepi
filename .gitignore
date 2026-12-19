@@ -3,6 +3,7 @@ node_modules/
 
 # Build output
 test/
+tests/
 dist/
 release/
 release-win10/

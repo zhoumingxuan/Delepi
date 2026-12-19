@@ -12,20 +12,7 @@ const join = path.join;
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
 const write = (file, obj) => fs.writeFileSync(file, JSON.stringify(obj));
 const hash = data => crypto.createHash('sha256').update(data).digest('hex');
-const buf = Buffer.allocUnsafe(256 * 1024);
-function digest(file) {
-  const sha = crypto.createHash('sha256');
-  const fd = fs.openSync(file, 'r');
-  try {
-    let n;
-    while ((n = fs.readSync(fd, buf)) > 0) sha.update(buf.subarray(0, n));
-    return sha.digest('hex');
-  } finally { fs.closeSync(fd); }
-}
-function describe(dir, fileName) {
-  const file = join(dir, fileName);
-  return { fileName, size: fs.statSync(file).size, sha256: digest(file) };
-}
+const { digest, describe } = require('./package-files.cjs');
 function inventory(dir, exclude = new Set()) {
   const entries = {};
   function visit(base) {
@@ -79,7 +66,7 @@ function removeScratch(dir) {
 function zip(dir, output, entries, work) {
   const list = join(work,'files.txt');
   fs.writeFileSync(list,entries.join('\r\n')+'\r\n');
-  const exe = join(root,'node_modules/electron-winstaller/vendor/7z-x64.exe');
+  const exe = process.env.ELECTRON_BUILDER_7ZIP_PATH || join(root,'node_modules/electron-winstaller/vendor/7z-x64.exe');
   run(exe,['a','-tzip','-mx=5','-mmt=2','-scsUTF-8',output,'@'+list],{cwd:dir});
   run(exe,['t',output]);
 }
@@ -124,17 +111,26 @@ async function publishLocal(channel, unpacked, setupFile) {
   const receipt = read(join(unpacked,'resources/delepi-build.json'));
   if(receipt.channel!==channel || version!==receipt.version) throw Error('构建来源或版本不一致');
   fs.mkdirSync(parent,{recursive:true});
+  const files = inventory(unpacked,new Set(['resources/python','resources/git']));
+  const builds = previousBuilds(parent,receipt);
+  // 旧版没有构建号。迁移补丁携带全部应用文件，安装前核对产品、版本和原渠道。
+  if(version==='1.0.2') builds.push({id:'legacy',version:'1.0.1',files:{}});
+  const {plans,payload} = diffFiles(builds,files);
+  const installerScript = join(__dirname, 'windows/update.nsi');
+  if (plans.length && payload.length && !fs.existsSync(installerScript)) {
+    throw Error('Windows 补丁需要 scripts/windows/update.nsi。请在有该脚本的 Windows 构建机上生成补丁。');
+  }
+  if (plans.length && payload.length && !process.env.ELECTRON_BUILDER_NSIS_DIR) {
+    // 单独补生成补丁时不需要完整安装包的 NSIS 插件。
+    const roots = require('./build-cache.cjs').configureBuildCache();
+    await require('./windows/build-tools.cjs').prepareWindowsTools(roots, true);
+  }
   const staging = fs.mkdtempSync(join(parent,'.build-'));
   const work = fs.mkdtempSync(join(archive,'.zip-'));
   const setupName = 'Delepi-Setup-'+version+'.exe';
   // Keep the GitHub installer available for legacy clients without a second copy.
   fs.linkSync(setupFile,join(staging,setupName));
   const setup = describe(staging,setupName);
-  const files = inventory(unpacked,new Set(['resources/python','resources/git']));
-  const builds = previousBuilds(parent,receipt);
-  // 旧版没有构建号。迁移补丁携带全部应用文件，安装前核对产品、版本和原渠道。
-  if(version==='1.0.2') builds.push({id:'legacy',version:'1.0.1',files:{}});
-  const {plans,payload} = diffFiles(builds,files);
   const components = {};
   const plan = { ...receipt, files, plans, components:{} };
   const existing = builds.find(b=>b.components);
@@ -165,9 +161,9 @@ async function publishLocal(channel, unpacked, setupFile) {
       bundle:true,platform:'node',target:'node22',format:'cjs',outfile:join(payloadDir,'worker.cjs') });
     const nsis=await require('app-builder-lib/out/toolsets/windows').getMakeNsisPath();
     run(nsis.path,['/INPUTCHARSET','UTF8','/DOUTPUT='+exe,'/DPAYLOAD='+payloadDir,
-      '/DICON='+join(root,'resources/icon.ico'),'/DVERSION='+version,join(__dirname,'windows/update.nsi')],
+      '/DICON='+join(root,'resources/icon.ico'),'/DVERSION='+version,installerScript],
       {env:{...process.env,...nsis.env}});
-    const sign = join(root,'node_modules/@electron/windows-sign/vendor/signtool.exe');
+    const sign = process.env.SIGNTOOL_PATH || join(root,'node_modules/@electron/windows-sign/vendor/signtool.exe');
     const stamp = process.env.ELECTRON_BUILDER_OFFLINE==='true' ? [] : ['/tr','http://timestamp.digicert.com','/td','sha256'];
     run(sign,['sign','/f','cert/DelepiDev.pfx','/fd','sha256',...stamp,exe]);
     update = describe(staging,fileName);
@@ -190,7 +186,7 @@ async function publishLocal(channel, unpacked, setupFile) {
 }
 // Public Setup and the private update service are separate delivery directories.
 // A cached tree is sealed when Setup is built, before the next channel reuses release-win10.
-function makeFull(channel) {
+function makeFull(channel, build) {
   const name='Delepi-Setup-'+version+'.exe';
   const base=join(archive,'full',channel,version);
   const setup=join(base,name);
@@ -200,11 +196,7 @@ function makeFull(channel) {
   if(fs.existsSync(join(__dirname,'release-win10.cjs'))) {
     run(process.execPath,['scripts/release-win10.cjs',channel],{env});
   } else {
-    // Private target lists are intentionally not committed.
-    const address=env['DELEPI_UPDATE_BASE_URL_'+channel.toUpperCase()];
-    if(!address || !/^https?:\/\//.test(address)) throw Error('请配置 DELEPI_UPDATE_BASE_URL_'+channel.toUpperCase());
-    env.DELEPI_UPDATE_BASE_URL=address;
-    run(process.execPath,[process.env.npm_execpath,'run','pack:win10'],{env});
+    build(channel);
   }
   const receipt=read(join(buildOutput,'resources/delepi-build.json'));
   if(receipt.channel!==channel || version!==receipt.version) throw Error('构建来源或版本不一致');
@@ -222,28 +214,10 @@ function makeFull(channel) {
 function makeUpdate(channel) {
   const tree=join(archive,'.build',channel,version);
   const setup=join(archive,'full',channel,version,'Delepi-Setup-'+version+'.exe');
-  if(!fs.existsSync(setup)) throw Error('找不到对应版本的完整构建，请先执行 npm run pack:full -- '+channel);
+  if(!fs.existsSync(setup)) throw Error('找不到对应版本的完整构建，请在 Windows 上运行 npm run release:win10-'+channel);
   const lock=read(join(archive,'.build',channel,version+'.json'));
   if(lock.setup!==digest(setup) || lock.files!==hash(JSON.stringify(inventory(tree))))
     throw Error('完整包或其构建文件已变更，拒绝生成不匹配的补丁');
   return publishLocal(channel,tree,setup);
 }
-async function main() {
-  const mode=process.argv[2];
-  const selection=process.argv[3] || 'internet';
-  const channels=selection==='both'?['intranet','internet']:[selection];
-  if(!['full','update','all'].includes(mode)) throw Error('需要 full、update 或 all');
-  const temp=join(archive,'.cache','temp');
-  fs.mkdirSync(temp,{recursive:true});
-  Object.assign(process.env,{TEMP:temp,TMP:temp,TMPDIR:temp,
-    ELECTRON_BUILDER_CACHE:join(archive,'.cache','electron-builder'),
-    ELECTRON_CACHE:join(archive,'.cache','electron'),
-    npm_config_cache:join(archive,'.cache','npm')});
-  for(const channel of channels) {
-    if(!['intranet','internet'].includes(channel)) throw Error('需要 intranet、internet 或 both');
-    if(mode!=='update') makeFull(channel);
-    if(mode==='update' || mode==='all') await makeUpdate(channel);
-  }
-}
-if(require.main===module) main().catch(error=>{console.error(error.message);process.exitCode=1;});
-module.exports={ diffFiles, inventory, prepareComponent, previousBuilds };
+module.exports={ makeFull, makeUpdate, diffFiles, inventory, prepareComponent, previousBuilds };

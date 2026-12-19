@@ -9,11 +9,10 @@ const changed = '仓库或暂存内容已变化，请刷新后重新核对';
 const fail = (message: string): never => { throw new ProjectFileError(message); };
 
 // porcelain v2 的 X 和 Y 分别对应暂存区和工作区。保留同一文件的两条记录。
-async function status(git: Git, { root, prefix }: Pick<GitState, 'root' | 'prefix'>): Promise<GitState> {
-  const [raw, remoteList] = await Promise.all([
-    git(['status', '--porcelain=v2', '--branch', '-z', '--no-renames', '--untracked-files=all']),
-    git(['remote']),
-  ]);
+async function status(git: Git, { root, prefix }: Pick<GitState, 'root' | 'prefix'>, includeIgnored = false): Promise<GitState> {
+  const raw = await git(['status', '--porcelain=v2', '--branch', '-z', '--no-renames', '--untracked-files=all',
+    ...(includeIgnored ? ['--ignored=matching'] : [])]);
+  const remoteList = await git(['remote']);
   const remotes = remoteList.toString().split(/\r?\n/).filter(Boolean);
   const state: GitState = {
     root, prefix, head: '', branch: '', files: [], index: '', outside: false, conflicts: false,
@@ -28,6 +27,11 @@ async function status(git: Git, { root, prefix }: Pick<GitState, 'root' | 'prefi
       if (key === 'branch.oid' && value !== '(initial)') state.head = value;
       if (key === 'branch.upstream') state.upstream = value;
       if (key === 'branch.ab') { state.ahead = Number(value); state.behind = -Number(count); }
+      continue;
+    }
+    if (row.startsWith('! ')) {
+      const path = row.slice(2);
+      if (path.startsWith(prefix)) (state.ignored ??= []).push(path.slice(prefix.length).replace(/\/$/, ''));
       continue;
     }
     const untracked = row.startsWith('? ');
@@ -135,9 +139,10 @@ async function mutate(git: Git, request: Mutation) {
     if (state.outside) fail('仓库中有项目目录外的暂存内容，无法在此提交');
     if (!branch || state.conflicts || !files.some(f => f.staged)) fail('请检查当前分支、冲突和暂存内容');
     if (typeof message !== 'string' || !message.trim() || message.length > 500) return fail('请填写提交说明');
-    const identity = await Promise.all(['user.name', 'user.email'].map(key =>
-      git(['config', '--get', key]).then(value => value.toString().trim(), () => '')));
-    await git(['-c', 'user.name=' + (identity[0] || 'Delepi'), '-c', 'user.email=' + (identity[1] || 'local@delepi.local'),
+    const config = (key: string) => git(['config', '--get', key]).then(value => value.toString().trim(), () => '');
+    const name = await config('user.name');
+    const email = await config('user.email');
+    await git(['-c', 'user.name=' + (name || 'Delepi'), '-c', 'user.email=' + (email || 'local@delepi.local'),
       'commit', '-m', message.trim()]);
     return;
   }
@@ -154,7 +159,18 @@ async function mutate(git: Git, request: Mutation) {
     return;
   }
   if (!destination || remote !== state.remote) fail('当前分支没有可用的上游');
-  if (action === 'pull') {
+  if (action === 'sync') {
+    if (files.length) fail('请先处理未提交的更改，再同步');
+    await git(['fetch', '--no-recurse-submodules', '--', remote, destination]);
+    const counts = await git(['rev-list', '--left-right', '--count', 'HEAD...FETCH_HEAD']);
+    const [ahead, behind] = counts.toString().trim().split(/\s+/).map(Number);
+    if (ahead && behind) fail('本地和远程分支都有新提交。请先合并或变基，再同步。');
+    if (behind) {
+      await git(['merge', '--ff-only', '--no-autostash', 'FETCH_HEAD']);
+      return { done: true as const, worktreeChanged: true };
+    }
+    if (ahead) await git(['push', '--', remote, 'HEAD:' + destination]);
+  } else if (action === 'pull') {
     if (files.length) fail('请先处理当前更改再拉取');
     await git(['pull', '--ff-only', '--no-rebase', '--no-autostash', '--no-recurse-submodules', '--', remote, destination]);
   } else if (action === 'push') {
@@ -169,10 +185,10 @@ export const projectGit: ProjectFiles['git'] = request => fileOperation('无法�
     if (action === 'status') {
       const repo = folder ? await location(git, folder) : await probeRepository(target, git);
       if (!repo) return typeof target !== 'string' && await hasCache(target) ? { cache: true } : { uninitialized: true };
-      const state = await status(git, repo);
+      const state = await status(git, repo, true);
       if (typeof target !== 'string') state.hasCache = await hasCache(target).catch(() => false);
       state.repositories = [...new Set([
-        ...await subrepositories(target),
+        ...(request.discover === false ? [] : await subrepositories(target)),
         ...state.repositories.map(name => folder ? folder + '/' + name : name),
       ])].sort();
       return state;
@@ -181,5 +197,5 @@ export const projectGit: ProjectFiles['git'] = request => fileOperation('无法�
     return await mutate(git, request) ?? { done: true };
   });
   // 项目保存后立即打开“更改”时，等正在进行的建仓完成再判断。
-  return action === 'diff' ? run() : exclusive(target, run);
+  return exclusive(run);
 });

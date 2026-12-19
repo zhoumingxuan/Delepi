@@ -336,7 +336,7 @@ export function UpdatePrompt() {
           {snapshot?.platform === 'win10' && snapshot.packageInfo && (
             <div><Text type="secondary">
               {snapshot.packageInfo.fileName.startsWith('Delepi-Update-') ? '应用补丁' : '完整安装包'}
-              {' · '}{formatBytes(snapshot.packageInfo.size)}
+              {' · '}{formatBytes(snapshot.packageInfo.downloadSize ?? snapshot.packageInfo.size)}
             </Text></div>
           )}
           {notesHasText ? (

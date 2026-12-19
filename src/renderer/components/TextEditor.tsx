@@ -5,7 +5,7 @@ import { App, Button, Spin } from 'antd';
 import { CloseOutlined, ExpandOutlined, LayoutOutlined, MinusOutlined, CopyOutlined, RedoOutlined, ReloadOutlined, SearchOutlined, UndoOutlined } from '@ant-design/icons';
 import { basicSetup } from 'codemirror';
 import { DocumentPreview } from './DocumentPreview';
-import { useSmartEdit } from './SmartEdit';
+import { notifySmartEdit, useSmartEdit } from './SmartEdit';
 import { DockTitle } from './DockLayout';
 import { usePanelDocument } from './PanelWindow';
 import { VersionButton } from './ProjectVersions';
@@ -58,6 +58,8 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
   const editor = useRef<EditorView | null>(null);
   const saved = useRef<{ doc: Text; version: string } | null>(null);
   const saving = useRef(false);
+  const smartChange = useRef(false);
+  const notifyChange = () => notifySmartEdit(file.remote ?? { kind: 'local', path: file.target });
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState(false);
@@ -156,6 +158,11 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
       setExternal(current => current === external ? undefined : current);
       setDirty(!view.state.doc.eq(doc));
       setWritten(true);
+      // 文本草稿先进入编辑器，保存后 Git 才能看到磁盘上的变更。
+      if (smartChange.current) {
+        smartChange.current = false;
+        notifyChange();
+      }
     } catch {
       setError('保存失败，修改仍在窗口中');
     } finally {
@@ -192,6 +199,8 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
           }
           view.dispatch({ changes: { from: empty ? 0 : from, to: empty ? doc.length : to, insert: next },
             userEvent: 'input.smart-edit', annotations: isolateHistory.of('full'), scrollIntoView: true });
+          smartChange.current = true;
+          notifyChange();
           view.focus();
         },
       };
@@ -246,7 +255,6 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
     {tabs}
     <div className="editor-bar" role="group" aria-label="编辑工具">
       <span title={address + ' · ' + path} dir="ltr">{address} · {path}</span>
-      {smart.button}
       {file.versionSource && <VersionButton source={file.versionSource} disabled={!ready || pending || dirty} />}
       {!preview && <Button size="small" type="text" title="查找 (Ctrl+F)" aria-label="查找" disabled={!ready}
         icon={<SearchOutlined />} onClick={() => openSearchPanel(editor.current!)} />}

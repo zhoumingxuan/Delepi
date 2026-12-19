@@ -57,7 +57,6 @@ export const IPC_CHAT = {
 
 // --- 配置相关 IPC 通道 ---
 export const IPC_CONFIG = {
-  CHANGED: 'config:changed',
   /** 获取配置 */
   GET: 'config:get',
   /** 保存配置 */
@@ -86,7 +85,6 @@ export const IPC_CONFIG = {
 
 // --- 对话管理 IPC 通道 ---
 export const IPC_CONV = {
-  REMOVED: 'conv:removed',
   /** 获取对话列表 */
   LIST: 'conv:list',
   /** 创建对话 */
@@ -311,7 +309,7 @@ export const IPC_LOG = {
 
 // --- 对话框 IPC 通道 ---
 export const IPC_DIALOG = {
-  NEW_WINDOW: 'dialog:new-window',
+  OPEN_MAIN: 'dialog:open-main',
   SHOW_WORKSPACE: 'dialog:show-workspace',
   EDITOR_READY: 'dialog:editor-ready',
   OPEN_EDITOR: 'dialog:open-editor',

@@ -1,10 +1,9 @@
 import { dialog, type BrowserWindow } from 'electron';
 import { registerTaskNotifications } from './task-notifications';
-import { IPC_CONFIG, IPC_DIALOG, IPC_PROJECT_FILES, IPC_SSH } from '@shared/ipc-channels';
+import { IPC_DIALOG, IPC_PROJECT_FILES, IPC_SSH } from '@shared/ipc-channels';
 import { ACTIVE_MEMORY_LIMIT, listActiveMemories, readSmartEditSettings, saveSetting } from '../db';
-import { broadcast } from './workspace-windows';
-import { fileLocation, treeChange } from '@shared/project-location';
-import type { ProjectPath } from '@shared/project-files';
+import { showWindow } from './workspace-windows';
+import { treeChange } from '@shared/project-location';
 import { registerScreenLock } from '../modules/screen-lock';
 import { registerWorkspacePanels } from './workspace-panels';
 import { saveCredentials, forgetCredentials } from '../modules/ssh/credentials';
@@ -23,24 +22,19 @@ import { createSmartEditService } from '../modules/smart-edit/service';
 import { toMemoryDisplayItem, executeMemoryTool } from '../tools/memory-tools';
 import { buildMainMemoryRecordTool, buildMainMemoryQueryTool, buildMainMemoryDeleteTool } from '../modules/main-agent/memory-tools';
 
-const editors = new Set<ReturnType<typeof createSmartEditService>>();
-
-// 文件、终端、凭据和截图属于发起窗口，不能捕获首个窗口或覆盖全局处理器。
-export function registerWindowIpc(mainWindow: BrowserWindow, openWindow: () => void) {
+// 主窗口和独立编辑器共用同一份配置、记忆库和文件服务。编辑会话按各编辑器的 ID 隔离。
+export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () => void) {
   const owner = mainWindow.webContents;
   const ownerId = owner.id;
   registerTaskNotifications(mainWindow);
-  const saved = (file: ProjectPath) => broadcast(IPC_PROJECT_FILES.CHANGED, { ...fileLocation(file), action: 'save' }, owner, true);
   const panels = registerWorkspacePanels(mainWindow);
   registerScreenLock(mainWindow, panels.setLocked);
   owner.ipc.on(IPC_DIALOG.SHOW_WORKSPACE, event => {
     if (event.senderFrame !== owner.mainFrame) return;
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.show();
-    mainWindow.focus();
+    showWindow(mainWindow);
   });
-  owner.ipc.on(IPC_DIALOG.NEW_WINDOW, event => {
-    if (event.senderFrame === owner.mainFrame) openWindow();
+  owner.ipc.on(IPC_DIALOG.OPEN_MAIN, event => {
+    if (event.senderFrame === owner.mainFrame) openMainWindow();
   });
   owner.ipc.handle(IPC_SSH.SAVE, (event, target: unknown, draft: unknown) => {
     if (event.senderFrame !== owner.mainFrame) return { error: '无法保存凭据' };
@@ -57,11 +51,7 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openWindow: () => v
     if (event.senderFrame === owner.mainFrame) selectProjectSsh(target, ownerId);
   };
   owner.ipc.on(IPC_SSH.SELECT_PROJECT, selectSsh);
-  const smartEdit = createSmartEditService(readSmartEditSettings, value => {
-    saveSetting('smartEdit', value);
-    for (const editor of editors) if (editor !== smartEdit) editor.resetSettings();
-    broadcast(IPC_CONFIG.CHANGED, { smartEdit: true }, owner, true);
-  },
+  const smartEdit = createSmartEditService(readSmartEditSettings, value => saveSetting('smartEdit', value),
     async rect => {
       const { x, y, width, height } = rect;
       const source = panels.captureWindow(rect.panel);
@@ -78,8 +68,7 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openWindow: () => v
         .map(record => toMemoryDisplayItem(record, origin.conversationId)),
       memoryTools: [buildMainMemoryRecordTool(), buildMainMemoryQueryTool(), buildMainMemoryDeleteTool()],
       executeMemoryTool,
-    }, saved);
-  editors.add(smartEdit);
+    });
   const releaseResources = () => {
     smartEdit.close();
     selectProjectSsh(undefined, ownerId);
@@ -88,17 +77,14 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openWindow: () => v
     if (event.isMainFrame && !event.isSameDocument) releaseResources();
   });
   owner.on('render-process-gone', releaseResources);
-  owner.once('destroyed', () => {
-    editors.delete(smartEdit);
-    releaseResources();
-  });
+  owner.once('destroyed', releaseResources);
 
   const { createCopy, saveCopy } = officeCopies(async (name, extension) => {
     const result = await dialog.showSaveDialog(mainWindow, {
       title: '保存本机副本', defaultPath: name, filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
     });
     return result.canceled ? undefined : result.filePath;
-  }, saved);
+  });
   function handleFile<T extends unknown[]>(channel: string, handler: (...args: T) => Promise<unknown>) {
     owner.ipc.handle(channel, (event, ...args: T) => {
       if (event.senderFrame !== owner.mainFrame) return { error: '无法访问文件' };
@@ -120,7 +106,10 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openWindow: () => v
   handleFile(IPC_PROJECT_FILES.GIT, projectGit);
   handleFile(IPC_PROJECT_FILES.MODIFY, async (...args: Parameters<typeof modify>) => {
     const result = await modify(...args);
-    if ('ok' in result) broadcast(IPC_PROJECT_FILES.CHANGED, treeChange(args[0]), owner, true);
+    const { action } = args[0];
+    if ('ok' in result && (action === 'rename' || action === 'delete') && !owner.isDestroyed()) {
+      owner.send(IPC_PROJECT_FILES.CHANGED, treeChange(args[0]));
+    }
     return result;
   });
   handleFile(IPC_PROJECT_FILES.SAVE_AS, saveAs(async defaultPath => {
@@ -128,11 +117,7 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openWindow: () => v
     return result.canceled ? undefined : result.filePath;
   }));
   handleFile(IPC_PROJECT_FILES.READ, readText);
-  handleFile(IPC_PROJECT_FILES.SAVE, async (...args: Parameters<typeof saveText>) => {
-    const result = await saveText(...args);
-    if ('version' in result) saved(args[0]);
-    return result;
-  });
+  handleFile(IPC_PROJECT_FILES.SAVE, saveText);
   handleFile(IPC_PROJECT_FILES.PREVIEW, preview);
   handleFile(IPC_PROJECT_FILES.COPY, createCopy);
   handleFile(IPC_PROJECT_FILES.SAVE_COPY, saveCopy);

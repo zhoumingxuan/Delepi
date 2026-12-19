@@ -1,9 +1,9 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { App, Button, Dropdown, Input, Modal, type InputRef, type MenuProps } from 'antd';
 import { BranchesOutlined, CheckOutlined, CloseOutlined, DeleteOutlined, EditOutlined, EyeOutlined, FileAddOutlined, FolderAddOutlined, MoreOutlined, SaveOutlined } from '@ant-design/icons';
 import type { TreeAction, VersionSource } from '@shared/project-files';
-import { EditingFiles } from './EditorWorkspace';
+import { EditingFiles } from '../lib/editing-files';
 
 export const TreeContext = createContext<{
   target: VersionSource['target']; refresh: (parent: string, removed?: string) => void; actions?: HTMLElement | null;
@@ -35,11 +35,7 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
   const editable = !link && !relative.split('/').some(part => part.toLowerCase() === '.git');
   const base = remote ? target.directory || '~' : target;
   const path = (base.replace(/[\\/]$/, '') + '/' + relative).replaceAll('/', !remote && base.includes('\\') ? '\\' : '/');
-  const inUse = editors.some(file => {
-    const opened = file.versionSource;
-    return !!opened && JSON.stringify(target) === JSON.stringify(opened.target) &&
-      (opened.relative === relative || (directory && opened.relative.startsWith(relative + '/')));
-  });
+  const inUse = useSyncExternalStore(editors.subscribe, () => editors.inUse(target, relative, directory));
 
   useLayoutEffect(() => {
     if (!action || action === 'delete') return;
@@ -138,7 +134,7 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
   return <>
     <Dropdown trigger={['contextMenu']} menu={menu} disabled={!editable || pending}
       open={context} onOpenChange={setContext}>
-      <div ref={row} className={className} hidden={action === 'rename'}
+      <div ref={row} className={className} data-editing={directory ? undefined : inUse} hidden={action === 'rename'}
         onKeyDown={event => {
           if (!event.currentTarget.contains(event.target as Node)) return;
           if (event.key === 'F2') start('rename');

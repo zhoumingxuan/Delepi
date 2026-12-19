@@ -1,5 +1,5 @@
 import { dialog, Menu, type App, type BrowserWindow } from 'electron';
-import { latestWindow, workspaceCount } from './workspace-windows';
+import { latestWindow } from './workspace-windows';
 import { activeConversationCount } from '../modules/chat/conversation-runtime';
 
 function confirmExit(window: BrowserWindow) {
@@ -15,7 +15,6 @@ function confirmExit(window: BrowserWindow) {
 
 // 应用菜单退出先确认一次。并发关闭窗口时，已发出关闭请求的窗口不再计入可接手的窗口。
 export function createWorkspaceLifecycle(app: App, platform = process.platform) {
-  const closing = new Set<BrowserWindow>();
   let quitting = false;
   app.on('before-quit', event => {
     const window = latestWindow();
@@ -24,17 +23,12 @@ export function createWorkspaceLifecycle(app: App, platform = process.platform) 
     quitting = true;
   });
   return {
-    menu(open: () => void) {
+    menu() {
       Menu.setApplicationMenu(platform === 'darwin' ? Menu.buildFromTemplate([
-        { role: 'appMenu' },
-        { label: '文件', submenu: [
-          { label: '新建窗口', accelerator: 'Command+N', click: open },
-          { role: 'close' },
-        ] },
-        { role: 'editMenu' }, { role: 'windowMenu' },
+        { role: 'appMenu' }, { role: 'fileMenu' }, { role: 'editMenu' }, { role: 'windowMenu' },
       ]) : null);
     },
-    bind(window: BrowserWindow, open: () => void) {
+    bind(window: BrowserWindow) {
       // 分离页与主界面共享编辑节点。最后一个分离页关闭或放回前保留它的宿主。
       const detached = new Set<BrowserWindow>();
       let parked = false;
@@ -55,14 +49,8 @@ export function createWorkspaceLifecycle(app: App, platform = process.platform) 
           window.hide();
           return;
         }
-        if (closing.has(window)) return;
-        if (!quitting && workspaceCount() - closing.size === 1 && !confirmExit(window)) {
-          event.preventDefault();
-          return;
-        }
-        closing.add(window);
+        if (!quitting && !confirmExit(window)) event.preventDefault();
       });
-      window.once('closed', () => closing.delete(window));
       window.webContents.on('will-prevent-unload', event => {
         if (parked) window.show();
         const discard = dialog.showMessageBoxSync(window, {
@@ -71,17 +59,7 @@ export function createWorkspaceLifecycle(app: App, platform = process.platform) 
           buttons: ['继续编辑', '放弃修改'], cancelId: 0, defaultId: 0, noLink: true,
         }) === 1;
         if (discard) event.preventDefault(); // Electron 取消的是页面的阻止请求。
-        else {
-          quitting = false;
-          closing.delete(window);
-        }
-      });
-      if (platform !== 'darwin') window.webContents.on('before-input-event', (event, key) => {
-        if (key.type === 'keyDown' && key.control && !key.alt && !key.shift && !key.meta &&
-            !key.isComposing && !key.isAutoRepeat && key.key.toLowerCase() === 'n') {
-          event.preventDefault();
-          open();
-        }
+        else quitting = false;
       });
     },
   };

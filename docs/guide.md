@@ -133,7 +133,7 @@ Markdown 文件支持 `.md` 和 `.markdown`，在代码块开头输入语言前�
 
 ### 模型方案迁移与回退
 
-旧版方案从 `settings.modelProfiles` 迁移至独立的 `model_profiles` 表，保留方案 ID、顺序和对话绑定。迁移逻辑见 [model-profiles.ts](../src/main/db/model-profiles.ts)，覆盖新库、旧库、无效记录与写入中断的[验证脚本](../scripts/verify-model-profiles.mjs)使用临时数据库。
+旧版方案从 `settings.modelProfiles` 迁移至独立的 `model_profiles` 表，保留方案 ID、顺序和对话绑定。迁移逻辑见 [model-profiles.ts](../src/main/db/model-profiles.ts)，本地验证脚本 `test/verify-model-profiles.mjs` 使用临时数据库，覆盖新库、旧库、无效记录与写入中断。
 
 需要用旧客户端检查数据时，先关闭应用，保留完整备份。用[回退脚本](../scripts/rollback-model-profiles.mjs)从源库生成另一个尚不存在的文件。只在副本上验证旧版兼容性，副本仍然包含敏感配置。
 
@@ -192,22 +192,81 @@ Windows x64 使用 Node.js 26 安装依赖时，`better-sqlite3` 会优先读取
 
 ### 运行检查
 
+`npm run typecheck` 可在安装依赖后执行。其余命令依赖本机 `test/` 目录里的验证脚本，Git 不跟踪这些脚本。
+
 ```bash
 npm run typecheck
-node scripts/verify-schema-sync.mjs
-node --test --test-concurrency=1 scripts/verify-executor-context.mjs scripts/verify-model-profiles.mjs tests/verify-project-ssh.mjs
+node test/verify-schema-sync.mjs
+node --test --test-concurrency=1 test/verify-executor-context.mjs test/verify-model-profiles.mjs test/verify-project-ssh.mjs
 ```
 
 浏览器交互测试需要 Python、Playwright、openpyxl、OpenCV、NumPy 和 Chrome。使用隔离的模拟接口运行，测试数据与真实会话分开。生成的渲染页面和测试截图在 `.smoke-compiled/` 下。
 
 ```bash
 python -m pip install playwright openpyxl opencv-python numpy
-node scripts/build-workspace-check.mjs
-python scripts/verify-workspace.py
+node test/build-workspace-check.mjs
+python test/verify-workspace.py
 ```
 
 ### 构建与打包
 
-开发运行允许省略更新地址。正式构建前需要在环境中提供用于该发行版的 `DELEPI_UPDATE_BASE_URL`，再运行 `npm run build`。配置入口见 [vite.config.ts](../vite.config.ts)。
+在对应系统的构建机上选择一条发布命令。每条命令只构建一次应用，依次生成 **GitHub 全量安装包** 和 **更新服务归档**，不自动上传。
 
-[package.json](../package.json) 中提供 `pack`、`pack:win10`、`pack:mac` 和 `pack:linux`。打包会清理对应的发行输出目录并准备平台相关资源。请先移走需要保留的旧产物。预置 Python 可单独运行 `npm run build:preset-python` 和 `npm run verify:preset-python`。可下载的平台以 [Releases](https://github.com/zhoumingxuan/Delepi/releases) 中的实际附件为准。
+| 构建平台 | 互联网版 | 内网版 |
+| --- | --- | --- |
+| Windows x64 | `npm run release:win10-internet` | `npm run release:win10-intranet` |
+| macOS | `npm run release:mac-internet` | `npm run release:mac-intranet` |
+
+使用能直接执行 TypeScript 的 Node.js，先安装项目依赖。Mac 默认跟随 Node.js 架构，Apple 芯片对应 `arm64`，Intel 对应 `x64`。互联网版读取 `DELEPI_UPDATE_BASE_URL_INTERNET`，内网版读取 `DELEPI_UPDATE_BASE_URL_INTRANET`。Windows 构建机已有私有渠道脚本时继续使用其配置。
+
+| 发布位置 | Windows | macOS |
+| --- | --- | --- |
+| GitHub 发布附件 | `artifacts/full/<渠道>/<版本>/` 下的 EXE | `artifacts/full/<渠道>/mac-<架构>/<版本>/` 下的 DMG |
+| 更新服务 | `artifacts/<渠道>/win10-x64/<版本>/` | `artifacts/<渠道>/mac-<架构>/<版本>/` |
+
+`<渠道>` 为 `internet`（互联网）或 `intranet`（内网）。两个渠道的安装文件同名，上传前核对所在目录。更新服务按 [发布流程](../server/update-server/README.md#按系统和架构发布) 导入归档。
+
+#### 更新归档失败后如何重试
+
+同一版本的归档禁止覆盖。若全量包已生成，请保留构建目录。解决报错后，按渠道运行 `npm run pack:update -- internet` 或 `npm run pack:update -- intranet`，只重试更新归档，复用已有的全量包。
+
+- **Windows** 沿用独立的应用补丁和 Python、Git 组件。保留 `artifacts/.build/`、`artifacts/components/` 和历史版本的文件清单。生成 EXE 补丁还需要构建机上的 `scripts/windows/update.nsi` 和签名证书。
+- **macOS 和 Linux** 分别生成 DMG 和 AppImage。请保留上一版更新归档内的 `release.json` 和 `setup.blockmap`。生成差分时只比较同渠道、同系统、同架构的版本。首次发布、差分没有缩小体积或客户端没有可用的旧文件时使用完整包。Mac 保留自动更新下载的当前版本 DMG，Linux 直接使用正在运行的 AppImage。差分还原后校验完整文件。
+- **异地生成差分** 可将 `artifacts/full/<渠道>/<平台-架构>/<版本>/` 和上一版的清单、索引按原目录结构带到另一台已安装项目依赖的机器。例如，处理 Apple 芯片版归档可运行 `npm run pack:update -- internet --platform=mac --arch=arm64`。这一步无需 Mac 签名环境。完整安装包仍在 Mac 上构建。
+
+仅调试本机构建时，设置 `DELEPI_UPDATE_BASE_URL` 后运行 `npm run pack`。原有的 `pack:win10`、`pack:mac` 和 `pack:linux` 命令仍可用。调试构建会清理对应的 `release*` 输出目录，不生成发布归档。单独检查当前平台的预置 Python 可运行 `npm run verify:preset-python`。
+
+#### 复用构建缓存
+
+同一工作区内，两个渠道共用构建工具和 Python 下载缓存。保留 `scripts/cache/` 和对应的 `resources/python-*/`。更换工作区时，可以在安装依赖前指定持久目录。下面两组命令任选符合当前系统的一组。
+
+**macOS / Linux**
+
+```sh
+export DELEPI_BUILD_CACHE="$HOME/.cache/delepi-build"
+export electron_config_cache="$DELEPI_BUILD_CACHE/electron"
+export DUGITE_CACHE_DIR="$DELEPI_BUILD_CACHE/dugite"
+mkdir -p "$DUGITE_CACHE_DIR"
+```
+
+**Windows PowerShell**
+
+```powershell
+$env:DELEPI_BUILD_CACHE = 'D:\DelepiBuildCache'
+$env:electron_config_cache = Join-Path $env:DELEPI_BUILD_CACHE 'electron'
+$env:DUGITE_CACHE_DIR = Join-Path $env:DELEPI_BUILD_CACHE 'dugite'
+New-Item -ItemType Directory -Force -Path $env:DUGITE_CACHE_DIR | Out-Null
+```
+
+`electron_config_cache` 和 `DUGITE_CACHE_DIR` 分别供安装依赖时的 Electron、Git 下载器使用。打包时优先保留已指定的 `ELECTRON_BUILDER_CACHE`、`ELECTRON_CACHE` 和 `PIP_CACHE_DIR`。未指定长期目录时，依次复用项目缓存、旧版 `artifacts/.cache/` 和系统中已有的缓存。npm 沿用构建机自己的配置。
+
+Windows 会分别查找 7-Zip、签名工具、NSIS 主程序和插件。已有项目缓存和系统缓存可同时使用。缺少压缩或签名工具时复用项目依赖中的程序。缺少 NSIS 文件时，构建脚本优先使用构建机指定的 `ELECTRON_BUILDER_BINARIES_MIRROR`，未指定时从 npmmirror 获取并校验 SHA-256。该地址与 Electron 运行时的镜像配置相互独立。
+
+若构建机无法访问镜像，可将以下原始压缩包放入 `scripts/cache/electron-builder/`，也可以放入 `DELEPI_BUILD_CACHE` 下的 `electron-builder/` 目录。无需解压。
+
+| 文件 | 用途 |
+| --- | --- |
+| `nsis-3.0.4.1.7z` | NSIS 编译器和 `elevate.exe` |
+| `nsis-resources-3.4.1.7z` | 全量安装包使用的 NSIS 插件 |
+
+新机器可从可信构建机复制缓存。只复制 Git 仓库不会带上缓存。系统、架构或依赖版本变化时，缺失的文件仍需下载。重建 Python 环境时 pip 也可能查询软件源。

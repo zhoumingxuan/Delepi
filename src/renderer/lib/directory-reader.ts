@@ -1,5 +1,3 @@
-import { IPC_PROJECT_FILES } from '@shared/ipc-channels';
-import { projectLocation, relativeTo, type FileChange } from '@shared/project-location';
 import type { DirectoryListing, VersionSource } from '@shared/project-files';
 
 export const remoteCheckInterval = 12_000;
@@ -7,7 +5,6 @@ type Listing = Exclude<DirectoryListing, { error: string }>;
 
 // 一个项目、一个目标一份。只保留近期访问过的远端目录，不缓存错误或本机快照。
 export function createDirectoryReader(target: VersionSource['target']) {
-  const root = projectLocation(target);
   const cache = new Map<string, { data: Listing; time: number }>();
   const pending = new Map<string, Promise<DirectoryListing>>();
   const subscribers = new Map<string, () => void>();
@@ -60,19 +57,9 @@ export function createDirectoryReader(target: VersionSource['target']) {
 
   return {
     load, remember, invalidate, fresh,
-    // 在历史页也要淘汰被修改的缓存。隐藏和折叠的分支没有订阅，不发目录请求。
-    listen(changed: () => void) {
-      return window.electronAPI?.on?.(IPC_PROJECT_FILES.CHANGED, payload => {
-        const change = payload as FileChange;
-        const relative = relativeTo(root, change);
-        if (!relative) return;
-        // 本机由文件系统通知，内容保存不会改变目录的条目。
-        if (typeof target !== 'string' && change.action !== 'save') {
-          const removed = change.action === 'delete' || change.action === 'rename';
-          invalidate(relative.split('/').slice(0, -1).join('/'), removed ? relative : undefined);
-        }
-        changed();
-      });
+    verified(relative: string) {
+      const item = cache.get(relative);
+      if (item) item.time = Date.now();
     },
     peek: (relative: string) => cache.get(relative)?.data,
     subscribe(relative: string, reload: () => void) {

@@ -1,11 +1,12 @@
 import { statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { App, BrowserWindow, WebContents } from 'electron';
+import type { App, BrowserWindow } from 'electron';
 
-// 仅工作区接收会话事件。终端和分离面板有自己的 IPC 与生命周期。
-const windows = new Set<BrowserWindow>();
-const editors = new Set<BrowserWindow>();
+// 应用只有一个宿主。只打开文件时先显示编辑器，首次进入主界面后才接收对话事件。
+// 其他文件由宿主创建原生分离窗口，编辑节点和草稿可直接移回主界面。
+let host: BrowserWindow | undefined;
+let editorOnly = false;
 
 export function launchFiles(argv: string[], cwd: string, defaultApp = false) {
   const files = new Set<string>();
@@ -19,36 +20,25 @@ export function launchFiles(argv: string[], cwd: string, defaultApp = false) {
   return [...files];
 }
 
-export function trackWorkspace(window: BrowserWindow) {
-  const focus = () => {
-    windows.delete(window);
-    windows.add(window);
-  };
-  focus();
-  window.on('focus', focus);
-  window.once('closed', () => windows.delete(window));
-}
-
-export function workspaceCount() {
-  return windows.size;
-}
-
 export function latestWindow() {
-  return Array.from(windows).at(-1);
+  return host;
 }
 
 export function latestWorkspace() {
-  return Array.from(windows).reverse().find(window => !editors.has(window));
+  return editorOnly ? undefined : host;
 }
 
-export function broadcast(channel: string, value: unknown, except?: WebContents, includeEditors = false) {
-  for (const window of windows) {
-    if ((!includeEditors && editors.has(window)) || window.isDestroyed()) continue;
-    const contents = window.webContents;
-    if (contents === except || contents.isDestroyed()) continue;
-    try { contents.send(channel, value); }
-    catch { /* 页面可能恰好在重载，继续通知其余窗口。 */ }
+export function sendToWorkspace(channel: string, value: unknown) {
+  const window = latestWorkspace();
+  if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
+    window.webContents.send(channel, value);
   }
+}
+
+export function showWindow(window: BrowserWindow) {
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
 }
 
 export type WindowRequest = { file?: string; conversationId?: string };
@@ -57,6 +47,7 @@ type WorkspaceFactory = {
   create: (request: WindowRequest) => BrowserWindow;
   bind: (window: BrowserWindow, openWindow: () => void, request: WindowRequest) => void;
   load: (window: BrowserWindow, request: WindowRequest) => void;
+  duplicate: (window: BrowserWindow) => Promise<void>;
   deliver: (window: BrowserWindow, request: WindowRequest) => void;
 };
 
@@ -66,31 +57,31 @@ export function createWorkspaceManager(app: App, factory: WorkspaceFactory, file
   const pending: WindowRequest[] = [];
   let ready = false;
   let launchWithFiles = files.length > 0;
+  let warning: Promise<void> | undefined;
   function show(request: WindowRequest) {
     if (!ready) {
       pending.push(request);
       return;
     }
-    const owner = latestWindow();
-    // 文件优先交给已有编辑器宿主，保持同一份编辑状态。仅打开文件时，首次新建对话才加载聊天界面。
-    if (owner && (request.file || !latestWorkspace())) {
-      if (!request.file) {
-        editors.delete(owner);
-        if (owner.isMinimized()) owner.restore();
-        owner.show();
-        owner.focus();
-      }
-      factory.deliver(owner, request);
+    if (!host) {
+      const window = factory.create(request);
+      host = window;
+      editorOnly = !!request.file;
+      window.once('closed', () => { host = undefined; });
+      factory.bind(window, open, request);
+      factory.load(window, request);
       return;
     }
-    const window = factory.create(request);
-    trackWorkspace(window);
-    if (request.file) {
-      editors.add(window);
-      window.once('closed', () => editors.delete(window));
+    if (request.file) return factory.deliver(host, request);
+    const alreadyOpen = !editorOnly && (host.isVisible() || host.isMinimized());
+    showWindow(host);
+    if (editorOnly) {
+      editorOnly = false;
+      factory.deliver(host, request);
+    } else if (alreadyOpen && !request.conversationId) {
+      // 连续点击只显示一份提示。关闭主界面后因分离编辑器而隐藏的宿主可以直接恢复。
+      warning ??= factory.duplicate(host).finally(() => { warning = undefined; });
     }
-    factory.bind(window, open, request);
-    factory.load(window, request);
   }
   const open = () => show({});
   const openFiles = (paths: string[]) => paths.forEach(file => show({ file }));
@@ -119,7 +110,7 @@ export function createWorkspaceManager(app: App, factory: WorkspaceFactory, file
       app.on('activate', () => {
         const window = latestWindow();
         if (!window) open();
-        else if (!window.isVisible()) window.show();
+        else if (!window.isVisible()) showWindow(window);
       });
     },
   };

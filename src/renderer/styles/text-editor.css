@@ -13,12 +13,12 @@
 .editor-language { color: #536784; font-size: 12px; flex: none; margin-left: 5px; }
 .editor-heading .editor-save { margin: 0 5px 0 8px; border-radius: 7px; }
 .editor-heading .editor-save:enabled { color: #fff; }
-.editor-heading .editor-save:disabled { color: #728199; background: #f6f8fb; border-color: #e1e7ee; }
+.editor-heading .editor-save:disabled { color: #768398; background: transparent; border-color: transparent; }
 .editor-bar { color: #536785; font-size: 13px; margin: 0 0 10px; gap: 4px; }
 .editor-bar > span { margin-right: auto; }
 .editor-bar .ant-btn { color: inherit; }
 .editor-bar .ant-btn:disabled { opacity: .45; }
-.editor-body { position: relative; min-height: 0; flex: 1; overflow: hidden; border: 1px solid #d9e2f0; border-radius: 8px; }
+.editor-body { position: relative; min-height: 0; flex: 1; overflow: hidden; }
 .editor-body iframe { display: block; width: 100%; height: 100%; border: 0; }
 .text-editor .editor-preview-toggle {
   display: grid; place-items: center; flex: none; padding: 0; width: 24px; height: 24px;
@@ -30,12 +30,13 @@
 .editor-error { padding: 8px 12px; background: #fff4ea; border-radius: 6px; margin-bottom: 10px; color: #943f19; }
 .editor-mount, .editor-mount .cm-editor { height: 100%; }
 .editor-mount .cm-editor.cm-focused { outline: none; }
-.editor-body:focus-within { border-color: #99b9ed; }
 .editor-mount .cm-scroller { font: 14px/1.7 Consolas, Menlo, 'Liberation Mono', monospace; overflow: auto; }
 .editor-mount .cm-content { padding: 10px 0; }
 .editor-mount .cm-line { padding: 0 14px; }
 .editor-mount .cm-gutters { background: #f7f9fd; color: #7a8ba5; border-right-color: #e6edf6; }
-.editor-mount .cm-activeLine, .editor-mount .cm-activeLineGutter { background: #eef5ff; }
+.editor-mount .cm-activeLine, .editor-mount .cm-activeLineGutter { background: transparent; }
+.editor-mount .cm-focused :is(.cm-activeLine, .cm-activeLineGutter) { background: #f0f5fb; }
+.editor-mount .cm-focused .cm-activeLineGutter { color: #1e578e; }
 .editor-mount .cm-panels { background: #f7f9fd; font-size: 13px; }
 .editor-mount .cm-search .cm-button { background: #fff; border-color: #d2ddeb; border-radius: 4px; }
 .editor-mount .cm-search .cm-textfield { border-color: #b9cce6; border-radius: 4px; }

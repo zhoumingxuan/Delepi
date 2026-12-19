@@ -8,6 +8,7 @@ type Folder = {
   mtime?: number;
   update: (listing: DirectoryListing) => void;
   resume?: () => void;
+  verified: () => void;
 };
 
 // 只登记当前展开的分支。折叠、手动刷新、切项目时旧请求自动失效。
@@ -67,9 +68,12 @@ export function useDirectoryRefresh(target: VersionSource['target'], access: Roo
           Array.from(open, ([relative, folder]) => ({ relative, mtime: folder.mtime })));
         if (disposed || !access.visible()) return;
         if ('error' in updates) return void access.check();
+        // 仅确认仍为同一订阅且服务端已核对的目录。跳过失败的路径，避免把旧缓存延长一轮。
         for (const { relative, listing } of updates) {
           const folder = open.get(relative);
-          if (folder && folders.current.get(relative) === folder && 'entries' in listing) {
+          if (!folder || folders.current.get(relative) !== folder) continue;
+          if (!listing) folder.verified();
+          else if ('entries' in listing) {
             folder.mtime = listing.mtime;
             folder.update(listing);
           }

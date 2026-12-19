@@ -17,7 +17,7 @@ export default defineConfig(({ command }) => {
   if (command === 'build' && !updateBaseUrl) {
     throw new Error(
       '[vite.config] 缺少 DELEPI_UPDATE_BASE_URL：真实更新地址只允许由发布脚本注入。' +
-        '请改用 npm run release:win10-intranet 或 npm run release:win10-internet；' +
+        '请配置对应渠道的更新地址，按 docs/guide.md 中的“构建与打包”选择发布命令。' +
         '开发联调确需自定义地址时，请显式设置该环境变量后再构建。',
     )
   }

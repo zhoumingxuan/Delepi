@@ -7,7 +7,7 @@
  * ExecutorAgent 事件 → EventBus → IPC（executor 三通道）→ 前端
  */
 
-import { broadcast } from './workspace-windows';
+import { sendToWorkspace } from './workspace-windows';
 import { app, ipcMain, BrowserWindow, dialog, shell } from 'electron';
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { mkdirSync, appendFileSync } from 'node:fs';
@@ -214,7 +214,7 @@ function emitConversationUpdated(
     return;
   }
 
-  broadcast(IPC_CONV.UPDATED, { conversation });
+  sendToWorkspace(IPC_CONV.UPDATED, { conversation });
 }
 
 function resolveLocalOpenPath(target: unknown): string {
@@ -428,7 +428,7 @@ export function registerIpcHandlers(openResult: (id: string) => void): void {
     const messageId = uuidv4();
     let stopWatchingTasks: (() => void) | undefined;
     let taskEnded = false;
-    const notifyProject = () => broadcast(IPC_PROJECT_FILES.TASK_ENDED, executionTarget);
+    const notifyProject = () => sendToWorkspace(IPC_PROJECT_FILES.TASK_ENDED, executionTarget);
 
     // AbortController 已由 beginConversationRun 创建
 
@@ -580,70 +580,70 @@ export function registerIpcHandlers(openResult: (id: string) => void): void {
 
   // main-agent:chunk → IPC chat:chunk
   eventBusCleanups.push(eventBus.on(MAIN_AGENT_CHUNK_EVENT, (payload) => {
-    broadcast(IPC_CHAT.CHUNK, payload);
+    sendToWorkspace(IPC_CHAT.CHUNK, payload);
   }));
 
   // main-agent:thinking → IPC chat:thinking
   eventBusCleanups.push(eventBus.on(MAIN_AGENT_THINKING_EVENT, (payload) => {
-    broadcast(IPC_CHAT.THINKING, payload);
+    sendToWorkspace(IPC_CHAT.THINKING, payload);
   }));
 
   // main-agent:tool-call → IPC chat:tool-call
   eventBusCleanups.push(eventBus.on(MAIN_AGENT_TOOL_CALL_EVENT, (payload) => {
-    broadcast(IPC_CHAT.TOOL_CALL, payload);
+    sendToWorkspace(IPC_CHAT.TOOL_CALL, payload);
   }));
 
   // main-agent:tool-result → IPC chat:tool-result
   eventBusCleanups.push(eventBus.on(MAIN_AGENT_TOOL_RESULT_EVENT, (payload) => {
-    broadcast(IPC_CHAT.TOOL_RESULT, payload);
+    sendToWorkspace(IPC_CHAT.TOOL_RESULT, payload);
   }));
 
   // main-agent:done → IPC chat:done
   eventBusCleanups.push(eventBus.on(MAIN_AGENT_DONE_EVENT, (payload) => {
-    broadcast(IPC_CHAT.DONE, payload);
+    sendToWorkspace(IPC_CHAT.DONE, payload);
     notifyTaskFinished(payload.conversationId, openResult);
   }));
 
   // main-agent:title → IPC chat:title（首轮标题生成完成后推送）
   eventBusCleanups.push(eventBus.on(MAIN_AGENT_TITLE_EVENT, (payload) => {
-    broadcast(IPC_CHAT.TITLE, payload);
+    sendToWorkspace(IPC_CHAT.TITLE, payload);
   }));
 
   // main-agent:error → IPC chat:error
   eventBusCleanups.push(eventBus.on(MAIN_AGENT_ERROR_EVENT, (payload) => {
-    broadcast(IPC_CHAT.ERROR, payload);
+    sendToWorkspace(IPC_CHAT.ERROR, payload);
   }));
 
   // main-agent:aborted → IPC chat:aborted
   // 前端 useChat 的 unsubAborted 监听器负责归一化 abort 状态
   eventBusCleanups.push(eventBus.on(MAIN_AGENT_ABORTED_EVENT, (payload) => {
-    broadcast(IPC_CHAT.ABORTED, payload);
+    sendToWorkspace(IPC_CHAT.ABORTED, payload);
   }));
 
   // 历史消息附件回显：user.message.created → IPC chat:user-message-created
   //   main-agent.ts 在 insertMessage(user) 后 emit,前端 useChat 收到后替换本地乐观 user 消息
   //   payload 含 conversationId + message{id, role, content, attachments, createdAt}
   eventBusCleanups.push(eventBus.on(USER_MESSAGE_CREATED_EVENT, (payload) => {
-    broadcast(IPC_CHAT.USER_MESSAGE_CREATED, payload);
+    sendToWorkspace(IPC_CHAT.USER_MESSAGE_CREATED, payload);
   }));
 
   eventBusCleanups.push(eventBus.on(ASSISTANT_MESSAGE_STARTED_EVENT, (payload) => {
-    broadcast(IPC_CHAT.ASSISTANT_STARTED, payload);
+    sendToWorkspace(IPC_CHAT.ASSISTANT_STARTED, payload);
   }));
 
   eventBusCleanups.push(eventBus.on(ASSISTANT_MESSAGE_DONE_EVENT, (payload) => {
-    broadcast(IPC_CHAT.ASSISTANT_DONE, payload);
+    sendToWorkspace(IPC_CHAT.ASSISTANT_DONE, payload);
   }));
 
   eventBusCleanups.push(eventBus.on(TOOL_MESSAGE_CREATED_EVENT, (payload) => {
-    broadcast(IPC_CHAT.TOOL_MESSAGE_CREATED, payload);
+    sendToWorkspace(IPC_CHAT.TOOL_MESSAGE_CREATED, payload);
   }));
 
 // tool.batch.completed → IPC tool.batch.completed
   //   main-agent.ts 批次收口块在全中止判定之前 emit（含全中止批次），
   //   前端 useChat 按 isError 收口 running 快照
   eventBusCleanups.push(eventBus.on(TOOL_BATCH_COMPLETED_EVENT, (payload) => {
-    broadcast(IPC_CHAT.TOOL_BATCH_COMPLETED, payload);
+    sendToWorkspace(IPC_CHAT.TOOL_BATCH_COMPLETED, payload);
   }));
 
   // executor:record-signal 白名单转发（主→渲染，极小信号）；
@@ -652,7 +652,7 @@ export function registerIpcHandlers(openResult: (id: string) => void): void {
     if (!data?.conversationId) {
       return;
     }
-    broadcast(IPC_EXECUTOR.RECORD_SIGNAL, data);
+    sendToWorkspace(IPC_EXECUTOR.RECORD_SIGNAL, data);
   }));
 
   // ================================================================
@@ -663,7 +663,6 @@ export function registerIpcHandlers(openResult: (id: string) => void): void {
     ipcMain.handle(channel, async (event, params: T) => {
       const result = await handler(event, params);
       tasks.configure();
-      broadcast(IPC_CONFIG.CHANGED, {}, event.sender);
       return result;
     });
   }
@@ -1716,7 +1715,6 @@ export function registerIpcHandlers(openResult: (id: string) => void): void {
       const conversation = selectedProfileId
         ? await createConversationWithSelectedProfile(selectedProfileId)
         : await createUnboundConversation();
-      broadcast(IPC_CONV.UPDATED, { conversation }, _event.sender);
       return conversation;
     },
   );
@@ -1733,7 +1731,6 @@ export function registerIpcHandlers(openResult: (id: string) => void): void {
     //   - 再删磁盘文件(removeConversationUploadDir + removeConversationOutputFiles)
     if (isConversationRunning(id) || getConversationById(id)?.isRunning) throw new Error('对话正在执行，暂不能删除');
     deleteConversationRecord(id);
-    broadcast(IPC_CONV.REMOVED, { ids: [id] }, _event.sender);
     // 任务记录会话随会话删除同步清理（幂等；文件侧随会话目录整体删除）
     tasks.clear(id);
     if (lastActiveConversationId === id) {
@@ -1763,7 +1760,6 @@ export function registerIpcHandlers(openResult: (id: string) => void): void {
           lastActiveConversationId = null;
         }
       });
-      if (result.deletedIds.length) broadcast(IPC_CONV.REMOVED, { ids: result.deletedIds }, _event.sender);
       return result;
     },
   );
@@ -2295,7 +2291,7 @@ export function registerIpcHandlers(openResult: (id: string) => void): void {
     updateManager.install(params));
   ipcMain.handle(IPC_UPDATE.GET_STATE, async () => updateManager.getSnapshot());
 
-  const unsubscribeUpdateState = updateManager.subscribe(snapshot => broadcast(IPC_UPDATE.STATE_CHANGED, snapshot));
+  const unsubscribeUpdateState = updateManager.subscribe(snapshot => sendToWorkspace(IPC_UPDATE.STATE_CHANGED, snapshot));
   updateIpcDispose = () => {
     for (const channel of updateChannels) {
       ipcMain.removeHandler(channel);

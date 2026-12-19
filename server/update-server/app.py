@@ -25,7 +25,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 import auth
 import manifest
-import release as win_release
+import release as releases
 import update_config
 from not_found import not_found
 
@@ -126,20 +126,26 @@ def check_update(request: Request) -> Response:
     if platform not in _PLATFORM_VALUES or not _is_valid_version(version):
         return not_found()
 
-    # 有发行指针后，Windows 的版本与其他平台分离。旧客户端仍只接收完整安装包。
-    if platform == "win10":
-        release = win_release.current(SETTINGS)
-        if release:
-            build_id = request.query_params.get("buildId")
-            package = win_release.select(release, build_id)
-            if not win_release.resolve(SETTINGS, release, package["sha256"]):
-                return not_found()
-            fields = ("fileName", "size", "sha256", "signature") if build_id else ("fileName", "size", "sha256")
-            return JSONResponse(content={
-                "schemaVersion": 1, "latestVersion": release["version"],
-                "updateNotes": release["notes"], "hasPackage": True,
-                "package": {k: package[k] for k in fields},
-            }, headers=dict(_BASE_RESPONSE_HEADERS))
+    arch = request.query_params.get("arch", "x64" if platform == "win10" else None)
+    if arch is not None and arch not in releases.TARGETS[platform]:
+        return not_found()
+    release = releases.current(SETTINGS, platform, arch) if arch else None
+    if release:
+        build_id = request.query_params.get("buildId") if platform == "win10" else None
+        package = releases.select(release, build_id)
+        if not releases.resolve(SETTINGS, release, package["sha256"]):
+            return not_found()
+        fields = ("fileName", "size", "sha256", "signature") if build_id else ("fileName", "size", "sha256")
+        payload = {
+            "schemaVersion": 1, "latestVersion": release["version"],
+            "updateNotes": release["notes"], "hasPackage": True,
+            "package": {k: package[k] for k in fields},
+        }
+        delta = release.get("update")
+        if (platform != "win10" and delta and version == delta["baseVersion"]
+                and releases.resolve(SETTINGS, release, delta["sha256"])):
+            payload["delta"] = {k: delta[k] for k in ("size", "sha256", "baseSha256")}
+        return JSONResponse(content=payload, headers=dict(_BASE_RESPONSE_HEADERS))
 
     # 4. 磁盘 IO：读取清单并解析安装包元数据（只在鉴权与参数都通过后执行）
     manifest_data = manifest.load_manifest(SETTINGS.manifest_path)
@@ -183,16 +189,18 @@ def download_package(request: Request) -> Response:
     if version is not None and not _is_valid_version(version):
         return not_found()
 
-    if platform == "win10":
-        release = win_release.current(SETTINGS)
-        if release:
-            if version is not None and version != release["version"]:
-                return _absent_response()
-            obj = win_release.resolve(SETTINGS, release, request.query_params.get("artifactId"))
-            if not obj:
-                return _absent_response()
-            package, file_path = obj
-            return _serve_package(package, file_path)
+    arch = request.query_params.get("arch", "x64" if platform == "win10" else None)
+    if arch is not None and arch not in releases.TARGETS[platform]:
+        return not_found()
+    release = releases.current(SETTINGS, platform, arch) if arch else None
+    if release:
+        if version is not None and version != release["version"]:
+            return _absent_response()
+        obj = releases.resolve(SETTINGS, release, request.query_params.get("artifactId"))
+        if not obj:
+            return _absent_response()
+        package, file_path = obj
+        return _serve_package(package, file_path)
 
     # 4. 磁盘 IO：读取清单
     manifest_data = manifest.load_manifest(SETTINGS.manifest_path)

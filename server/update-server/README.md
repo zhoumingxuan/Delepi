@@ -1,6 +1,21 @@
 # Delepi 自动更新服务端（update-server）
 
-Windows 1.0.2 起可使用[全量安装包和升级补丁发布流程](../../docs/Windows全量安装与升级补丁发布方案.md)。先用 `release.py --prepare` 校验发行目录，再用 `--activate` 切换 Windows 版本。启用后该实例的 Windows 更新由 `win10/releases/current.json` 决定。其余平台与尚未迁移的实例继续沿用下文的 `publish.py`。
+## 按系统和架构发布
+
+使用 [构建与打包](../../docs/guide.md#构建与打包) 生成的更新归档。在服务器上分别为内网和互联网使用独立包目录。将指定版本的 `release.json`、完整安装包和存在的差分文件放在同一目录。Windows 仍需提供组件目录。下一次生成差分要用的 `setup.blockmap` 只需留在构建端。
+
+以 macOS Apple 芯片版为例，在本目录运行
+
+```sh
+python release.py --prepare /srv/artifacts/internet/mac-arm64/1.0.3/release.json
+python release.py --activate 1.0.3 --platform mac --arch arm64
+```
+
+准备阶段从清单读取平台和架构并校验文件。激活和撤回时使用相同的 `--platform` 和 `--arch`。Intel Mac 使用 `mac` 与 `x64`，Linux 使用 `linux` 与 `x64`。Windows 原有命令默认选择 `win10` 与 `x64`。各目标独立切换版本。
+
+新版 macOS 和 Linux 客户端会在 `/check`、`/download` 传入 `arch`。匹配到已激活的发行版时，`package` 描述完整文件。当前版本适用差分时响应另含 `delta`，客户端通过 `artifactId` 获取对应内容。旧客户端和未迁移的目标仍沿用下文的 `publish.py` 清单。
+
+## 兼容原有清单的发布流程
 
 基于 Python + FastAPI 的只读更新服务，**只提供两个业务接口**：
 

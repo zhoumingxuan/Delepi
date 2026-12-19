@@ -9,7 +9,7 @@ import { projectSsh } from '../../../shared/project-ssh';
 import { digest, fileOperation, ProjectFileError, textLimit, validateRelative } from './common';
 import { readLocal } from './local';
 import { decode } from './text';
-import { MissingRepository, openStore, type ProjectRoot, type Store } from './version-store';
+import { MissingRepository, openStore, type Store } from './version-store';
 import { remoteChanges } from './remote-changes';
 import { probeRepository, withWorktree } from './git-worktree';
 
@@ -73,7 +73,7 @@ async function localChanges(store: Store) {
   return { files, notice: lines.length > files.length ? '仅显示前 2000 项' : undefined };
 }
 
-export const changes: ProjectFiles['changes'] = target => fileOperation('无法核对项目更改，请检查连接与目录权限', async () => {
+export const changes: ProjectFiles['changes'] = target => fileOperation('无法核对项目更改，请检查连接与目录权限', () => exclusive(async () => {
   try {
     const store = await openStore(target);
     const list = await (typeof target === 'string' ? localChanges(store) : remoteChanges(store, target));
@@ -82,15 +82,14 @@ export const changes: ProjectFiles['changes'] = target => fileOperation('无法�
     if (error instanceof MissingRepository) return { error: error.message, uninitialized: true as const };
     throw error;
   }
-});
+}));
 
-const pending = new Map<string, Promise<unknown>>();
-export async function exclusive<T>(target: ProjectRoot, run: () => Promise<T>) {
-  const key = JSON.stringify(target);
-  const result = (pending.get(key) ?? Promise.resolve()).then(run, run);
-  pending.set(key, result);
-  try { return await result; }
-  finally { if (pending.get(key) === result) pending.delete(key); }
+// 所有项目窗口共用一个队列。失败只返回给当前调用，不阻塞下一项。
+let pending = Promise.resolve();
+export function exclusive<T>(run: () => Promise<T>) {
+  const result = pending.then(run);
+  pending = result.then(() => {}, () => {});
+  return result;
 }
 
 async function saveBatch(store: Store, request: Extract<VersionRequest, { action: 'saveBatch' }>): Promise<VersionView> {
@@ -118,7 +117,7 @@ async function saveBatch(store: Store, request: Extract<VersionRequest, { action
 }
 
 export const versions: ProjectFiles['versions'] = request => fileOperation('无法访问文件或项目版本库', () =>
-  exclusive(request.target, async (): Promise<VersionView | null> => {
+  exclusive(async (): Promise<VersionView | null> => {
     if (request.action === 'init') {
       const { target } = request;
       if (typeof target !== 'string' && await withWorktree(target, '', git => probeRepository(target, git))) return null;
@@ -130,9 +129,9 @@ export const versions: ProjectFiles['versions'] = request => fileOperation('无�
     if (request.action !== 'compare' && request.action !== 'save') throw new ProjectFileError('操作无效');
     const { relative } = request;
     validateRelative(relative);
-    const [bytes, history, latest] = await Promise.all([
-      currentFile(request), store.history(relative), store.read(relative, store.head),
-    ]);
+    const bytes = await currentFile(request);
+    const history = await store.history(relative);
+    const latest = await store.read(relative, store.head);
     if (!latest && !bytes) throw new ProjectFileError('文件已不存在，请刷新更改列表');
     const version = bytes ? digest(bytes) : 'deleted';
     const last = store.head;

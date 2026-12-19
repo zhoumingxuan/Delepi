@@ -1,4 +1,7 @@
-.ant-btn.smart-trigger { color: #185cc3; font-weight: 500; flex-shrink: 0; }
+.smart-content:not([hidden]) { display: contents; }
+.smart-panel[data-open=false] { background: transparent; padding-block: .2em; }
+.smart-toolbar .ant-btn.smart-trigger { color: #2458b2; font-weight: 500; gap: .35em; flex-shrink: 0; }
+.smart-trigger .anticon { font-size: .8em; }
 .smart-panel[hidden] { display: none; }
 .smart-panel {
   container: editing / inline-size;
@@ -10,14 +13,13 @@
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
 }
 .smart-toolbar > span, .smart-actions > span:first-of-type { margin-right: auto; color: #566580; font-size: 12px; }
-.smart-toolbar > strong { color: #2458b2; font-weight: 600; }
-.smart-toolbar > strong .anticon { margin-right: 3px; }
 .smart-toolbar .ant-btn, .smart-actions .ant-btn-text { color: #425676; }
 .smart-actions .ant-btn:first-of-type { margin-left: auto; }
 .smart-compose { flex-wrap: nowrap; padding: 4px 0; background: transparent; }
 .smart-compose textarea.ant-input, .smart-compose textarea.ant-input:focus {
   padding: 3px 0; border: 0; outline: 0; box-shadow: none; background: transparent;
 }
+.smart-panel:has(.smart-compose textarea:focus) { background: #eef1f5; }
 .smart-compose textarea.ant-input::placeholder { color: #64758e; }
 .smart-compose .ant-btn { width: 28px; height: 28px; border-radius: 50%; }
 .smart-compose .ant-btn:disabled { background: #e4eaf3; border-color: transparent; color: #7185a3; }
@@ -75,7 +77,6 @@
   .office-viewer .word-find .ant-input-affix-wrapper { flex: 1; }
 }
 .smart-office { display: flex; flex-direction: column; flex: none; max-height: 48%; margin-bottom: .35em; }
-.smart-office > button { align-self: flex-start; }
 .smart-office .smart-panel { flex: 0 1 auto; max-height: none; margin-bottom: 0; }
 .office-diff-head { display: flex; align-items: center; justify-content: space-between; margin-block: .2em; }
 .office-diff-head, .office-diff-head .ant-btn { font-size: .94em; color: #526785; }
@@ -91,11 +92,11 @@
   .office-diff-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .office-diff-row > span { grid-column: 1 / -1; }
 }
-.smart-panel > :is(.smart-compose, .smart-toolbar, .smart-actions) { flex-shrink: 0; }
+.smart-toolbar, .smart-content > :is(.smart-compose, .smart-actions) { flex-shrink: 0; }
 .smart-panel[data-idle=true] { flex-direction: row; align-items: center; flex-wrap: wrap; padding-block: .2em; }
 .smart-panel[data-idle=true] :is(.smart-toolbar, .smart-footer) { display: contents; }
 .smart-panel[data-idle=true] .smart-toolbar > span { margin-right: .4em; }
-.smart-panel[data-idle=true] .smart-toolbar button { order: 2; }
+.smart-panel[data-idle=true] .smart-toolbar button:not(.smart-trigger) { order: 2; }
 .smart-panel[data-idle=true] .smart-compose { flex: 1 1 14em; min-width: 0; }
 .smart-panel .smart-compose textarea.ant-input { min-width: 0; }
 .smart-actions, .smart-toolbar { row-gap: .3em; }

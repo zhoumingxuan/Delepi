@@ -117,20 +117,21 @@ export function useExecutorTaskRecords(options: {
           };
         }
 
-        let baseEntries: ExecutorRecordEntry[] = [];
-        if (existing && !result.reset) {
-          baseEntries = [...existing.entries];
+        // 心跳没有增量时保持引用，避免重建整条任务时间线。
+        if (existing?.hasRecords && !result.reset && result.latestSeq === existing.latestSeq &&
+            existing.status === result.status && existing.finishedAt === result.finishedAt &&
+            !result.entries.length && !existing.entries.some(item => item.kind === 'thinking' && item.status === 'running')) {
+          return prev;
         }
-        const servedSeqs = new Set(result.entries.map((entry) => entry.seq));
-        const merged: ExecutorRecordEntry[] = [...baseEntries];
-        for (const entry of result.entries) {
-          const index = merged.findIndex((item) => item.seq === entry.seq);
-          if (index >= 0) {
-            merged[index] = entry;
-          } else {
-            merged.push(entry);
-          }
+        // 服务端按序追加，原位变更保留序号。Map 覆盖同序号时维持插入顺序。
+        const entries = new Map<number, ExecutorRecordEntry>();
+        if (existing && !result.reset) for (const item of existing.entries) entries.set(item.seq, item);
+        const servedSeqs = new Set<number>();
+        for (const item of result.entries) {
+          servedSeqs.add(item.seq);
+          entries.set(item.seq, item);
         }
+        const merged = Array.from(entries.values());
         // running 思考草稿权威收敛：响应必含当前 running 草稿；未随响应返回的本地
         // running 思考条目（seq ≤ 响应 latestSeq）已被 seal —— 本地收敛为 completed
         for (let i = 0; i < merged.length; i += 1) {
@@ -143,7 +144,6 @@ export function useExecutorTaskRecords(options: {
             };
           }
         }
-        merged.sort((left, right) => left.seq - right.seq);
 
         const nextView: ExecutorTaskView = {
           conversationId: conversationIdOfTask,
@@ -377,7 +377,7 @@ export function useExecutorTaskRecords(options: {
     const id = conversationIdRef.current;
     if (!id) return;
     setActiveDelegateCallId(delegateCallId);
-    refreshTask(id, delegateCallId);
+    if (!taskViewsRef.current[taskKey(id, delegateCallId)]) refreshTask(id, delegateCallId);
   }, [refreshTask]);
 
   const closePanel = useCallback(() => {

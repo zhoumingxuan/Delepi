@@ -10,7 +10,8 @@ import { SmartEditOrigin } from '../lib/smart-edit-origin';
 import { DockLayout } from './DockLayout';
 import type { OfficeCopy } from '@shared/project-files';
 
-import { EditorWorkspace, EditingFiles, ReturnToEditor, useEditorWorkspace } from './EditorWorkspace';
+import { EditingFiles } from '../lib/editing-files';
+import { EditorWorkspace, ReturnToEditor, useEditorWorkspace } from './EditorWorkspace';
 const FilePreview = lazy(() => import('./FilePreview'));
 type OpenFile = WorkspaceFile & { leaveOrigin?: () => void; preview?: PreviewFormat };
 const Viewer = createContext<(file: OpenFile) => void>(file => { if (!file.remote) void openLocal(file.target); });
@@ -146,7 +147,7 @@ export function FileViewer({ children, initialPath }: { children: ReactNode; ini
       {docked && <PaneDivider pane="editor" />}
       <SmartEditOrigin.Provider value={{ projectId, conversationId: conversationId ?? undefined }}>
       {!!editors.tabs.length && <EditorWorkspace workspace={editors} docked={docked} wide={wide && !standalone}
-        standalone={standalone} showChat={() => { attach.current = true; window.electronAPI.openWindow(); }}
+        standalone={standalone} showChat={() => { attach.current = true; window.electronAPI.openMainWindow(); }}
         renderPreview={(file, panel) => <PreviewWindow file={file} panel={panel} conversationId={null}
           onQuote={onQuote && (value => onQuote(file, value))} onClose={panel.close} />}
         onToggle={() => changeSplit(!docked)} />}
