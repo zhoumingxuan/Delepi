@@ -8,7 +8,8 @@
  */
 
 import { app } from 'electron';
-import { mkdir, rename, statfs } from 'node:fs/promises';
+import { mkdir, readFile, rename, statfs } from 'node:fs/promises';
+import path from 'node:path';
 import { UPDATE_ERROR_CODES } from '@shared/update-error-codes';
 import type {
   UpdateCancelResult,
@@ -49,6 +50,7 @@ import {
   resolvePackagePath,
   resolveVersionDir,
   scanCachedPackages,
+  verifyCachedFile,
   writePackageMeta,
   type CachedUpdatePackage,
 } from './update-cache';
@@ -293,7 +295,13 @@ class UpdateManager {
         message: '安装包不存在，请重新下载。',
       };
     }
-    const result = await launchUpdateInstaller(snapshot.platform, this.cachedPackage.filePath, version);
+    const cached = this.cachedPackage;
+    if (cached.sha256 !== packageInfo.sha256 || cached.fileName !== packageInfo.fileName ||
+        cached.size !== packageInfo.size || !(await verifyCachedFile(cached))) {
+      return { launched: false, code: UPDATE_ERROR_CODES.INSTALL_FAILED, message: '更新包已变更，请重新检查更新。' };
+    }
+    const result = await launchUpdateInstaller(snapshot.platform, cached.filePath, version,
+      snapshot.effectiveBaseUrl, resolveEffectiveUpdateDefaults().accessKey);
     if (!result.launched) {
       this.setError(result.code ?? UPDATE_ERROR_CODES.INSTALL_FAILED, result.message ?? '安装程序未能启动');
     }
@@ -436,7 +444,16 @@ class UpdateManager {
     const defaults = resolveEffectiveUpdateDefaults();
     let payload: UpdateCheckPayload;
     try {
+      let build: { id: string; publicKey: string; channel: string } | undefined;
+      if (platform === 'win10' && app.isPackaged && process.arch === 'x64') {
+        try {
+          const receipt = JSON.parse(await readFile(path.join(process.resourcesPath, 'delepi-build.json'), 'utf8'));
+          if (receipt.version === this.currentVersion() && /^[a-f0-9]{64}$/.test(receipt.id)
+              && receipt.publicKey && receipt.channel) build = receipt;
+        } catch { /* 旧安装没有构建标识，仍然走原全量更新。 */ }
+      }
       payload = await requestUpdateCheck({
+        build,
         baseUrl: snapshot.effectiveBaseUrl,
         accessKey: defaults.accessKey,
         currentVersion: this.currentVersion(),
@@ -477,6 +494,9 @@ class UpdateManager {
     if (
       this.cachedPackage
       && this.cachedPackage.version === latestVersion
+      && this.cachedPackage.sha256 === payload.package?.sha256
+      && this.cachedPackage.fileName === payload.package.fileName
+      && this.cachedPackage.size === payload.package.size
       && this.cachedPackage.baseUrlHost === currentBaseUrlHost
     ) {
       this.setState({
@@ -624,6 +644,7 @@ class UpdateManager {
             version,
             partPath,
             expectedSize: packageInfo.size,
+            artifactId: platform === 'win10' ? packageInfo.sha256 : undefined,
             signal: abortController.signal,
             onProgress: (receivedBytes, totalBytes) => {
               if (generation !== this.downloadGeneration) {

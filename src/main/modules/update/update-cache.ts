@@ -95,6 +95,10 @@ function sha256File(filePath: string): Promise<string> {
   });
 }
 
+export async function verifyCachedFile(pkg: CachedUpdatePackage): Promise<boolean> {
+  return (await sha256File(pkg.filePath).catch(() => '')) === pkg.sha256;
+}
+
 async function readPackageMeta(version: string): Promise<PackageMeta | null> {
   try {
     const raw = await readFile(resolvePackageMetaPath(version), 'utf8');

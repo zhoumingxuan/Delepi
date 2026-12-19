@@ -25,6 +25,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 import auth
 import manifest
+import release as win_release
 import update_config
 from not_found import not_found
 
@@ -125,6 +126,21 @@ def check_update(request: Request) -> Response:
     if platform not in _PLATFORM_VALUES or not _is_valid_version(version):
         return not_found()
 
+    # 有发行指针后，Windows 的版本与其他平台分离。旧客户端仍只接收完整安装包。
+    if platform == "win10":
+        release = win_release.current(SETTINGS)
+        if release:
+            build_id = request.query_params.get("buildId")
+            package = win_release.select(release, build_id)
+            if not win_release.resolve(SETTINGS, release, package["sha256"]):
+                return not_found()
+            fields = ("fileName", "size", "sha256", "signature") if build_id else ("fileName", "size", "sha256")
+            return JSONResponse(content={
+                "schemaVersion": 1, "latestVersion": release["version"],
+                "updateNotes": release["notes"], "hasPackage": True,
+                "package": {k: package[k] for k in fields},
+            }, headers=dict(_BASE_RESPONSE_HEADERS))
+
     # 4. 磁盘 IO：读取清单并解析安装包元数据（只在鉴权与参数都通过后执行）
     manifest_data = manifest.load_manifest(SETTINGS.manifest_path)
     if manifest_data is None:
@@ -167,6 +183,17 @@ def download_package(request: Request) -> Response:
     if version is not None and not _is_valid_version(version):
         return not_found()
 
+    if platform == "win10":
+        release = win_release.current(SETTINGS)
+        if release:
+            if version is not None and version != release["version"]:
+                return _absent_response()
+            obj = win_release.resolve(SETTINGS, release, request.query_params.get("artifactId"))
+            if not obj:
+                return _absent_response()
+            package, file_path = obj
+            return _serve_package(package, file_path)
+
     # 4. 磁盘 IO：读取清单
     manifest_data = manifest.load_manifest(SETTINGS.manifest_path)
     if manifest_data is None:
@@ -184,6 +211,10 @@ def download_package(request: Request) -> Response:
     if file_path is None:
         return _absent_response()
 
+    return _serve_package(package, file_path)
+
+
+def _serve_package(package, file_path):
     headers: Dict[str, str] = {
         **_BASE_RESPONSE_HEADERS,
         "X-Delepi-Package-Status": "present",

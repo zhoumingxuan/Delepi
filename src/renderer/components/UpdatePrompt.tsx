@@ -333,6 +333,12 @@ export function UpdatePrompt() {
       {phase === 'update-available' ? (
         <div>
           <Text>新版本 {snapshot?.latestVersion} 可用，是否现在下载？</Text>
+          {snapshot?.platform === 'win10' && snapshot.packageInfo && (
+            <div><Text type="secondary">
+              {snapshot.packageInfo.fileName.startsWith('Delepi-Update-') ? '应用补丁' : '完整安装包'}
+              {' · '}{formatBytes(snapshot.packageInfo.size)}
+            </Text></div>
+          )}
           {notesHasText ? (
             <div
               id={NOTES_BODY_ID}

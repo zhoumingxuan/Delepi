@@ -11,7 +11,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import type { ClientRequest, IncomingHttpHeaders, IncomingMessage, RequestOptions } from 'node:http';
-import { createHash } from 'node:crypto';
+import { createHash, verify } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { UPDATE_ACCESS_KEY_HEADER } from '@shared/update-constants';
 import { UPDATE_ERROR_CODES } from '@shared/update-error-codes';
@@ -252,12 +252,28 @@ export async function requestUpdateCheck(params: {
   accessKey: string;
   currentVersion: string;
   platform: UpdatePlatform;
+  build?: { id: string; publicKey: string; channel: string };
 }): Promise<UpdateCheckPayload> {
   const url = buildEndpoint(params.baseUrl, '/check');
   url.searchParams.set('version', params.currentVersion);
   url.searchParams.set('platform', params.platform);
+  if (params.build) url.searchParams.set('buildId', params.build.id);
   const response = await requestText(url, params.accessKey, RESPONSE_TIMEOUT_MS);
-  return parseUpdateCheckPayload(response.body);
+  const result = parseUpdateCheckPayload(response.body);
+  const pkg = result.package;
+  if (pkg && params.platform === 'win10') {
+    const signature = JSON.parse(response.body).package.signature;
+    const patch = pkg.fileName.startsWith('Delepi-Update-');
+    if (patch || signature || params.build) {
+      const build = params.build;
+      const signed = [build?.channel, result.latestVersion, pkg.fileName, pkg.size, pkg.sha256].join('/');
+      if (!build || typeof signature !== 'string' ||
+          !verify('sha256', Buffer.from(signed), build.publicKey, Buffer.from(signature, 'base64'))) {
+        throw new UpdateRequestError(UPDATE_ERROR_CODES.BAD_RESPONSE, 'Windows 更新包未通过发布签名验证');
+      }
+    }
+  }
+  return result;
 }
 
 export interface DownloadPackageParams {
@@ -267,6 +283,7 @@ export interface DownloadPackageParams {
   version: string;
   partPath: string;
   expectedSize: number;
+  artifactId?: string;
   signal: AbortSignal;
   onProgress: (receivedBytes: number, totalBytes: number) => void;
 }
@@ -285,6 +302,7 @@ export async function downloadUpdatePackage(
   if (params.version) {
     url.searchParams.set('version', params.version);
   }
+  if (params.artifactId) url.searchParams.set('artifactId', params.artifactId);
 
   return new Promise((resolve, reject) => {
     const hash = createHash('sha256');

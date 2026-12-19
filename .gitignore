@@ -2,9 +2,11 @@
 node_modules/
 
 # Build output
+test/
 dist/
 release/
 release-win10/
+artifacts/
 release-mac/
 release-linux/
 .smoke-compiled/

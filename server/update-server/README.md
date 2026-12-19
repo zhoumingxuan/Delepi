@@ -1,5 +1,7 @@
 # Delepi 自动更新服务端（update-server）
 
+Windows 1.0.2 起可使用[全量安装包和升级补丁发布流程](../../docs/Windows全量安装与升级补丁发布方案.md)。先用 `release.py --prepare` 校验发行目录，再用 `--activate` 切换 Windows 版本。启用后该实例的 Windows 更新由 `win10/releases/current.json` 决定。其余平台与尚未迁移的实例继续沿用下文的 `publish.py`。
+
 基于 Python + FastAPI 的只读更新服务，**只提供两个业务接口**：
 
 - `GET /check`：检查更新，返回版本清单与安装包元数据；

@@ -15,7 +15,7 @@ import { Button, Input, message, Spin, theme } from 'antd';
 import {
   BranchesOutlined,
   SearchOutlined,
-  DownOutlined,
+  ArrowDownOutlined,
   ToolOutlined,
 } from '@ant-design/icons';
 import { ChatMessageContent } from './ChatMessageContent';
@@ -358,10 +358,7 @@ export const ChatArea = memo(function ChatArea({
     [messages, executorTaskMessages],
   );
 
-/** 核心判定函数：
-   *  - 阈值常量：SCROLLABLE_THRESHOLD_PX = 8、AT_BOTTOM_THRESHOLD_PX = 96
-   *  - 仅在判定结果与外部状态不一致时回调，避免无效 setState
-   */
+  // 阅读历史时，离开最新一页或离开视口底部均可跳到最新消息。
   const pageSize = 48;
   const [anchor, setAnchor] = useState<{ id: string; index: number } | null>(null);
   const [finding, setFinding] = useState(false);
@@ -423,7 +420,6 @@ export const ChatArea = memo(function ChatArea({
 
 // reflow 节流：布局属性读取（scrollHeight/clientHeight/scrollTop）经 rAF 对齐，
   //   同一帧内多次 scroll 事件只读一次布局（滚动期强制同步布局次数合并至帧级）。
-  //   判定逻辑逐字保持（96px/8px 阈值原样），仅执行时机帧对齐；按钮显隐最多晚一帧，无感。
   const scrollStateRafRef = useRef<number | null>(null);
 /** 贴底滚动 rAF 合帧：同帧内多次 mergedMessages 变化只执行一次 scrollTo（强制布局合并至帧级） */
   const scrollFollowRafRef = useRef<number | null>(null);
@@ -725,6 +721,25 @@ export const ChatArea = memo(function ChatArea({
 // 如果只有虚拟消息（无主消息）也视为非空（避免空状态闪烁）
   const showEmpty = mergedMessages.length === 0;
 
+  const canJump = showScrollToBottom && !messageLoading && !showEmpty;
+  const [revealJump, setRevealJump] = useState(false);
+  const hideJumpTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const revealLatest = useCallback(() => {
+    if (hideJumpTimer.current !== null) clearTimeout(hideJumpTimer.current);
+    setRevealJump(true);
+    hideJumpTimer.current = setTimeout(() => {
+      hideJumpTimer.current = null;
+      setRevealJump(false);
+    }, 3000);
+  }, []);
+  useEffect(() => {
+    if (canJump) revealLatest();
+    else setRevealJump(false);
+    return () => {
+      if (hideJumpTimer.current !== null) clearTimeout(hideJumpTimer.current);
+    };
+  }, [canJump, revealLatest, scrollSettleTick]);
+
   return (
     <div
       style={{
@@ -734,6 +749,7 @@ export const ChatArea = memo(function ChatArea({
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
+        position: 'relative',
         background: token.colorBgContainer,
       }}
     >
@@ -762,7 +778,17 @@ export const ChatArea = memo(function ChatArea({
       <div
         ref={scrollRef}
         className="timeline-scroll"
-        onScroll={updateScrollBottomState}
+        onScroll={() => {
+          updateScrollBottomState();
+          if (canJump) revealLatest();
+        }}
+        onPointerMove={canJump && !revealJump ? e => {
+          const box = e.currentTarget.getBoundingClientRect();
+          if (box.bottom - e.clientY <= Math.min(96, box.height / 3)
+            && Math.abs(e.clientX - box.left - box.width / 2) <= Math.min(120, box.width / 4)) {
+            revealLatest();
+          }
+        } : undefined}
         style={{
           flex: 1,
           minHeight: 0,
@@ -805,24 +831,15 @@ export const ChatArea = memo(function ChatArea({
             />
           )}
         </div>
-        {showScrollToBottom ? (
-          <Button
-            className="scroll-to-bottom-fab scroll-to-bottom-fab-visible"
-            shape="circle"
-            size="small"
-            icon={<DownOutlined />}
-            aria-label="滚动到底部"
-            title="滚动到底部"
-            onClick={() => showPage(null)}
-            style={{
-              position: 'sticky',
-              bottom: 8,
-              margin: '-28px -26px 0 auto',
-              display: 'block',
-            }}
-          />
-        ) : null}
       </div>
+      {canJump && (
+        <button type="button" className="scroll-to-bottom-fab"
+          data-visible={revealJump}
+          aria-label="滚动到底部" title="回到最新消息"
+          onClick={() => showPage(null)}>
+          <ArrowDownOutlined />
+        </button>
+      )}
     </div>
   );
 });

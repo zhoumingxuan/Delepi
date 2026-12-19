@@ -174,15 +174,39 @@ textarea {
 }
 
 .scroll-to-bottom-fab {
+  position: absolute;
+  z-index: 3;
+  inset-inline-start: 50%;
+  bottom: 1rem;
+  display: grid;
+  place-items: center;
+  width: 2.4em;
+  aspect-ratio: 1;
+  border: 1px solid var(--ant-color-border-secondary, #e1e4ea);
+  border-radius: 50%;
+  box-shadow: 0 2px 9px rgb(15 23 42 / 12%);
+  background: var(--ant-color-bg-elevated, white);
+  color: var(--ant-color-text, #303744);
+  font-size: 1rem;
+  cursor: pointer;
   opacity: 0;
-  transition: opacity 0.15s ease;
+  pointer-events: none;
+  transform: translate(-50%, .32em);
+  transition: opacity .16s ease, transform .16s ease, box-shadow .16s ease;
 }
 
+.scroll-to-bottom-fab[data-visible="true"],
 .scroll-to-bottom-fab:hover,
 .scroll-to-bottom-fab:focus-visible {
   opacity: 1;
+  pointer-events: auto;
+  transform: translate(-50%, 0);
 }
 
-.scroll-to-bottom-fab.scroll-to-bottom-fab-visible {
-  opacity: 1;
+.scroll-to-bottom-fab:hover {
+  box-shadow: 0 3px 14px rgb(15 23 42 / 20%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scroll-to-bottom-fab { transition: none; }
 }

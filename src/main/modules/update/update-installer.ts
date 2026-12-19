@@ -1,12 +1,15 @@
 /**
  * 客户端自动更新：按平台调起安装器 / 给出人工替换指引
  *
- * win10：安装包就是 exe，shell.openPath 启动 NSIS 安装器，800ms 后退出应用避免占用被替换文件；
+ * win10：全量安装延迟退出，应用补丁等准备完成后再退出。
  * mac：shell.openPath 挂载 dmg，不自动退出，提示用户拖入 Applications；
  * linux：chmod 0o755 后提示用户退出应用并手动替换（运行中的 AppImage 无法自我覆盖，ETXTBSY）。
  */
 
 import { app, shell } from 'electron';
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { createServer } from 'node:net';
 import { chmod, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { UPDATE_ERROR_CODES } from '@shared/update-error-codes';
@@ -19,6 +22,8 @@ export async function launchUpdateInstaller(
   platform: UpdatePlatform,
   filePath: string,
   version: string,
+  baseUrl?: string,
+  accessKey?: string,
 ): Promise<UpdateInstallResult> {
   const info = await stat(filePath).catch(() => null);
   if (!info || !info.isFile() || info.size <= 0) {
@@ -39,6 +44,48 @@ export async function launchUpdateInstaller(
           code: UPDATE_ERROR_CODES.INSTALL_FAILED,
           message: 'Windows 安装包扩展名不是 .exe。',
         };
+      }
+      if (path.basename(filePath) === `Delepi-Update-${version}.exe`) {
+        // 授权只经一次性管道传递。用户关闭向导或准备失败，主程序继续运行。
+        const pipe = '\\\\.\\pipe\\delepi-' + randomUUID();
+        const nonce = randomUUID();
+        const server = createServer(socket => {
+          socket.on('error', () => socket.destroy());
+          let reply = '';
+          let ready = false;
+          socket.setTimeout(15000, () => socket.destroy());
+          socket.setEncoding('utf8');
+          socket.on('data', chunk => {
+            reply += chunk;
+            if (reply.length > 64) { socket.destroy(); return; }
+            if (!ready && reply.includes('\n')) {
+              if (!server.listening || reply !== nonce + '\n') { socket.destroy(); return; }
+              server.close();
+              ready = true;
+              reply = '';
+              socket.setTimeout(0);
+              socket.write(JSON.stringify({ pid: process.pid, baseUrl, accessKey }) + '\n');
+            }
+          });
+          socket.once('end', () => { if (ready && reply === 'READY\n') app.quit(); });
+        });
+        await new Promise<void>((resolve, reject) => {
+          server.once('error', reject);
+          server.listen(pipe, resolve);
+        });
+        const child = spawn(filePath, [], {
+          stdio: 'ignore', detached: true,
+          env: { ...process.env, DELEPI_UPDATE_PIPE: pipe, DELEPI_UPDATE_NONCE: nonce },
+        });
+        const stop = () => { if (server.listening) server.close(); };
+        child.once('exit', stop);
+        await new Promise<void>((resolve, reject) => {
+          child.once('error', err => { stop(); reject(err); });
+          child.once('spawn', resolve);
+        });
+        child.unref();
+        server.unref();
+        return { launched: true };
       }
       const openError = await shell.openPath(filePath);
       if (openError) {
