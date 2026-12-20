@@ -1,9 +1,9 @@
 /**
- * 编排者记忆工具（记录 / 查询 / 删除 三件套）
+ * 记忆工具（记录 / 查询 / 删除）
  *
  * 边界：
- * - 仅注册进主智能体工具清单（prompt.ts buildMainTools），不注册进 EXECUTOR_TOOLS，执行子智能体不可见。
- * - 参数解析、错误归一与结果结构统一收口在 executeMemoryTool 内；执行分发链见 main-agent.ts。
+ * - 主智能体使用统一分发入口，编辑器智能助手只调用查询执行体。
+ * - 各智能体自行声明可用工具和参数。
  * - 记忆ID 由大模型显式录入：memories 元素必带 id，缺失或非法整批报错不写入。
  * - 查询结果的中文键名与中文类型值只在本层组装，仓储层与 SQL 查询保持数据库英文字段。
  */
@@ -213,7 +213,7 @@ export function toMemoryDisplayItem(record: MemoryRecordView, conversationId?: s
   };
 }
 
-function executeQueryMemories(args: Record<string, unknown>, conversationId?: string): ToolResult {
+export function executeQueryMemories(args: Record<string, unknown>, conversationId?: string): ToolResult {
   const rawIds = args['ids'];
   const rawStart = args['start_time'];
   const rawEnd = args['end_time'];

@@ -35,9 +35,14 @@ function readLayout() {
   return result;
 }
 
-const Dock = createContext<{ layout: Layout; place: (pane: Pane, side: Side) => void; reset: () => void }>({
-  layout: defaults, place: () => {}, reset: () => {},
+const Dock = createContext<{ layout: Layout; place: (pane: Pane, side: Side) => void; reset: () => void; status: HTMLDivElement | null }>({
+  layout: defaults, place: () => {}, reset: () => {}, status: null,
 });
+
+export function WorkspaceStatus({ children }: { children: ReactNode }) {
+  const { status } = useContext(Dock);
+  return status && createPortal(children, status);
+}
 
 export function usePaneSide(pane: Pane) {
   return useContext(Dock).layout[pane];
@@ -46,6 +51,7 @@ export function usePaneSide(pane: Pane) {
 // 面板始终留在同一棵组件树，换位时仅切换布局方向，保留编辑器撤销栈和任务草稿。
 export function DockLayout({ children, onDockEditor }: { children: ReactNode; onDockEditor: () => void }) {
   const [layout, setLayout] = useState(readLayout);
+  const [status, setStatus] = useState<HTMLDivElement | null>(null);
   function save(next: Layout) {
     setLayout(next);
     try { localStorage.setItem(layoutKey, JSON.stringify(next)); } catch { /* 仅本次有效 */ }
@@ -64,9 +70,12 @@ export function DockLayout({ children, onDockEditor }: { children: ReactNode; on
     }
     save(defaults);
   }
-  return <Dock.Provider value={{ layout, place, reset }}>
-    <div className="workspace-layout" data-sidebar={layout.sidebar} data-inspector={layout.inspector}
-      data-editor={layout.editor}>{children}</div>
+  return <Dock.Provider value={{ layout, place, reset, status }}>
+    <div className="workspace-frame">
+      <div className="workspace-layout" data-sidebar={layout.sidebar} data-inspector={layout.inspector}
+        data-editor={layout.editor}>{children}</div>
+      <div ref={setStatus} />
+    </div>
   </Dock.Provider>;
 }
 

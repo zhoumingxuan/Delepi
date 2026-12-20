@@ -61,10 +61,7 @@ async function rebuildNative(buildPath, electronVersion, platform, arch) {
 
 exports.beforePack = async ({ packager, arch, electronPlatformName }) => {
   const { Arch } = require('electron-builder');
-  require('./build-cache.cjs').configureBuildCache();
   packager.config.electronDist ??= installedElectron;
-  packager.config.electronDownload ??= {};
-  packager.config.electronDownload.cache ??= process.env.ELECTRON_CACHE;
   // macOS 和 Linux 保留 electron-builder 原有的原生依赖重建流程。
   if (electronPlatformName !== 'win32') return;
   await rebuildNative(packager.info.appDir, packager.info.framework.version, electronPlatformName, Arch[arch]);

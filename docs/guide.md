@@ -217,7 +217,7 @@ python test/verify-workspace.py
 | Windows x64 | `npm run release:win10-internet` | `npm run release:win10-intranet` |
 | macOS | `npm run release:mac-internet` | `npm run release:mac-intranet` |
 
-使用能直接执行 TypeScript 的 Node.js，先安装项目依赖。Mac 默认跟随 Node.js 架构，Apple 芯片对应 `arm64`，Intel 对应 `x64`。互联网版读取 `DELEPI_UPDATE_BASE_URL_INTERNET`，内网版读取 `DELEPI_UPDATE_BASE_URL_INTRANET`。Windows 构建机已有私有渠道脚本时继续使用其配置。
+使用能直接执行 TypeScript 的 Node.js，先安装项目依赖。Windows 和 Mac 共用私有渠道配置 `scripts/release-win10.cjs`，无需手动设置环境变量。该文件不随 Git 同步，异地构建时需携带当前版本。Mac 默认跟随 Node.js 架构，Apple 芯片对应 `arm64`，Intel 对应 `x64`。
 
 | 发布位置 | Windows | macOS |
 | --- | --- | --- |
@@ -234,39 +234,10 @@ python test/verify-workspace.py
 - **macOS 和 Linux** 分别生成 DMG 和 AppImage。请保留上一版更新归档内的 `release.json` 和 `setup.blockmap`。生成差分时只比较同渠道、同系统、同架构的版本。首次发布、差分没有缩小体积或客户端没有可用的旧文件时使用完整包。Mac 保留自动更新下载的当前版本 DMG，Linux 直接使用正在运行的 AppImage。差分还原后校验完整文件。
 - **异地生成差分** 可将 `artifacts/full/<渠道>/<平台-架构>/<版本>/` 和上一版的清单、索引按原目录结构带到另一台已安装项目依赖的机器。例如，处理 Apple 芯片版归档可运行 `npm run pack:update -- internet --platform=mac --arch=arm64`。这一步无需 Mac 签名环境。完整安装包仍在 Mac 上构建。
 
-仅调试本机构建时，设置 `DELEPI_UPDATE_BASE_URL` 后运行 `npm run pack`。原有的 `pack:win10`、`pack:mac` 和 `pack:linux` 命令仍可用。调试构建会清理对应的 `release*` 输出目录，不生成发布归档。单独检查当前平台的预置 Python 可运行 `npm run verify:preset-python`。
+调试构建使用 `npm run pack`，默认采用互联网版更新地址。原有的 `pack:win10`、`pack:mac` 和 `pack:linux` 命令仍可用。调试构建只生成对应的 `release*` 目录，不生成发布归档。
 
 #### 复用构建缓存
 
-同一工作区内，两个渠道共用构建工具和 Python 下载缓存。保留 `scripts/cache/` 和对应的 `resources/python-*/`。更换工作区时，可以在安装依赖前指定持久目录。下面两组命令任选符合当前系统的一组。
+保留构建机已有的 Electron、electron-builder 缓存及项目的 `scripts/cache/` 和 `resources/python-*/`。打包时优先复用版本和架构匹配的已安装 Electron，工具和临时目录由构建机管理。缺少工具或切换系统、架构及依赖版本时，打包器可能需要下载文件。
 
-**macOS / Linux**
-
-```sh
-export DELEPI_BUILD_CACHE="$HOME/.cache/delepi-build"
-export electron_config_cache="$DELEPI_BUILD_CACHE/electron"
-export DUGITE_CACHE_DIR="$DELEPI_BUILD_CACHE/dugite"
-mkdir -p "$DUGITE_CACHE_DIR"
-```
-
-**Windows PowerShell**
-
-```powershell
-$env:DELEPI_BUILD_CACHE = 'D:\DelepiBuildCache'
-$env:electron_config_cache = Join-Path $env:DELEPI_BUILD_CACHE 'electron'
-$env:DUGITE_CACHE_DIR = Join-Path $env:DELEPI_BUILD_CACHE 'dugite'
-New-Item -ItemType Directory -Force -Path $env:DUGITE_CACHE_DIR | Out-Null
-```
-
-`electron_config_cache` 和 `DUGITE_CACHE_DIR` 分别供安装依赖时的 Electron、Git 下载器使用。打包时优先保留已指定的 `ELECTRON_BUILDER_CACHE`、`ELECTRON_CACHE` 和 `PIP_CACHE_DIR`。未指定长期目录时，依次复用项目缓存、旧版 `artifacts/.cache/` 和系统中已有的缓存。npm 沿用构建机自己的配置。
-
-Windows 会分别查找 7-Zip、签名工具、NSIS 主程序和插件。已有项目缓存和系统缓存可同时使用。缺少压缩或签名工具时复用项目依赖中的程序。缺少 NSIS 文件时，构建脚本优先使用构建机指定的 `ELECTRON_BUILDER_BINARIES_MIRROR`，未指定时从 npmmirror 获取并校验 SHA-256。该地址与 Electron 运行时的镜像配置相互独立。
-
-若构建机无法访问镜像，可将以下原始压缩包放入 `scripts/cache/electron-builder/`，也可以放入 `DELEPI_BUILD_CACHE` 下的 `electron-builder/` 目录。无需解压。
-
-| 文件 | 用途 |
-| --- | --- |
-| `nsis-3.0.4.1.7z` | NSIS 编译器和 `elevate.exe` |
-| `nsis-resources-3.4.1.7z` | 全量安装包使用的 NSIS 插件 |
-
-新机器可从可信构建机复制缓存。只复制 Git 仓库不会带上缓存。系统、架构或依赖版本变化时，缺失的文件仍需下载。重建 Python 环境时 pip 也可能查询软件源。
+Windows 默认沿用原有 Python 和 Git 组件。确需更新时，在发布命令后追加 `-- --refresh-components=python`、`-- --refresh-components=git` 或 `-- --refresh-components=python,git`。

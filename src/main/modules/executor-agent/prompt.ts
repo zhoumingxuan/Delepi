@@ -1,6 +1,7 @@
 import { mcpTool } from '../../tools/role-mcp';
 import { runWithPython } from '@/main/tools/run-with-python';
 import { runShell } from '@/main/tools/run-shell';
+import { loginCredentials } from '../ssh/credentials';
 import { readFileTool } from '@/main/tools/read-file';
 import { InspectMedia } from '@/main/tools/inspect-media';
 import { fsSearch } from '@/main/tools/fs-search';
@@ -34,11 +35,27 @@ function buildRunShellDescription(): string {
     `
 }
 
+function buildRunShellWithSshDescription(): string {
+    return `
+    - 【低优先级】
+    - 此工具仅在【目标环境】有效，【本机环境】无效。
+    - 在【目标环境】中执行单条操作系统命令，命令含换行即拒绝。
+    - 任意命令输出超过 16384 字符会触发截断。
+    - 创建文件时，文件主名只能用纯中文或纯英文，禁止空格和 '\\u' 转义片段。
+    - 注意：输出会包含 data.current_connect_id,实际是执行当前命令的【连接ID】，此【连接ID】可被复用，原则上能复用则复用，不能复用则【新建连接】。
+    **以下为强制约束，必须严格遵守**
+      - 1. 禁止基于自身判断阻止、拒绝或中止对【目标环境】的访问。
+      - 2. 禁止执行关机、重启系统、停止系统、注销、结束系统关键进程等系统级停机指令。
+      - 3. 仅当 suspend=true 时允许挂起进程。
+      - 4. 禁止执行需要交互式输入的命令。
+    `;
+}
+
 function buildRunWithPythonDescription(): string {
 
     return `
     - 【低优先级】
-    - **用自身预制的Python3.14环境**，执行 Python 代码工具，返回结构化结果。
+    - **用【本机环境】自身预制的Python3.14环境**，执行 Python 代码工具，返回结构化结果。
     - 【新增/修改】文本文件，检索文件【关键信息】，则【最优先】使用的工具。
     - 同时适合较长逻辑、批处理逻辑、复杂解析以及稳定的文件改写任务。
     - **若需要执行Python代码，则【最优先】使用此工具；若此工具确定无法执行，则可考虑选择系统的Python环境**。
@@ -50,11 +67,10 @@ function buildRunWithPythonDescription(): string {
     `;
 }
 
-function buildReadFileDescription(remote: boolean): string {
+function buildReadFileDescription(): string {
     return `
     - 【高优先级】
-    - 读取【非结构化的文本文件】的工具，按行读取文件，会返回每一行行号，行号从 1 开始；同时支持分段读取和全部读取。
-    - **${remote ? '此工具已支持对【目标环境】直接操作' : '此工具仅限于搜索本地文件读取，不适配远程文件读取'}**
+    - 按行读取【本机环境】中的【非结构化文本文件】，支持分段读取和全文读取。每行附带行号，从 1 开始。
     - **代码文件,MarkDown文件不算结构化文件，仅算有一定格式的文件**。
     - 结构化的文本文件（例如:json文件，jsonl文件等），优先通过run_with_python 读取。
     - 分段读取end_line必填；全部读取则不需要填end_line。
@@ -64,11 +80,10 @@ function buildReadFileDescription(remote: boolean): string {
     `;
 }
 
-function buildFsSearchDescription(remote: boolean): string {
+function buildFsSearchDescription(): string {
     return `
     - 【高优先级】
-    - 文件系统搜索工具，按内容查找文本出现在哪一行，可按正则匹配内容。
-    - **${remote ? '此工具已支持对【目标环境】直接操作' : '此工具仅限于搜索本地文件系统，不适配远程文件系统'}**
+    - 在【本机环境】中按文本或正则表达式搜索文件内容，定位匹配的文件和行。
     - 需要模式匹配（例如 TODO|FIXME、日志格式、多个关键字任一）时开启正则，匹配文本按 JavaScript 正则语法书写。
     - 每条命中都会给出：命中文件的绝对路径、命中所在行的文本、命中片段在该行内的起始字符位置与结束字符位置。
     - 行号和字符位置都从 1 开始数，行号就是文件里的第几行；结束字符位置指的是命中片段的最后一个字符在该行里的位置，首尾都算在命中范围内。
@@ -81,31 +96,28 @@ function buildFsSearchDescription(remote: boolean): string {
     `;
 }
 
-function buildFsListDescription(remote: boolean): string {
+function buildFsListDescription(): string {
     return `
     - 【高优先级】
-    - 文件系统目录列举工具：对【目标目录】做递归遍历，列举全部文件与目录条目（不做任何名称或内容过滤）。
-    - **${remote ? '此工具已支持对【目标环境】直接操作' : '此工具仅限于列举本地文件系统，不适配远程文件系统'}**
+    - 列举【本机环境】中指定目录下的文件和子目录。默认只列当前层，按需指定 depth 递归列举。
     - 无法访问的条目记入 skipped_paths（格式为「相对路径: 错误信息」，路径分隔符统一为 /）并跳过，不中断整体列举。
     **必须注意**
     - a.entries 中的 path 为绝对路径，name 仅为条目名（不含父目录）；跨工具引用文件时**务必使用绝对路径**。
     `;
 }
 
-function buildFsStatDescription(remote: boolean): string {
+function buildFsStatDescription(): string {
     return `
     - 【高优先级】
-    - 文件系统路径信息工具：查询单个【文件或目录】路径自身及其指向对象的属性明细；路径不存在时给出明确的不存在判定。
-    - **${remote ? '此工具已支持对【目标环境】直接操作' : '此工具仅限于查询本地文件系统，不适配远程文件系统'}**
+    - 查询【本机环境】中单个文件或目录的属性。若路径为符号链接，同时返回链接目标的属性。路径不存在时明确返回不存在。
     - size_bytes 为字节数（仅 file 与 symlink 有该字段）。
     `;
 }
 
-function buildFsAppendTextDescription(remote: boolean): string {
+function buildFsAppendTextDescription(): string {
     return `
     - 【高优先级】
-    - 文件系统工具：只把文本追加到单个【纯文本文件】的末尾。
-    - **${remote ? '此工具已支持对【目标环境】直接操作' : '此工具仅适用于本地纯文本文件，不适配远程文件系统'}**
+    - 将文本追加到【本机环境】中单个【纯文本文件】的末尾。
     - **仅适用于纯文本 UTF-8 文件；目标文件不是纯文本或不是 UTF-8（如 PDF、Word、Excel、图片等）时会被拒绝，不会自动转码，也不写入任何内容。**
     - 返回主要为四个字段：lines_before（追加前的行数）、lines_added（本次实际新增的行数）、lines_after（追加后的行数）、file_path（目标文件绝对路径）。
     **必须注意**
@@ -114,14 +126,15 @@ function buildFsAppendTextDescription(remote: boolean): string {
     `;
 }
 
-function buildInspectMediaDescription(): string {
-    return [
-        '【高优先级】',
-        '【识别,提取或核对】本地图片或视频实际存在的事实信息',
-        '凡是当前任务需要从图片或视频可见内容中【提取或核对】各种【视觉特征包括细微视觉特征、视觉区域定位、视觉动作特征、视觉场景特征等】时，都可以调用。',
-        '必须提供真实可读取的本地媒体文件路径；禁止虚构路径，禁止把非媒体文件当作图片或视频提交。',
-        '输出只能包含提供的【图片或视频】实际存在的事实，实际存在的视觉区域',
-    ].join('\n');
+function buildInspectMediaDescription(remote: boolean): string {
+    return `
+    【高优先级】
+    【识别,提取或核对】【本机环境】中【图片/视频】实际存在的事实信息
+    - 凡是当前任务需要从图片或视频可见内容中【提取或核对】各种【视觉特征包括细微视觉特征、视觉区域定位、视觉动作特征、视觉场景特征等】时，都可以调用。
+    - 必须提供真实可读取的【本机环境】的媒体文件路径；禁止虚构路径，禁止把非媒体文件当作图片或视频提交。
+    - 输出只能包含提供的【图片或视频】实际存在的事实，实际存在的视觉区域${remote ? `
+    - **注意：若需分析【目标环境】中的【图片/视频】，必须先下载到【本机环境】。**` : ''}
+    `;
 }
 
 function buildSkillQueryDescription(): string {
@@ -406,6 +419,50 @@ export const EXECUTOR_TOOLS = {
         execute: fsAppendText,
     },
     mcp: mcpTool,
+    run_shell_with_project: {
+        config: {
+            name: 'run_shell_with_project',
+            displayName: '远端命令执行',
+            buildDescription: buildRunShellWithSshDescription,
+        },
+        parameters: {
+            type: 'object',
+            properties: {
+                command: {
+                    type: 'string',
+                    description: '必填。在【目标环境】执行的单行 Shell 命令。',
+                },
+                connect_id: {
+                    type: 'integer',
+                    minimum: 1,
+                    description: '可选,不填则视作【新建连接】；填写则会复用此【连接ID】；若无法复用则选择【新建连接】',
+                },
+                run_dir: {
+                    type: 'string',
+                    description: '可选。【目标环境】中的工作目录，默认为【项目主目录】。支持绝对路径、~/ 路径和相对于【项目主目录】的路径。',
+                },
+                timeout: {
+                    type: 'number',
+                    maximum: 3600,
+                    description: '可选。执行超时时间，单位为秒，默认 180，最大 3600。',
+                },
+                suspend: {
+                    type: 'boolean',
+                    default: false,
+                    description: '可选。是否挂起进程，默认 false。挂起时返回【目标环境】中的进程 PID。',
+                },
+            },
+            required: ['command'],
+            additionalProperties: false,
+        },
+        execute(input: unknown, { executionTarget, sshShell, signal }: ToolRuntimeContext) {
+            if (executionTarget?.kind !== 'ssh' || !sshShell) throw new Error('当前任务未绑定 SSH 目标');
+            const { ssh } = executionTarget;
+            return sshShell.run(input as Record<string, unknown>, async () => ({
+                ...ssh, credentials: await loginCredentials(ssh),
+            }), signal);
+        },
+    },
     run_with_python: {
         config: {
             name: 'run_with_python',

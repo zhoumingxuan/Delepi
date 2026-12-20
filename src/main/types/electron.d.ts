@@ -105,7 +105,7 @@ export interface ElectronAPI {
   projectFiles: import('@shared/project-files').ProjectFiles;
   ssh: {
     terminal: import('@shared/ssh-terminal').TerminalApi;
-    selectProject: (target?: import('@shared/project-ssh').ProjectSsh) => void;
+    selectProject: (projectId: string, retry?: boolean) => void;
     check: (target: import('@shared/project-ssh').ProjectSsh, draft?: import('@shared/project-ssh').SshCredentials) =>
       Promise<import('@shared/project-ssh').SshCheck>;
     save: (target: import('@shared/project-ssh').ProjectSsh, draft: import('@shared/project-ssh').SshCredentials) =>

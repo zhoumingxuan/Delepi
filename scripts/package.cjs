@@ -3,7 +3,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { configureBuildCache } = require('./build-cache.cjs');
 
 const root = path.resolve(__dirname, '..');
 const platforms = { win32: 'win10', darwin: 'mac', linux: 'linux' };
@@ -15,7 +14,8 @@ function plan(args, host = process.platform, cpu = process.arch) {
   const options = rest.filter(arg => arg.startsWith('--'));
   const values = rest.filter(arg => !arg.startsWith('--'));
   if (!target || !['local', 'full', 'update', 'all'].includes(mode) || values.length > 1 ||
-      options.some(arg => !/^--(platform|arch)=[a-z0-9]+$/.test(arg)) ||
+      options.some(arg => !/^--(platform|arch)=[a-z0-9]+$/.test(arg) &&
+        !/^--refresh-components=(python|git|python,git|git,python)$/.test(arg)) ||
       new Set(options.map(arg => arg.split('=')[0])).size !== options.length) {
     throw Error('请检查打包命令、平台和架构参数');
   }
@@ -24,6 +24,10 @@ function plan(args, host = process.platform, cpu = process.arch) {
   const platform = option('platform') || (local && values[0]) || target;
   const arch = option('arch') || cpu;
   const channel = local ? 'local' : values[0] || 'internet';
+  const refresh = option('refresh-components');
+  if (refresh && (platform !== 'win10' || !['all', 'update'].includes(mode))) {
+    throw Error('组件更新只适用于 Windows 更新包');
+  }
   if (!Object.hasOwn(architectures, platform) || !architectures[platform].includes(arch)) {
     throw Error('暂不支持该打包目标 ' + platform + '-' + arch);
   }
@@ -35,18 +39,22 @@ function plan(args, host = process.platform, cpu = process.arch) {
     throw Error('渠道应为 intranet、internet 或 both');
   }
   const variant = local && platform === 'win10' && !values.length && !options.length ? '' : '-' + platform;
-  return { mode, platform, arch, variant, channels: channel === 'both' ? ['intranet', 'internet'] : [channel] };
+  return { mode, platform, arch, variant, channels: channel === 'both' ? ['intranet', 'internet'] : [channel],
+    ...(refresh && { refresh: refresh.split(',') }) };
 }
 
 function buildLocal(target, channel) {
   const env = { ...process.env, PYTHONDONTWRITEBYTECODE: '1' };
-  if (channel !== 'local') {
-    const key = 'DELEPI_UPDATE_BASE_URL_' + channel.toUpperCase();
-    const address = env[key]?.trim();
-    if (!address || !/^https?:\/\//.test(address)) throw Error('请配置 ' + key);
+  // Windows 渠道脚本调用 pack:win10 时已经选好了地址。其他平台共用同一份私有渠道表。
+  if (channel !== 'local' || !env.DELEPI_UPDATE_BASE_URL?.trim()) {
+    const config = path.join(__dirname, 'release-win10.cjs');
+    if (!fs.existsSync(config)) throw Error('构建机缺少私有渠道配置 scripts/release-win10.cjs');
+    const key = channel === 'local' ? 'internet' : channel;
+    const address = require(config).TARGETS?.[key]?.url;
+    if (!address || !/^https?:\/\//.test(address)) throw Error('请检查私有发布配置中的 ' + key + ' 更新地址');
     env.DELEPI_UPDATE_BASE_URL = address;
-    env.DELEPI_RELEASE_CHANNEL = channel;
   }
+  if (channel !== 'local') env.DELEPI_RELEASE_CHANNEL = channel;
   const run = (...args) => execFileSync(process.execPath, args, { cwd: root, env, windowsHide: true, stdio: 'inherit' });
   const output = path.join(root, 'release' + target.variant);
   if (!env.npm_execpath) throw Error('请通过 npm run 执行构建');
@@ -59,16 +67,12 @@ function buildLocal(target, channel) {
 
 async function main(args) {
   const target = plan(args);
-  const roots = configureBuildCache();
-  if (target.platform === 'win10' && target.mode !== 'update') {
-    await require('./windows/build-tools.cjs').prepareWindowsTools(roots);
-  }
   if (target.mode === 'local') return buildLocal(target, 'local');
   const adapter = target.platform === 'win10'
     ? require('./package-windows.cjs') : require('./package-native.cjs').createRelease(target);
   for (const channel of target.channels) {
     if (target.mode !== 'update') adapter.makeFull(channel, name => buildLocal(target, name));
-    if (target.mode !== 'full') await adapter.makeUpdate(channel);
+    if (target.mode !== 'full') await adapter.makeUpdate(channel, target.refresh);
   }
 }
 

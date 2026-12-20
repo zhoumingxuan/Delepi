@@ -1,4 +1,18 @@
 .remote-panel { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.project-connection {
+  display: flex; align-items: center; gap: .55em; padding-inline: 1em;
+  background: #f5f7fb; border-top: 1px solid #dfe5ee; color: #405573; font-size: .8rem; line-height: 2;
+}
+.project-connection .connection-host { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.project-connection .connection-state { flex-shrink: 0; max-width: 55%; }
+.project-connection[data-state=connected] > .anticon { color: #087c67; }
+.project-connection:is([data-state=retrying], [data-state=blocked]) { color: #804710; background: #fff5e3; border-color: #efdbb9; }
+.project-connection button {
+  flex: none; display: inline-flex; gap: .4em; align-items: center; padding: 0 .65em;
+  border: none; background: transparent; color: #145eb3; cursor: pointer; font: inherit;
+}
+.project-connection button:hover { background: #0001; }
+.remote-panel [inert] { opacity: .6; }
 .root-problem { margin: 12px; padding: 14px 12px; font-size: 13px; line-height: 1.65; overflow-wrap: anywhere;
   background: #fff6e8; color: #834910; border-radius: 8px; }
 .root-problem > div { color: #66594d; margin: 5px 0 12px; user-select: text; }

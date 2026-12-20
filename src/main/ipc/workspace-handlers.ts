@@ -3,7 +3,7 @@ import { registerTaskNotifications } from './task-notifications';
 import { IPC_DIALOG, IPC_PROJECT_FILES, IPC_PROJECTS, IPC_SSH } from '@shared/ipc-channels';
 import {
   ACTIVE_MEMORY_LIMIT, listActiveMemories, readSmartEditSettings, saveSetting,
-  assignProject, loadProjects, ProjectConfigError, removeProject, saveProject,
+  assignProject, getProjectById, ProjectConfigError,
 } from '../db';
 import type { Project } from '@shared/projects';
 import { showWindow } from './workspace-windows';
@@ -11,7 +11,8 @@ import { treeChange } from '@shared/project-location';
 import { registerScreenLock } from '../modules/screen-lock';
 import { registerWorkspacePanels } from './workspace-panels';
 import { saveCredentials, forgetCredentials } from '../modules/ssh/credentials';
-import { checkProjectSsh, selectProjectSsh } from '../modules/ssh/client';
+import { loadWorkspaceProjects, removeWorkspaceProject, saveWorkspaceProject } from '../modules/ssh/project-credentials';
+import { checkProjectSsh, closeProjectSsh, closeWindowProjects, openProjectSsh } from '../modules/ssh/client';
 import { refreshRemote } from '../modules/ssh/directory';
 import { list, readText, saveText } from '../modules/project-files/text';
 import { changes, versions } from '../modules/project-files/versions';
@@ -50,10 +51,14 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () 
     if (event.senderFrame !== owner.mainFrame) return 'failed';
     return checkProjectSsh(target, draft);
   });
-  const selectSsh = (event: Electron.IpcMainEvent, target: unknown) => {
-    if (event.senderFrame === owner.mainFrame) selectProjectSsh(target, ownerId);
-  };
-  owner.ipc.on(IPC_SSH.SELECT_PROJECT, selectSsh);
+  owner.ipc.on(IPC_SSH.SELECT_PROJECT, (event, projectId: string, retry?: boolean) => {
+    if (event.senderFrame !== owner.mainFrame || typeof projectId !== 'string') return;
+    const project = getProjectById(projectId);
+    if (!project?.ssh || project.isLocal) return;
+    openProjectSsh(projectId, project.ssh, ownerId, (state, reason) => {
+      if (!owner.isDestroyed()) owner.send(IPC_SSH.PROJECT_STATE, { projectId, state, reason });
+    }, retry);
+  });
   let pythonReady: Promise<unknown> | undefined;
   const smartEdit = createSmartEditService(readSmartEditSettings, value => saveSetting('smartEdit', value),
     async rect => {
@@ -66,7 +71,7 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () 
       const size = image.getSize();
       const scale = Math.min(1, 1600 / Math.max(size.width, size.height));
       const scaled = scale < 1 ? image.resize({ width: Math.round(size.width * scale) }) : image;
-      return 'data:image/jpeg;base64,' + scaled.toJPEG(86).toString('base64');
+      return scaled.toJPEG(86);
     }, {
       activeMemoryItems: origin => listActiveMemories(ACTIVE_MEMORY_LIMIT, origin)
         .map(record => toMemoryDisplayItem(record, origin.conversationId)),
@@ -79,7 +84,7 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () 
     });
   const releaseResources = () => {
     smartEdit.close();
-    selectProjectSsh(undefined, ownerId);
+    closeWindowProjects(ownerId);
   };
   owner.on('did-start-navigation', event => {
     if (event.isMainFrame && !event.isSameDocument) releaseResources();
@@ -101,15 +106,16 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () 
   }
   function handleProject<T extends unknown[]>(channel: string, run: (...args: T) => unknown) {
     handleFile(channel, async (...args: T) => {
-      try { return run(...args); }
+      try { return await run(...args); }
       catch (error) {
         return { error: error instanceof ProjectConfigError ? error.message : '项目数据读写失败' };
       }
     });
   }
-  handleProject(IPC_PROJECTS.LOAD, loadProjects);
-  handleProject(IPC_PROJECTS.SAVE, (value: Project) => {
-    const { project, previous } = saveProject(value);
+  handleProject(IPC_PROJECTS.LOAD, loadWorkspaceProjects);
+  handleProject(IPC_PROJECTS.SAVE, async (value: Project) => {
+    const { project, previous } = await saveWorkspaceProject(value);
+    closeProjectSsh(project.id, project.isLocal ? undefined : project.ssh);
     if (previous?.authId && previous.authId !== project.ssh?.authId) void forgetCredentials(previous);
     return project;
   });
@@ -117,8 +123,9 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () 
     assignProject(conversationId, projectId);
     return true;
   });
-  handleProject(IPC_PROJECTS.REMOVE, (id: string) => {
-    const ssh = removeProject(id);
+  handleProject(IPC_PROJECTS.REMOVE, async (id: string) => {
+    const ssh = await removeWorkspaceProject(id);
+    closeProjectSsh(id);
     if (ssh?.authId) void forgetCredentials(ssh);
     return true;
   });

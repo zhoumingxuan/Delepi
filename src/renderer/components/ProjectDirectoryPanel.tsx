@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Dropdown } from 'antd';
 import {
   CloudServerOutlined, HddOutlined, DownOutlined, CodeOutlined, CopyOutlined, FileExcelOutlined,
@@ -193,6 +193,11 @@ export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
     if (parent === undefined) setRevision(n => n + 1);
   }, [reader]);
   const subscribe = useDirectoryRefresh(target, access);
+  const offline = useRef(false);
+  useEffect(() => {
+    if (offline.current && !access.offline) refresh();
+    offline.current = access.offline;
+  }, [access.offline, refresh]);
   const [actions, setActions] = useState<HTMLSpanElement | null>(null);
   const [selection, select] = useState('');
   const [repository, setRepository] = useState<{ folder: string }>();
@@ -222,8 +227,8 @@ export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
           {local ? <HddOutlined /> : <CloudServerOutlined />}{label}<DownOutlined />
         </Button>
       </Dropdown> : <>{local ? <HddOutlined /> : <CloudServerOutlined />}{label}</>}
-      <span className="root-actions" ref={setActions} />
-      {!access.problem && <Button type="text" size="small" aria-label="刷新目录" title="刷新目录" icon={<ReloadOutlined />}
+      <span className="root-actions" ref={setActions} inert={access.offline} />
+      {!access.problem && !access.offline && <Button type="text" size="small" aria-label="刷新目录" title="刷新目录" icon={<ReloadOutlined />}
         onClick={() => refresh()} />}
     </header>
     {access.problem ? <div className="root-problem" role="alert">
@@ -232,7 +237,7 @@ export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
       <Button size="small" aria-label="重试" loading={checking} onClick={retry}>重试</Button>
       <Button size="small" type="link" onClick={onEdit}>编辑项目</Button>
     </div> : <>
-    <div className="directory-tree" onClickCapture={e => {
+    <div className="directory-tree" inert={access.offline} onClickCapture={e => {
       if ((e.target as Element).closest('.remote-file, .remote-root, .remote-folder')) select('');
     }}>
       <TreeContext.Provider value={tree}>

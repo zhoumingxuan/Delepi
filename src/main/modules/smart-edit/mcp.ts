@@ -66,7 +66,7 @@ export async function connectMcp(json: string, signal: AbortSignal) {
         const name = functionName(server, spec.name);
         if (routes.has(name)) throw new Error('duplicate tool');
         routes.set(name, { client, server, name: spec.name });
-        tools.push({ type: 'function', function: { name, description: [server + ' / ' + spec.name, spec.description].filter(Boolean).join('\n'),
+        tools.push({ type: 'function', function: { name, description: spec.description || spec.name,
           parameters: spec.inputSchema } });
       }
     } catch {

@@ -60,6 +60,8 @@ export const sshStatus = {
   failed: '无法建立 SSH 连接，请检查地址、端口和 SSH 服务',
 } as const;
 export type SshStatus = keyof typeof sshStatus;
+export type ProjectSshState = 'connecting' | 'connected' | 'retrying' | 'blocked';
+export type ProjectSshEvent = { projectId: string; state: ProjectSshState; reason?: SshStatus };
 
 
 export type ExecutionTarget = { kind: 'local'; projectId?: string; projectDirectory?: string } | { kind: 'ssh'; projectId: string; ssh: ProjectSsh };

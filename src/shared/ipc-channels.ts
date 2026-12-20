@@ -202,6 +202,7 @@ export const IPC_SSH = {
   SAVE: 'ssh:save-credentials',
   FORGET: 'ssh:forget-credentials',
   SELECT_PROJECT: 'ssh:select-project',
+  PROJECT_STATE: 'ssh:project-state',
   TERMINAL: 'ssh:terminal',
   TERMINAL_EVENT: 'ssh:terminal-event',
 } as const;

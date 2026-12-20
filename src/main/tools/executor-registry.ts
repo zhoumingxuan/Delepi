@@ -13,6 +13,8 @@ import { configManager } from '../modules/config/config-manager';
 
 type ToolSchema = Record<string, unknown>;
 
+const localOnlyTools = new Set(['run_shell', 'read_file', 'fs_search', 'fs_list', 'fs_stat', 'fs_append_text']);
+
 export type ExecutorToolRegistryItem = {
   config: {
     name: string;
@@ -36,7 +38,8 @@ export function getExecutorToolRegistry(target?: ExecutionTarget, hasMcp = false
   for (const [name, tool] of Object.entries({ ...EXECUTOR_TOOLS, git: gitTool })) {
     if (name === 'mcp' && !hasMcp) continue;
     if (name === 'git' && target?.kind === 'local' && !target.projectDirectory) continue;
-    if (target?.kind === 'ssh' && name === 'run_shell') continue;
+    if (target?.kind === 'ssh' && localOnlyTools.has(name)) continue;
+    if (target?.kind !== 'ssh' && name === 'run_shell_with_project') continue;
     registry[name] = {
       config: {
         name: tool.config.name,

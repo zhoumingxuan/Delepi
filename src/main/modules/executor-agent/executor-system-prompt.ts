@@ -1,6 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import { hostname, type as osType, arch } from 'node:os';
-import { buildProjectInfoBlock, buildTargetEnvironmentBlock, type ExecutionTarget } from '../../../shared/project-ssh';
+import { buildProjectInfoBlock, type ExecutionTarget } from '../../../shared/project-ssh';
+import { projectSshFile } from '../ssh/project-credentials';
 
 function formatCurrentDateTime(): string {
   const now = new Date();
@@ -30,6 +31,21 @@ export async function ensureExecutorSystemPromptDirectories(directories: {
 
 export function localPathNote(target?: ExecutionTarget): string {
   return target?.kind === 'ssh' ? '（** 内容中的路径属【本机环境】，非【目标环境】**）' : '';
+}
+
+function buildExecutorTargetEnvironmentBlock(target?: ExecutionTarget) {
+  if (target?.kind !== 'ssh') return '';
+  const { host, port, username } = target.ssh;
+  return `
+# 目标环境
+\`\`\`
+- 可用连接类型：SSH
+- 主机：${host}
+- 端口：${port}
+- 用户名：${username}
+- SSH凭据信息文件路径（【本机环境】路径）： \`${projectSshFile(target.projectId)}\`。
+\`\`\`
+`;
 }
 
 export function buildExecutorSystemPrompt(options: {
@@ -116,7 +132,7 @@ ${memberRoleSkillsSectionText}
 - 当前【执行主进程】是：（PID: ${options.currentPid ?? '未知'}）。
 - 无论任何情况，都严格禁止关闭、终止、杀掉当前【执行主进程】
 \`\`\`
-${buildTargetEnvironmentBlock(options.executionTarget)}
+${buildExecutorTargetEnvironmentBlock(options.executionTarget)}
 ${buildProjectInfoBlock(options.executionTarget)}
 
 # 任务静态信息(** 内部规则，必须严格遵守，非常重要 **)

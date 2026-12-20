@@ -1,14 +1,13 @@
 import { safeStorage } from 'electron';
-import type { AssistantEvent, EditRequest, EditResponse, EditSettings, EditorProject, EditorRect } from '../../../shared/smart-edit';
+import type { EditRequest, EditResponse, EditSettings } from '../../../shared/smart-edit';
 import { editEfforts } from '../../../shared/smart-edit';
 import { snapshotTarget, targetKey, projectDirectory } from '../../../shared/project-ssh';
 import { ProjectFileError } from '../project-files/common';
-import { askAssistant, type History } from './agent';
-import { connectMcp, parseMcpConfig, type EditMcp } from './mcp';
+import { SmartEditAssistant, type AssistantActions } from './agent';
+import { connectMcp, parseMcpConfig } from './mcp';
 import { cleanAbandonedScratch } from './temporary';
 
 type Stored = Omit<EditSettings, 'hasKey' | 'hasMcp'> & { secret?: string; mcpSecret?: string };
-type Session = { project: EditorProject; history: History; mcp?: EditMcp; controller?: AbortController };
 
 function encrypt(text: string) {
   if (!text.trim()) return undefined;
@@ -37,27 +36,42 @@ function configure(previous: Stored, input: EditSettings, key?: string, mcpConfi
 }
 
 export function createSmartEditService(read: () => unknown, write: (value: Stored) => void,
-  capture: (rect: EditorRect) => Promise<string | undefined>, actions: {
-    activeMemoryItems: (project: EditorProject) => unknown[];
-    preparePython: () => Promise<void>;
-    send: (event: AssistantEvent) => void;
-  }) {
-  const sessions = new Map<string, Session>();
+  capture: AssistantActions['capture'], actions: Omit<AssistantActions, 'capture'>) {
+  const assistants = new Map<string, SmartEditAssistant>();
   void cleanAbandonedScratch().catch(() => {});
-  function release(session?: Session) {
-    session?.controller?.abort();
-    session?.mcp?.close();
-    if (session) session.mcp = undefined;
+  function release(id: string) {
+    assistants.get(id)?.destroy();
+    assistants.delete(id);
   }
   function close() {
-    for (const session of sessions.values()) release(session);
-    sessions.clear();
+    for (const id of assistants.keys()) release(id);
   }
   async function handle(request: EditRequest): Promise<EditResponse> {
     try {
-      if (request.action === 'stop' || request.action === 'close') {
-        release(sessions.get(request.id));
-        if (request.action === 'close') sessions.delete(request.id);
+      if (request.action === 'open') {
+        const target = snapshotTarget(request.project);
+        const projectId = target.projectId;
+        if (!projectId) return { error: '此文件未从项目中打开，无法使用智能助手。' };
+        if (!assistants.has(request.id)) {
+          const project = { ...target, projectId, conversationId: request.project.conversationId };
+          assistants.set(request.id, new SmartEditAssistant(project, { capture, ...actions }));
+        }
+        return { done: true };
+      }
+      if (request.action === 'close') {
+        release(request.id);
+        return { done: true };
+      }
+      if (request.action === 'answer') {
+        const assistant = assistants.get(request.id);
+        if (!assistant) return { error: '智能助手已关闭。' };
+        assistant.answer(request);
+        return { done: true };
+      }
+      if (request.action === 'stop' || request.action === 'newConversation') {
+        const assistant = assistants.get(request.id);
+        if (request.action === 'stop') assistant?.stop();
+        else assistant?.newConversation();
         return { done: true };
       }
       const saved = read() as Partial<Stored> | undefined;
@@ -73,44 +87,25 @@ export function createSmartEditService(read: () => unknown, write: (value: Store
       if (request.action === 'configure') {
         stored = configure(stored, request.settings, request.apiKey, request.mcpConfig);
         write(stored);
-        close();
+        for (const assistant of assistants.values()) {
+          assistant.stop();
+          assistant.newConversation();
+        }
       }
       const { secret, mcpSecret, ...fields } = stored;
       const settings = { ...fields, hasKey: !!secret, hasMcp: !!mcpSecret };
       if (request.action !== 'ask') return { settings };
-      const { id, requestId, source, question, rect } = request;
       const target = snapshotTarget(request.project);
       const projectId = target.projectId;
       if (!projectId) return { error: '此文件未从项目中打开，无法使用智能助手。' };
       if (!settings.baseUrl || !settings.model) return { error: '请先在「设置 → 智能助手」中配置模型。' };
-      const session: Session = sessions.get(id) ?? {
-        project: { ...target, projectId, conversationId: request.project.conversationId }, history: [],
-      };
-      const { project } = session;
+      const assistant = assistants.get(request.id);
+      if (!assistant) return { error: '智能助手已关闭，请重新打开编辑器。' };
+      const { project } = assistant;
       if (project.projectId !== projectId || targetKey(project) !== targetKey(target) ||
         projectDirectory(project) !== projectDirectory(target)) return { error: '请在文件所属项目的编辑器中提问。' };
-      if (session.controller) return { error: '请等待当前回答完成。' };
-      const controller = new AbortController();
-      session.controller = controller;
-      sessions.set(id, session);
-      const { signal } = controller;
-      try {
-        const image = settings.multimodal && rect && !source.selection ? await capture(rect).catch(() => undefined) : undefined;
-        signal.throwIfAborted();
-        if (mcpSecret && !session.mcp) {
-          const mcp = await connectMcp(decrypt(mcpSecret), signal);
-          signal.throwIfAborted();
-          session.mcp = mcp;
-        }
-        const history = await askAssistant(settings, decrypt(secret), {
-          source, question, image, mcp: session.mcp, history: session.history, project, signal,
-          active: actions.activeMemoryItems(project), preparePython: actions.preparePython,
-          emit: update => { if (!signal.aborted) actions.send({ requestId, update }); },
-        });
-        signal.throwIfAborted();
-        session.history = history;
-        return { done: true };
-      } finally { session.controller = undefined; }
+      await assistant.askAssistant(settings, decrypt(secret), request, () => decrypt(mcpSecret));
+      return { done: true };
     } catch (error) {
       return { error: error instanceof Error ? error.message : '智能助手暂时无法回答，请重试。' };
     }

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ResumeEditor } from './EditorWorkspace';
-import { Button, Dropdown, Input, Modal } from 'antd';
+import { Button, Dropdown, Empty, Input, Modal } from 'antd';
 import {
   ApartmentOutlined, CodeOutlined, DownOutlined, MenuFoldOutlined,
   MenuUnfoldOutlined, PlusOutlined, SearchOutlined, SettingOutlined,
@@ -99,10 +99,11 @@ export function QuickOpen({ conversations, commands, onSelect, onClose }: QuickP
         }
       }} />
     <div className="quick-list">
-      {options.length ? options.map((item, i) => <button key={item.id} id={'quick-' + i}
-        data-active={i === index} onClick={() => select(i)}>
+      {options.length ? options.map((item, i) => <Button block key={item.id} id={'quick-' + i}
+        color={i === index ? 'primary' : 'default'} variant={i === index ? 'filled' : 'text'}
+        aria-current={i === index} onClick={() => select(i)}>
         <span>{item.label}</span><small>{item.info}</small>
-      </button>) : <div className="history-empty">未找到匹配项</div>}
+      </Button>) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="未找到匹配项" />}
     </div>
     <small>↑ ↓ 选择　 Enter 打开　 Esc 关闭</small>
   </Modal>;

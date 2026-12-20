@@ -225,7 +225,7 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
       <span className="editor-status" data-dirty={dirty} aria-live="polite">
         {dirty ? '未保存' : written ? '已保存' : ''}
       </span>
-      {!readOnly && <Button className="editor-save" type="primary" loading={pending} disabled={!ready || !dirty || !!external}
+      {!readOnly && <Button className="editor-save" type="primary" autoInsertSpace={false} loading={pending} disabled={!ready || !dirty || !!external}
         title={/Mac/.test(navigator.platform) ? '⌘ S' : 'Ctrl S'} onClick={() => void save()}>
         {file.remote ? '保存到远端' : '保存'}</Button>}
       {wide && <Button type="text" title={docked ? '放大编辑区' : '与对话并排'} aria-label={docked ? '放大编辑区' : '与对话并排'}

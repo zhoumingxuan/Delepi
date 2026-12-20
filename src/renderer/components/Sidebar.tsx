@@ -169,9 +169,9 @@ export const Sidebar = memo(function Sidebar({
             onClick={() => { setRunningOnly(false); onLocalChat(); }}>本机新建对话</Button>
         </> : <Button type="primary" block aria-label="新建对话" icon={<PlusOutlined />} onClick={onNewChat}
           title={project ? '在「' + project.name + '」中新建对话' : '新建对话'}>新建对话</Button>}
-        <button className="nav-item" onClick={onSearch}>
+        <Button type="text" block className="nav-item" onClick={onSearch}>
           <SearchOutlined />快速查找<kbd>{/Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</kbd>
-        </button>
+        </Button>
       </div>
       <div className="project-filter">
         <FolderOutlined />

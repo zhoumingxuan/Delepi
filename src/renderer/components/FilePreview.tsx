@@ -1,14 +1,14 @@
 import { useFileChanges } from '../hooks/useFileChanges';
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState, useRef } from 'react';
 import { Alert, Button, Spin, Upload } from 'antd';
 import { CodeHighlighter } from '@ant-design/x';
 import { copyText, fileKind, localUrl, type WorkspaceFile } from '../lib/workspace-files';
-import type { WordDraft } from '@shared/project-files';
-import { WordPreview, type WordMode } from './WordPreview';
+import type { WordMode, WordEditor } from './WordPreview';
 import { notifyFileSaved, EditorAssistant } from './SmartEdit';
 import { DiffView } from './DiffView';
 import { PreviewImage } from './PreviewImage';
 
+const WordPreview = lazy(() => import('./WordPreview'));
 const SheetPreview = lazy(() => import('./SheetPreview'));
 const PdfPages = lazy(() => import('./PdfPages'));
 const maxBytes = 32 * 1024 * 1024;
@@ -67,7 +67,8 @@ async function versionOf(data: ArrayBuffer) {
   return Array.from(hash, n => n.toString(16).padStart(2, '0')).join('');
 }
 
-export default function FilePreview({ file, conversationId, onQuote, editor, wordMode, onWordMode, copyOpen }: {
+export default function FilePreview({ file, conversationId, onQuote, editor, wordMode, onWordMode, onWordSelection, copyOpen }: {
+  onWordSelection?: (text: string) => void;
   wordMode: WordMode; onWordMode: (mode: WordMode) => void; copyOpen: boolean;
   editor: boolean;
   file: WorkspaceFile; conversationId: string | null; onQuote?: (excerpt: string) => void;
@@ -78,9 +79,16 @@ export default function FilePreview({ file, conversationId, onQuote, editor, wor
   const [external, setExternal] = useState<'save' | 'rename' | 'delete'>();
   const [officeData, setOfficeData] = useState<ArrayBuffer>();
   const [revision, setRevision] = useState(0);
-  async function saveWord(edits: WordDraft['edits']) {
+  const word = useRef<WordEditor | null>(null);
+  function captureWord() {
+    if (!word.current) return;
+    const selection = word.current.query({ type: 'selectedText' });
+    return selection ? { text: selection, selection: true } :
+      { text: word.current.query({ type: 'paragraphs' }).map(p => p.text).join('\n'), selection: false };
+  }
+  async function saveWord(data: ArrayBuffer) {
     const target = file.remote ?? { kind: 'local' as const, path: file.target };
-    const result = await window.electronAPI.projectFiles.saveWord(target, { version: await versionOf(officeData!), edits });
+    const result = await window.electronAPI.projectFiles.saveWord(target, { version: await versionOf(officeData!), data });
     if ('error' in result) return result.error;
     setOfficeData(result.data);
     notifyFileSaved(target);
@@ -145,8 +153,9 @@ export default function FilePreview({ file, conversationId, onQuote, editor, wor
     {external && <Alert type="warning" title={external === 'save' ? '文件已在其他窗口更改。请先复制要保留的修改，退出编辑后将刷新预览。'
       : external === 'rename' ? '文件或上级目录已改名，请从新位置打开。' : '文件已删除，当前显示的是此前的预览。'} />}
     {failed ? <Alert type="warning" title={failed} /> : kind === 'word' && officeData ?
-      <WordPreview data={officeData} mode={wordMode} onMode={onWordMode} remote={!!file.remote}
-        onSave={file.uploaded || copyOpen || external ? undefined : saveWord} /> : content}
+      <Suspense fallback={<Spin />}><WordPreview editorRef={word} onSelection={onWordSelection}
+        data={officeData} mode={wordMode} onMode={onWordMode} remote={!!file.remote}
+        onSave={file.uploaded || copyOpen || external ? undefined : saveWord} /></Suspense> : content}
   </div>;
-  return editor ? <div className="editor-surface">{view}<EditorAssistant file={file} /></div> : view;
+  return editor ? <div className="editor-surface">{view}<EditorAssistant file={file} capture={kind === 'word' ? captureWord : undefined} /></div> : view;
 }

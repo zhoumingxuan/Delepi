@@ -50,7 +50,7 @@ export function useDirectoryRefresh(target: VersionSource['target'], access: Roo
   }, [target, access]);
 
   useEffect(() => {
-    if (access.problem) return;
+    if (access.problem || access.offline) return;
     let disposed = false;
     let running = false;
     let last = Date.now();

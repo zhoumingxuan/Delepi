@@ -2,6 +2,7 @@ import { App, Button, Input, Space } from 'antd';
 import { FileOutlined, FolderOpenOutlined } from '@ant-design/icons';
 
 type Props = {
+  id?: string;
   value: string;
   onChange: (path: string) => void;
   directoryOnly?: boolean;
@@ -9,7 +10,7 @@ type Props = {
   onSubmit?: () => void;
 };
 
-export function LocalPathInput({ value, onChange, directoryOnly, disabled, onSubmit }: Props) {
+export function LocalPathInput({ id, value, onChange, directoryOnly, disabled, onSubmit }: Props) {
   const { message } = App.useApp();
   const pick = async (directory: boolean) => {
     const api = window.electronAPI as unknown as { dialog: {
@@ -23,7 +24,7 @@ export function LocalPathInput({ value, onChange, directoryOnly, disabled, onSub
     }
   };
   return <Space.Compact block>
-    <Input disabled={disabled} placeholder={directoryOnly ? '粘贴本机文件夹路径' : '文件或文件夹的完整路径'} autoFocus={!directoryOnly}
+    <Input id={id} disabled={disabled} placeholder={directoryOnly ? '粘贴本机文件夹路径' : '文件或文件夹的完整路径'} autoFocus={!directoryOnly}
       value={value} onChange={e => onChange(e.target.value)}
       onPressEnter={e => { if (!e.nativeEvent.isComposing && value.trim()) onSubmit?.(); }} />
     {!directoryOnly && <Button disabled={disabled} title="选择文件" aria-label="选择文件" icon={<FileOutlined />} onClick={() => pick(false)} />}

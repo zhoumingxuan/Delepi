@@ -23,19 +23,16 @@ export function FilePreviewOrigin({ children, onLeave }: { children: ReactNode; 
   return <Viewer.Provider value={file => view({ ...file, leaveOrigin: onLeave })}>{children}</Viewer.Provider>;
 }
 
-function QuoteSelection({ onQuote }: { onQuote: (value: string) => void }) {
-  const [text, setText] = useState('');
+function QuoteSelection({ onQuote, word }: { word?: string; onQuote: (value: string) => void }) {
+  const [selected, setText] = useState('');
+  const text = word ?? selected;
   const button = useRef<HTMLButtonElement>(null);
   const doc = usePanelDocument();
   useEffect(() => {
+    if (word !== undefined) return;
     const update = () => {
       const selection = doc.getSelection();
       const viewer = button.current?.closest('.file-viewer');
-      const pages = viewer?.querySelector<HTMLIFrameElement>('iframe.word-pages');
-      if (pages && doc.activeElement === pages) {
-        setText(pages.contentDocument?.getSelection()?.toString().replace(/^\n+|\n+$/g, '') ?? '');
-        return;
-      }
       const container = selection?.anchorNode?.parentElement?.closest('[data-quotable]');
       if (!selection?.focusNode || !container || !viewer?.contains(container) || !container.contains(selection.focusNode)) {
         setText('');
@@ -45,7 +42,7 @@ function QuoteSelection({ onQuote }: { onQuote: (value: string) => void }) {
     };
     doc.addEventListener('selectionchange', update);
     return () => doc.removeEventListener('selectionchange', update);
-  }, [doc]);
+  }, [doc, word]);
   const large = text.length > 8000;
   return <Button size="small" ref={button} type="primary" disabled={!text.trim() || large}
     title={large ? '每次最多引用 8000 个字符' : '选中原文，将文件名和选段放入当前草稿'}
@@ -166,6 +163,7 @@ function PreviewWindow({ file, conversationId, onQuote, onEdit, onClose, panel }
   const { message, modal } = App.useApp();
   const doc = usePanelDocument();
   const [wordMode, setWordMode] = useState<WordMode>('view');
+  const [wordSelection, setWordSelection] = useState('');
   const wordDirty = wordMode === 'dirty' || wordMode === 'saving';
   const [copy, setCopy] = useState<OfficeCopy>();
   const [busy, setBusy] = useState(false);
@@ -181,7 +179,7 @@ function PreviewWindow({ file, conversationId, onQuote, onEdit, onClose, panel }
       const result = await window.electronAPI.projectFiles.createCopy(remote);
       if (!result) return;
       if ('error' in result) return void message.error(result.error);
-      setCopy(result);
+      if (!result.readOnly && wordMode === 'view') setCopy(result);
       await openLocal(result.path);
     } catch { message.error('无法创建本机副本'); }
     finally { setBusy(false); }
@@ -228,11 +226,12 @@ function PreviewWindow({ file, conversationId, onQuote, onEdit, onClose, panel }
     return () => window.removeEventListener('beforeunload', protect);
   }, [wordDirty]);
   const actions = <>
-    {onQuote && !copy && ['code','word'].includes(kind) && <QuoteSelection onQuote={quote} />}
+    {onQuote && !copy && ['code','word'].includes(kind) && <QuoteSelection onQuote={quote} word={kind === 'word' ? wordSelection : undefined} />}
     {kind === 'code' && onEdit && !file.uploaded && <Button size="small" onClick={onEdit}>编辑</Button>}
-    {!remote && !panel && <Button size="small" onClick={() => openLocal(file.target)}>
-      {file.uploaded ? '打开附件' : office ? '编辑原文件' : '打开原文件'}</Button>}
-    {remote && office && !copy && <Button size="small" loading={busy} disabled={wordMode !== 'view'} onClick={editCopy}>编辑本机副本</Button>}
+    {!remote && (!panel || kind === 'word') && <Button size="small" onClick={() => openLocal(file.target)}>
+      {file.uploaded ? '打开附件' : kind === 'sheet' ? '编辑原文件' : '打开原文件'}</Button>}
+    {remote && office && !copy && <Button size="small" loading={busy} onClick={editCopy}>
+      {kind === 'word' ? '打开本机副本' : '编辑本机副本'}</Button>}
   </>;
   const footer = copy && <div className="office-copy">
     <span title={copy.path}>请先在本机保存并关闭副本，再保存到远端。</span>
@@ -240,7 +239,7 @@ function PreviewWindow({ file, conversationId, onQuote, onEdit, onClose, panel }
     <Button type="primary" loading={busy} onClick={() => confirmLeave(saveCopy)}>保存到远端</Button>
   </div>;
   const content = <Suspense fallback={<Spin />}><FilePreview editor={!!panel} key={revision} file={file}
-    wordMode={wordMode} onWordMode={setWordMode} copyOpen={busy || !!copy}
+    wordMode={wordMode} onWordMode={setWordMode} onWordSelection={onQuote ? setWordSelection : undefined} copyOpen={busy || !!copy}
     onQuote={onQuote ? quote : undefined} conversationId={conversationId} /></Suspense>;
   if (panel) return panel.render(actions, content, footer);
   return <Modal open centered width={kind === 'word' ? 'min(1240px, 94vw)' : 'min(1080px, 92vw)'}

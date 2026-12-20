@@ -7,11 +7,11 @@ export type DirectoryProbe = { relative: string; mtime?: number };
 export type RemotePath = { kind: 'ssh'; target: ProjectSsh; relative: string };
 export type ProjectPath = RemotePath | { kind: 'local'; path: string };
 export type TextDraft = { text: string; version: string };
-export type WordDraft = { version: string; edits: { id: string; text: string }[] };
+export type WordDraft = { version: string; data: ArrayBuffer };
 export type TextDocument = TextDraft & { readOnly?: string };
 export type FileError = { error: string };
 export type SaveResult = { version: string } | FileError;
-export type OfficeCopy = { id: string; path: string };
+export type OfficeCopy = { id: string; path: string; readOnly?: boolean };
 
 export type VersionSource = { target: string | ProjectSsh; relative: string };
 export type TreeAction = 'newFile' | 'newFolder' | 'rename' | 'delete';

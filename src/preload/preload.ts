@@ -235,8 +235,8 @@ const electronAPI = {
         return () => { ipcRenderer.off(IPC_SSH.TERMINAL_EVENT, handler); };
       },
     } satisfies import('@shared/ssh-terminal').TerminalApi,
-    selectProject: (target?: import('@shared/project-ssh').ProjectSsh) =>
-      ipcRenderer.send(IPC_SSH.SELECT_PROJECT, target),
+    selectProject: (projectId: string, retry?: boolean) =>
+      ipcRenderer.send(IPC_SSH.SELECT_PROJECT, projectId, retry),
     check: (target: unknown, draft?: unknown) => ipcRenderer.invoke(IPC_SSH.CHECK, target, draft),
     save: (target: unknown, draft: unknown) => ipcRenderer.invoke(IPC_SSH.SAVE, target, draft),
     forget: (target: unknown) => ipcRenderer.invoke(IPC_SSH.FORGET, target),

@@ -66,7 +66,7 @@ function removeScratch(dir) {
 function zip(dir, output, entries, work) {
   const list = join(work,'files.txt');
   fs.writeFileSync(list,entries.join('\r\n')+'\r\n');
-  const exe = process.env.ELECTRON_BUILDER_7ZIP_PATH || join(root,'node_modules/electron-winstaller/vendor/7z-x64.exe');
+  const exe = join(root,'node_modules/electron-winstaller/vendor/7z-x64.exe');
   run(exe,['a','-tzip','-mx=5','-mmt=2','-scsUTF-8',output,'@'+list],{cwd:dir});
   run(exe,['t',output]);
 }
@@ -104,7 +104,7 @@ function previousBuilds(parent, build) {
     .filter(b=>b.electron===build.electron && b.layout===build.layout && b.channel===build.channel &&
       b.publicKey===build.publicKey).slice(0,3);
 }
-async function publishLocal(channel, unpacked, setupFile) {
+async function publishLocal(channel, unpacked, setupFile, refreshComponents) {
   const parent = join(archive,channel,'win10-x64');
   const output = join(parent,version);
   if(fs.existsSync(output)) throw Error('归档已存在，请保留旧版本并核对版本号 '+output);
@@ -120,11 +120,6 @@ async function publishLocal(channel, unpacked, setupFile) {
   if (plans.length && payload.length && !fs.existsSync(installerScript)) {
     throw Error('Windows 补丁需要 scripts/windows/update.nsi。请在有该脚本的 Windows 构建机上生成补丁。');
   }
-  if (plans.length && payload.length && !process.env.ELECTRON_BUILDER_NSIS_DIR) {
-    // 单独补生成补丁时不需要完整安装包的 NSIS 插件。
-    const roots = require('./build-cache.cjs').configureBuildCache();
-    await require('./windows/build-tools.cjs').prepareWindowsTools(roots, true);
-  }
   const staging = fs.mkdtempSync(join(parent,'.build-'));
   const work = fs.mkdtempSync(join(archive,'.zip-'));
   const setupName = 'Delepi-Setup-'+version+'.exe';
@@ -138,9 +133,9 @@ async function publishLocal(channel, unpacked, setupFile) {
     const component = prepareComponent(name,work,unpacked);
     const {files:managed,...info} = component;
     const old = existing?.components[name];
-    const refresh = (process.env.DELEPI_REFRESH_COMPONENTS || '').split(',').includes(name);
+    const refresh = refreshComponents.includes(name);
     if(old && !refresh && old.id!==info.id) {
-      throw Error(name+' 组件发生变化。请使用原组件构建，确需更新时显式设置 DELEPI_REFRESH_COMPONENTS='+name);
+      throw Error(name+' 组件发生变化。请使用原组件构建，或在命令后加 -- --refresh-components='+name+' 随版本更新。');
     }
     components[name]=info;
     plan.components[name]={...component,refresh};
@@ -163,7 +158,7 @@ async function publishLocal(channel, unpacked, setupFile) {
     run(nsis.path,['/INPUTCHARSET','UTF8','/DOUTPUT='+exe,'/DPAYLOAD='+payloadDir,
       '/DICON='+join(root,'resources/icon.ico'),'/DVERSION='+version,installerScript],
       {env:{...process.env,...nsis.env}});
-    const sign = process.env.SIGNTOOL_PATH || join(root,'node_modules/@electron/windows-sign/vendor/signtool.exe');
+    const sign = join(root,'node_modules/@electron/windows-sign/vendor/signtool.exe');
     const stamp = process.env.ELECTRON_BUILDER_OFFLINE==='true' ? [] : ['/tr','http://timestamp.digicert.com','/td','sha256'];
     run(sign,['sign','/f','cert/DelepiDev.pfx','/fd','sha256',...stamp,exe]);
     update = describe(staging,fileName);
@@ -211,13 +206,13 @@ function makeFull(channel, build) {
   });
   console.log('完整安装包已就绪',setup);
 }
-function makeUpdate(channel) {
+function makeUpdate(channel, refreshComponents = []) {
   const tree=join(archive,'.build',channel,version);
   const setup=join(archive,'full',channel,version,'Delepi-Setup-'+version+'.exe');
   if(!fs.existsSync(setup)) throw Error('找不到对应版本的完整构建，请在 Windows 上运行 npm run release:win10-'+channel);
   const lock=read(join(archive,'.build',channel,version+'.json'));
   if(lock.setup!==digest(setup) || lock.files!==hash(JSON.stringify(inventory(tree))))
     throw Error('完整包或其构建文件已变更，拒绝生成不匹配的补丁');
-  return publishLocal(channel,tree,setup);
+  return publishLocal(channel,tree,setup,refreshComponents);
 }
 module.exports={ makeFull, makeUpdate, diffFiles, inventory, prepareComponent, previousBuilds };

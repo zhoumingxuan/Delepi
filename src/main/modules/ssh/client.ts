@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { Client, type ServerHostKeyAlgorithm, type SFTPWrapper } from 'ssh2';
-import { projectSsh, sshTarget, type SshCheck, type SshStatus, type SshTarget } from '../../../shared/project-ssh';
+import { projectSsh, sshTarget, type ProjectSsh, type ProjectSshState, type SshCheck, type SshCredentials, type SshStatus, type SshTarget } from '../../../shared/project-ssh';
 import { loginCredentials, SshError } from './credentials';
 export { SshError } from './credentials';
 
@@ -59,13 +59,13 @@ class UnknownHost extends SshError {
   constructor(readonly fingerprint: string) { super('unknown'); }
 }
 
-export async function connectSsh(input: SshTarget, signal: AbortSignal, disconnected: () => void, draft?: unknown): Promise<Client> {
+export async function connectSsh(input: SshTarget, signal: AbortSignal, disconnected: () => void, login?: SshCredentials): Promise<Client> {
   const target = sshTarget(input);
   if (!target || (target.host.includes(':') && isIP(target.host) !== 6)) throw new SshError('invalid');
   signal.throwIfAborted();
   const directory = path.join(homedir(), '.ssh');
   const known = await knownHosts(directory, target);
-  const credentials = await loginCredentials(target, draft);
+  const credentials = login ?? await loginCredentials(target);
   const auth = credentials.type === 'password' ? { password: credentials.password }
     : { privateKey: credentials.privateKey, passphrase: credentials.passphrase };
   signal.throwIfAborted();
@@ -104,25 +104,74 @@ export async function connectSsh(input: SshTarget, signal: AbortSignal, disconne
   }
 }
 
-// 只保留选中项目的连接。切换时让在途读写自然完成，后续操作不再借用旧连接。
+type Notify = (state: ProjectSshState, reason?: SshStatus) => void;
+
+// 只有打开的项目持有常驻连接。测试连接和任务临时借用的连接不在后台重试。
 class ProjectConnection {
   private pending?: Promise<Client>;
   private readonly controller = new AbortController();
+  private retryTimer?: NodeJS.Timeout;
+  private failure?: SshError;
+  private state: ProjectSshState = 'connecting';
   private users = 0;
-  constructor(readonly target: SshTarget, private readonly draft?: unknown) {}
+  constructor(readonly target: ProjectSsh, private readonly login?: SshCredentials, private readonly notify?: Notify) {}
+
+  open(retry = false) {
+    if (retry && this.failure) {
+      clearTimeout(this.retryTimer);
+      this.failure = undefined;
+      this.state = 'connecting';
+    }
+    this.notify?.(this.state, this.failure?.status);
+    if (!this.failure) void this.ready().catch(() => {});
+  }
+
+  private lost(attempt: Promise<Client>, error: unknown) {
+    if (this.pending !== attempt || this.controller.signal.aborted) return;
+    this.pending = undefined;
+    if (!this.notify) return;
+    this.failure = error instanceof SshError ? error : new SshError('failed');
+    const retry = this.failure.status === 'failed' || this.failure.status === 'timeout';
+    const next = retry ? 'retrying' : 'blocked';
+    if (this.state !== next) this.notify(next, this.failure.status);
+    this.state = next;
+    if (retry) {
+      this.retryTimer = setTimeout(() => {
+        this.failure = undefined;
+        void this.ready().catch(() => {});
+      }, 10_000);
+      this.retryTimer.unref();
+    }
+  }
 
   ready() {
+    if (this.failure) return Promise.reject(this.failure);
     if (!this.pending) {
-      const clear = () => { if (this.pending === pending) this.pending = undefined; };
-      const pending = connectSsh(this.target, this.controller.signal, clear, this.draft);
+      const { signal } = this.controller;
+      const pending: Promise<Client> = connectSsh(this.target, signal, () => {
+        this.lost(pending, new SshError('failed'));
+      }, this.login).then(client => {
+        if (signal.aborted) client.destroy();
+        signal.throwIfAborted();
+        this.state = 'connected';
+        this.notify?.('connected');
+        return client;
+      });
       this.pending = pending;
-      pending.catch(clear);
+      pending.catch(error => this.lost(pending, error));
     }
     return this.pending;
   }
 
+  destroy() {
+    clearTimeout(this.retryTimer);
+    this.controller.abort();
+    this.pending?.then(client => client.destroy(), () => {});
+    this.pending = undefined;
+  }
+
   release() {
-    if (this.users || Array.from(selections.values()).includes(this)) return;
+    if (this.notify || this.users || Array.from(selections.values()).includes(this)) return;
     this.controller.abort();
     this.pending?.then(client => client.end(), () => {});
   }
@@ -152,12 +201,38 @@ class ProjectConnection {
   }
 }
 
-// 每个窗口持有自己的项目选择，同一身份共享连接，最后一位使用者释放时才断开。
+// 文件操作按项目目录和连接身份匹配，终端和智能助手的 Shell 不加入此表。
+const opened = new Map<string, { owner: number; connection: ProjectConnection }>();
 const selections = new Map<number, ProjectConnection>();
-function findSelected(target: SshTarget) {
-  return Array.from(selections.values()).find(({ target: active }) =>
-    active.host === target.host && active.port === target.port && active.username === target.username &&
-    active.authId === target.authId && active.authType === target.authType && active.fingerprint === target.fingerprint);
+function matches(active: ProjectSsh, target: ProjectSsh) {
+  return active.directory === target.directory && active.host === target.host && active.port === target.port &&
+    active.username === target.username && active.authId === target.authId &&
+    active.authType === target.authType && active.fingerprint === target.fingerprint;
+}
+
+function findSelected(target: ProjectSsh) {
+  for (const { connection } of opened.values()) if (matches(connection.target, target)) return connection;
+  for (const connection of selections.values()) if (matches(connection.target, target)) return connection;
+}
+
+export function openProjectSsh(id: string, target: ProjectSsh, owner: number, notify: Notify, retry = false) {
+  const cached = opened.get(id);
+  if (cached?.owner === owner && matches(cached.connection.target, target)) return cached.connection.open(retry);
+  cached?.connection.destroy();
+  const connection = new ProjectConnection(target, undefined, notify);
+  opened.set(id, { owner, connection });
+  connection.open();
+}
+
+export function closeProjectSsh(id: string, replacement?: ProjectSsh) {
+  const cached = opened.get(id);
+  if (!cached || (replacement && matches(cached.connection.target, replacement))) return;
+  cached.connection.destroy();
+  opened.delete(id);
+}
+
+export function closeWindowProjects(owner: number) {
+  for (const [id, cached] of opened) if (cached.owner === owner) closeProjectSsh(id);
 }
 
 export function selectProjectSsh(input?: unknown, owner = 0) {
@@ -192,7 +267,8 @@ export async function checkProjectSsh(input: unknown, draft?: unknown): Promise<
   const target = projectSsh(input);
   if (!target) return 'invalid';
   try {
-    return await new ProjectConnection(target, draft).run(async (sftp): Promise<SshStatus> => {
+    const login = draft === undefined ? undefined : await loginCredentials(target, draft);
+    return await new ProjectConnection(target, login).run(async (sftp): Promise<SshStatus> => {
       const folder = await projectDirectoryPath(sftp, target.directory);
       try {
         const dir = await promisify(sftp.opendir.bind(sftp))(folder);
@@ -209,13 +285,13 @@ export async function checkProjectSsh(input: unknown, draft?: unknown): Promise<
 }
 
 export function withProjectSftp<T>(
-  target: SshTarget, run: (sftp: SFTPWrapper) => Promise<T>, signal?: AbortSignal,
+  target: ProjectSsh, run: (sftp: SFTPWrapper) => Promise<T>, signal?: AbortSignal,
 ): Promise<T> {
   const connection = findSelected(target) ?? new ProjectConnection(target);
   return connection.run(run, signal);
 }
 
-export function withProjectClient<T>(target: SshTarget, run: (client: Client) => Promise<T>) {
+export function withProjectClient<T>(target: ProjectSsh, run: (client: Client) => Promise<T>) {
   const connection = findSelected(target) ?? new ProjectConnection(target);
   return connection.use(run);
 }

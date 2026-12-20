@@ -6,7 +6,7 @@ import type { ProjectFiles, RemotePath } from '../../../shared/project-files';
 import { withProjectPath } from '../ssh/directory';
 import { readSnapshot, replaceSnapshot } from '../ssh/project-file';
 import { fileOperation, officeLimit, ProjectFileError, requireVersion } from './common';
-import { updateWordText } from './word-text';
+import { wordReadOnlyReason } from '../../../shared/word-document';
 import { readLocal, replaceLocal } from './local';
 
 export const preview: ProjectFiles['preview'] = async file => {
@@ -17,17 +17,24 @@ export const preview: ProjectFiles['preview'] = async file => {
   });
 };
 
+function requireEditableWord(bytes: Buffer) {
+  const reason = wordReadOnlyReason(bytes);
+  if (reason) throw new ProjectFileError(reason);
+}
+
 export const saveWord: ProjectFiles['saveWord'] = async (file, draft) => {
   const name = file?.kind === 'local' ? file.path : file?.kind === 'ssh' ? file.relative : '';
-  const { version, edits } = draft ?? {};
+  const { version, data } = draft ?? {};
   if (typeof name !== 'string' || !/\.docx$/i.test(name) || !/^[a-f0-9]{64}$/.test(version) ||
-      !Array.isArray(edits) || !edits.length || edits.length > 500 ||
-      edits.some(edit => !/^P[1-9]\d*\.[1-9]\d*$/.test(edit?.id) || typeof edit.text !== 'string')) {
+      !(data instanceof ArrayBuffer) || !data.byteLength || data.byteLength > officeLimit) {
     return { error: '文档或修改内容无效，未保存' };
   }
   function update(original: { version: string; bytes: Buffer; readOnly?: string }) {
     requireVersion(original, version);
-    return updateWordText(original.bytes, edits);
+    requireEditableWord(original.bytes);
+    const bytes = Buffer.from(data);
+    requireEditableWord(bytes);
+    return bytes;
   }
   const error = '保存失败，请检查文件是否被占用或没有写入权限';
   if (file.kind === 'ssh') return withProjectPath(file.target, file.relative, error, async (sftp, path) => {
@@ -82,6 +89,9 @@ export function officeCopies(choosePath: (name: string, extension: string) => Pr
       checkOffice(snapshot.bytes, extension);
       await writeFile(local, snapshot.bytes, { flag: 'wx', mode: 0o600 });
       const copy = { id: randomUUID(), path: local };
+      if (extension.toLowerCase() === '.docx' && wordReadOnlyReason(snapshot.bytes)) {
+        return { ...copy, readOnly: true };
+      }
       active = { ...copy, file, version: snapshot.version };
       return copy;
     });
@@ -97,6 +107,7 @@ export function officeCopies(choosePath: (name: string, extension: string) => Pr
         async (sftp, name) => {
           const original = await readSnapshot(sftp, name, officeLimit);
           requireVersion(original, version);
+          if (/\.docx$/i.test(name)) requireEditableWord(original.bytes);
           return replaceSnapshot(sftp, name, original, local.bytes, officeLimit);
         });
       if ('version' in result) copy.version = result.version;

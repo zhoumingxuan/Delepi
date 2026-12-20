@@ -63,7 +63,7 @@ export function AssistantSettingsTab({ effortOptions }: { effortOptions: { value
       <Typography.Title level={5} style={{ margin: 0 }}><SmartEditIcon /> 智能助手</Typography.Title>
     </Flex>
     <Typography.Paragraph type="secondary" style={{ margin: '0.3em 0 .8em' }}>
-      从项目中打开文件即可提问。所有项目共用此处配置的独立模型。
+      编辑器中的助手可答疑、检索和分析数据，无法直接修改文件。所有项目共用此处配置的独立模型。
     </Typography.Paragraph>
     <Form layout="vertical" disabled={busy} onFinish={() => save(form, key, mcp)}>
       <div className="assistant-fields">

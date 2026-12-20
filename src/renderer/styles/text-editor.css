@@ -4,16 +4,14 @@
 .text-editor[hidden] { display: none; }
 .text-editor[data-docked=true] { padding: 12px 16px; }
 .editor-heading { gap: 6px; padding-bottom: 4px; font-size: 16px; }
-.editor-heading .ant-btn { color: #526787; }
+.editor-heading .ant-btn-text:enabled { color: #526787; }
 .editor-heading strong, .editor-bar > span {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .editor-status { margin-left: auto; color: #147363; font-size: 12px; flex: none; }
 .editor-status[data-dirty=true] { color: #9a510d; }
 .editor-language { color: #536784; font-size: 12px; flex: none; margin-left: 5px; }
-.editor-heading .editor-save { margin: 0 5px 0 8px; border-radius: 7px; }
-.editor-heading .editor-save:enabled { color: #fff; }
-.editor-heading .editor-save:disabled { color: #768398; background: transparent; border-color: transparent; }
+.editor-heading .editor-save { margin-inline: .5em .3em; }
 .editor-bar { color: #536785; font-size: 13px; margin-block-end: .5em; gap: .3em; }
 .editor-bar .ant-btn { flex: none; }
 .editor-bar > span { margin-right: auto; }
@@ -58,27 +56,18 @@
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
   gap: .28em; padding: .38em .42em .38em .22em; font: 13px/1.4 system-ui, sans-serif;
 }
-.editor-find button {
-  display: inline-flex; align-items: center; justify-content: center; padding: 0; margin: 0;
-  min-width: var(--control); height: var(--control); border: none; border-radius: .35em;
-  color: inherit; background: transparent; font: inherit; white-space: nowrap; cursor: pointer;
+.editor-find .ant-btn {
+  flex: none; width: var(--control); height: var(--control); min-width: 0; padding: 0; font-size: inherit;
 }
-.editor-find button:disabled { opacity: .4; cursor: default; }
-.editor-find button:enabled:hover { background: #eaf0f8; }
-.editor-find button:focus-visible { outline: 2px solid #3475cd; outline-offset: -2px; }
-.editor-find button[aria-pressed=true] { background: #dceaff; color: #1454a7; }
-.editor-find .find-toggle { grid-row: 1; min-width: 1.35em; height: 100%; }
+.editor-find .ant-btn:not(:disabled):not([aria-pressed=true]) { color: inherit; }
+.editor-find .find-toggle { grid-row: 1; width: 1.35em; height: 100%; }
 .editor-find .find-toggle[aria-expanded=true] { grid-row: span 2; }
-.find-field, .find-actions { display: flex; align-items: center; min-width: 0; gap: .14em; }
-.find-field {
-  grid-column: 2; background: white; border: 1px solid #c9d4e4; border-radius: .45em;
-  padding: .14em .14em .14em .6em;
+.editor-find .find-field {
+  grid-column: 2; min-width: 0; height: calc(var(--control) + .5em); padding: 0 .16em 0 .6em; font: inherit;
 }
-.find-field:focus-within { border-color: #5183c8; box-shadow: 0 0 0 2px #3573cf16; }
-.find-field:has([aria-invalid=true]) { border-color: #bc481f; }
-.find-field input { border: 0; outline: 0; padding: 0; min-width: 0; height: var(--control); flex: 1; font: inherit; color: #182b47; }
-.find-field input::placeholder { color: #77869d; }
-.find-field button { font-family: Arial, sans-serif; font-weight: 500; }
+.editor-find .find-field .ant-input { min-width: 0; font: inherit; }
+.editor-find .ant-input-suffix { gap: .1em; margin-inline-start: .2em; }
+.find-actions { min-width: 0; gap: .14em; }
 .find-word { border-bottom: 1px solid currentColor; line-height: 1.1; }
 .find-actions output { flex: 1; text-align: center; color: #596c87; min-width: 6.7em; font-size: .93em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .find-actions output[data-empty=true] { color: #ae431b; }
@@ -87,11 +76,11 @@
 .editor-mount .cm-searchMatch.cm-searchMatch-selected { background: #ffc462; color: #342105; }
 @container (width < 29em) {
   .editor-find { gap: .18em; padding-inline: .18em .35em; }
-  .find-field, .find-actions { gap: 0; }
+  .editor-find .ant-input-suffix, .find-actions { gap: 0; }
   .find-actions output { min-width: 4.65em; padding-inline: .2em; }
 }
 @container (width < 21em) {
-  .find-field { padding-inline-start: .25em; }
+  .editor-find .find-field { padding-inline-start: .25em; }
   .find-actions output { font-size: .85em; min-width: 3.8em; }
 }
 .editor-mount .cm-tooltip.cm-tooltip-autocomplete {

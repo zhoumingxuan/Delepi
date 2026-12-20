@@ -64,7 +64,6 @@
     "better-sqlite3": "^12.11.1",
     "codemirror": "^6.0.2",
     "diff": "^8.0.4",
-    "docx-preview": "^0.4.1",
     "echarts": "^6.1.0",
     "fflate": "^0.8.4",
     "js-yaml": "^5.4.1",
@@ -84,6 +83,9 @@
   },
   "devDependencies": {
     "@ant-design/x": "^2.0.0",
+    "@docx-editor.dev/core": "2.46.0",
+    "@docx-editor.dev/i18n": "2.46.0",
+    "@docx-editor.dev/react": "2.46.0",
     "@electron/rebuild": "4.2.0",
     "@types/better-sqlite3": "^7.6.13",
     "@types/echarts": "^4.9.22",

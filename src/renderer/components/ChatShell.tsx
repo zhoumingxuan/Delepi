@@ -23,6 +23,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useProjectRoot } from '../hooks/useProjectRoot';
 import { App as AntApp } from 'antd';
+import { CloudServerOutlined, DisconnectOutlined, LoadingOutlined, ReloadOutlined } from '@ant-design/icons';
+import { WorkspaceStatus } from './DockLayout';
 import { ChatArea } from './ChatArea';
 import { ChatHeader, QuickOpen, type Panel } from './ChatHeader';
 import { useViewerBindings } from './FileViewer';
@@ -36,7 +38,7 @@ import { Sidebar, type SettingsTab } from './Sidebar';
 import { SenderBox, type DraftActions } from './SenderBox';
 import { useExecutionTarget } from '../hooks/useExecutionTarget';
 import { IPC_CHAT } from '@shared/ipc-channels';
-import { isAbsoluteDirectory, localTarget, type ExecutionTarget } from '@shared/project-ssh';
+import { isAbsoluteDirectory, localTarget, sshStatus, type ExecutionTarget, type ProjectSsh, type ProjectSshEvent } from '@shared/project-ssh';
 import { useChat } from '../hooks/useChat';
 import {
   useExecutorTaskRecords,
@@ -141,10 +143,6 @@ export function ChatShell() {
   }, [activeConversation]);
   const browsingRemote = browsing?.isLocal === false;
   const browsingSsh = browsingRemote ? browsing.ssh : undefined;
-  useLayoutEffect(() => {
-    window.electronAPI?.ssh?.selectProject?.(browsingSsh);
-    return () => window.electronAPI?.ssh?.selectProject?.();
-  }, [browsing?.id, browsingSsh]);
   useEffect(() => { window.electronAPI?.viewing?.(conversationId); }, [conversationId]);
   const historyRef = useRef(conversations);
   historyRef.current = conversations;
@@ -184,7 +182,8 @@ export function ChatShell() {
   const directory = directoryMode === 'auto'
     ? (browsingRemote && (!isAbsoluteDirectory(browsing.path) || target?.kind !== 'local') ? 'ssh' : 'local')
     : directoryMode;
-  const access = useProjectRoot(directory === 'ssh' ? browsingSsh : directory === 'local' ? browsing?.path : undefined);
+  const access = useProjectRoot(directory === 'ssh' ? browsingSsh : directory === 'local' ? browsing?.path : undefined,
+    browsingSsh ? browsing : undefined);
   const viewingTarget = project && project.id === filter && directory === target?.kind;
   const draftsRef = useRef(new Map<string, string>());
   const carryDraftTo = useRef<string | null>(null);
@@ -1035,6 +1034,26 @@ const { check } = useConfigReadiness();
       ) : null}
       </div>
       </TerminalWorkspace>
+      {browsingSsh && <ProjectConnectionStatus ssh={browsingSsh} connection={access.connection} />}
     </div>
   );
+}
+
+function ProjectConnectionStatus({ ssh, connection }: { ssh: ProjectSsh; connection?: ProjectSshEvent }) {
+  const host = ssh.host.includes(':') ? `[${ssh.host}]` : ssh.host;
+  const address = `${ssh.username}@${host}${ssh.port === 22 ? '' : `:${ssh.port}`}`;
+  const state = connection?.state ?? 'connecting';
+  const failed = state === 'retrying' || state === 'blocked';
+  const label = state === 'connected' ? '已连接' : state === 'retrying' ? '连接已断开，每 10 秒重试'
+    : state === 'blocked' ? sshStatus[connection?.reason ?? 'failed'] : connection ? '正在重新连接…' : '正在连接…';
+  return <WorkspaceStatus>
+    <footer className="project-connection" data-state={state} role="status" aria-label="项目 SSH 连接">
+      {failed ? <DisconnectOutlined /> : state === 'connecting' ? <LoadingOutlined /> : <CloudServerOutlined />}
+      <span className="connection-host" title={address}>SSH · {address}</span>
+      <span className="connection-state">{label}</span>
+      {failed && connection && <button type="button" onClick={() => window.electronAPI.ssh.selectProject(connection.projectId, true)}>
+        <ReloadOutlined />立即重连
+      </button>}
+    </footer>
+  </WorkspaceStatus>;
 }

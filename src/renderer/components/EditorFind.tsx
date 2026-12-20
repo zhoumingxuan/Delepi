@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Button, Flex, Input, type InputRef } from 'antd';
 import { ArrowDownOutlined, ArrowUpOutlined, CloseOutlined, RightOutlined, UnorderedListOutlined } from '@ant-design/icons';
 import type { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
@@ -44,8 +45,8 @@ export function useEditorFind() {
 }
 
 function FindBar({ view, state, dom, replace, toggle }: Panel & { replace: boolean; toggle: (show: boolean) => void }) {
-  const input = useRef<HTMLInputElement>(null);
-  const replacement = useRef<HTMLInputElement>(null);
+  const input = useRef<InputRef>(null);
+  const replacement = useRef<InputRef>(null);
   const query = getSearchQuery(state);
   const { search: value, caseSensitive, regexp, wholeWord, valid } = query;
   const { from, to } = state.selection.main;
@@ -64,8 +65,7 @@ function FindBar({ view, state, dom, replace, toggle }: Panel & { replace: boole
     (index < 0 ? '' : (index + 1) + ' / ') + (overflow ? '1000+' : matches.length);
   useLayoutEffect(() => {
     const field = replace ? replacement.current : input.current;
-    field?.focus();
-    field?.select();
+    field?.focus({ cursor: 'all' });
   }, [replace]);
 
   // 首屏长行的命中项可能落在浮窗下面。只在实际重叠时为查找栏留出空间。
@@ -115,45 +115,43 @@ function FindBar({ view, state, dom, replace, toggle }: Panel & { replace: boole
     if (e.nativeEvent.isComposing) return;
     const mod = e.metaKey || e.ctrlKey;
     if (e.key === 'Escape') closeSearchPanel(view);
-    else if (mod && e.key.toLowerCase() === 'f') { input.current?.focus(); input.current?.select(); }
+    else if (mod && e.key.toLowerCase() === 'f') input.current?.focus({ cursor: 'all' });
     else if (e.key === 'F3' || (mod && e.key.toLowerCase() === 'g')) navigate(e.shiftKey);
-    else if (e.key === 'Enter' && e.target === input.current) navigate(e.shiftKey);
-    else if (e.key === 'Enter' && e.target === replacement.current) (mod ? replaceAll : replaceNext)(view);
+    else if (e.key === 'Enter' && e.target === input.current?.input) navigate(e.shiftKey);
+    else if (e.key === 'Enter' && e.target === replacement.current?.input) (mod ? replaceAll : replaceNext)(view);
     else return;
     e.preventDefault();
     e.stopPropagation();
   }}>
-    {!state.readOnly && <button className="find-toggle" title={replace ? '收起替换' : '展开替换'}
-      aria-expanded={replace} aria-label={replace ? '收起替换' : '展开替换'} onClick={() => toggle(!replace)}>
-      <RightOutlined rotate={replace ? 90 : 0} />
-    </button>}
-    <div className="find-field">
-      <input ref={input} main-field="true" placeholder="查找" aria-label="查找" spellCheck={false}
-        value={value} aria-invalid={!!value && !valid} onChange={e => change({ search: e.target.value })} />
-      {options.map(([key, title, icon]) => <button key={key} title={title} aria-label={title} aria-pressed={query[key]}
-        onClick={() => { change({ [key]: !query[key] }); input.current?.focus(); }}>{icon}</button>)}
-    </div>
-    <div className="find-actions">
-      <output data-empty={empty}>{status}</output>
-      <button title="上一个匹配 (Shift+Enter)" aria-label="上一个匹配" disabled={empty} onClick={() => navigate(true)}><ArrowUpOutlined /></button>
-      <button title="下一个匹配 (Enter)" aria-label="下一个匹配" disabled={empty} onClick={() => navigate(false)}><ArrowDownOutlined /></button>
-      <button title={overflow ? '最多可选中 1000 处匹配' : '选中所有匹配'} aria-label="选中所有匹配" disabled={empty || overflow}
-        onClick={() => { if (selectMatches(view)) view.focus(); }}><UnorderedListOutlined /></button>
-      <button title="关闭查找 (Esc)" aria-label="关闭查找" onClick={() => closeSearchPanel(view)}><CloseOutlined /></button>
-    </div>
+    {!state.readOnly && <Button type="text" size="small" className="find-toggle" title={replace ? '收起替换' : '展开替换'}
+      aria-expanded={replace} aria-label={replace ? '收起替换' : '展开替换'} onClick={() => toggle(!replace)}
+      icon={<RightOutlined rotate={replace ? 90 : 0} />} />}
+    <Input ref={input} className="find-field" main-field="true" placeholder="查找" aria-label="查找" spellCheck={false}
+      value={value} aria-invalid={!!value && !valid} status={value && !valid ? 'error' : undefined}
+      onChange={e => change({ search: e.target.value })}
+      suffix={options.map(([key, title, icon]) => <Button key={key} size="small" title={title} aria-label={title}
+        aria-pressed={query[key]} color={query[key] ? 'primary' : 'default'} variant={query[key] ? 'filled' : 'text'}
+        onClick={() => { change({ [key]: !query[key] }); input.current?.focus(); }}>{icon}</Button>)} />
+    <Flex className="find-actions" align="center">
+      <output aria-live="polite" data-empty={empty}>{status}</output>
+      <Button type="text" size="small" title="上一个匹配 (Shift+Enter)" aria-label="上一个匹配" disabled={empty}
+        onClick={() => navigate(true)} icon={<ArrowUpOutlined />} />
+      <Button type="text" size="small" title="下一个匹配 (Enter)" aria-label="下一个匹配" disabled={empty}
+        onClick={() => navigate(false)} icon={<ArrowDownOutlined />} />
+      <Button type="text" size="small" title={overflow ? '最多可选中 1000 处匹配' : '选中所有匹配'} aria-label="选中所有匹配"
+        disabled={empty || overflow} icon={<UnorderedListOutlined />} onClick={() => { if (selectMatches(view)) view.focus(); }} />
+      <Button type="text" size="small" title="关闭查找 (Esc)" aria-label="关闭查找" onClick={() => closeSearchPanel(view)}
+        icon={<CloseOutlined />} />
+    </Flex>
     {replace && !state.readOnly && <>
-      <div className="find-field">
-        <input ref={replacement} placeholder="替换为" aria-label="替换为" spellCheck={false} value={query.replace}
-          onChange={e => change({ replace: e.target.value })} />
-      </div>
-      <div className="find-actions find-replace">
-        <button disabled={empty} onClick={() => replaceNext(view)} title="替换 (Enter)" aria-label="替换">
-          <ReplaceIcon />
-        </button>
-        <button disabled={empty} onClick={() => replaceAll(view)} title="全部替换" aria-label="全部替换">
-          <ReplaceIcon all />
-        </button>
-      </div>
+      <Input className="find-field" ref={replacement} placeholder="替换为" aria-label="替换为" spellCheck={false}
+        value={query.replace} onChange={e => change({ replace: e.target.value })} />
+      <Flex className="find-actions find-replace" align="center">
+        <Button type="text" size="small" disabled={empty} onClick={() => replaceNext(view)}
+          title="替换 (Enter)" aria-label="替换" icon={<ReplaceIcon />} />
+        <Button type="text" size="small" disabled={empty} onClick={() => replaceAll(view)}
+          title="全部替换" aria-label="全部替换" icon={<ReplaceIcon all />} />
+      </Flex>
     </>}
   </div>;
 }

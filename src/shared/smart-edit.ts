@@ -20,17 +20,24 @@ export type EditSource = {
   selection?: boolean;
 };
 export type EditorProject = ExecutionTarget & { projectId: string; conversationId?: string };
+export type OpenEditorFile = { path: string; visible: boolean };
 export type EditorRect = { panel?: string; x: number; y: number; width: number; height: number };
 export type EditRequest =
   | { action: 'settings' }
   | { action: 'configure'; settings: EditSettings; apiKey?: string; mcpConfig?: string }
   | { action: 'mcpConfig' }
   | { action: 'testMcp'; mcpConfig: string }
-  | { action: 'ask'; id: string; requestId: string; project: EditorProject; source: EditSource; question: string; rect?: EditorRect }
-  | { action: 'stop' | 'close'; id: string };
+  | { action: 'open'; id: string; project: EditorProject }
+  | { action: 'ask'; id: string; requestId: string; project: EditorProject; source: EditSource; files: OpenEditorFile[]; question: string; rect?: EditorRect }
+  | { action: 'answer'; id: string; requestId: string; questionId: string; answer: string }
+  | { action: 'stop' | 'newConversation' | 'close'; id: string };
 
 export type EditResponse = { mcpConfig: string } | { mcpTools: string[] } | { error: string } | { settings: EditSettings } | { done: true };
+export type AssistantQuestion = { questionId: string; question: string; options: string[] };
+export type CompressionStatus = 'in-progress' | 'completed' | 'failed';
 export type AssistantUpdate =
+  | { type: 'compression'; status: CompressionStatus }
+  | ({ type: 'question' } & AssistantQuestion)
   | { type: 'content' | 'reasoning'; delta: string }
   | { type: 'retry' }
   | { type: 'turn'; content: string; thinking?: string; calls: { id: string; name: string; arguments: string }[] }

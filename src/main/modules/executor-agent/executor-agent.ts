@@ -34,8 +34,8 @@ import type { AppSettings } from '@shared/types/config';
 import {
   executeToolCall,
   getExecutorOpenAITools,
-  getDefaultEnabledExecutorToolNames,
 } from '../../tools/executor-registry';
+import { RunShellWithSsh } from '../../tools/run-shell-with-ssh';
 import {
   buildToolResult,
   stringifyToolResult,
@@ -877,6 +877,7 @@ export async function runDelegatedTask(
   });
 
   let taskAdapter: ProtocolAdapter | undefined;
+  let sshShell: RunShellWithSsh | undefined;
   // API 报错保留现场：runDelegatedTask 主体整体包裹 try/catch——
   //   任何 throw 路径（含 executor streamChat 抛出的 ModelApiAbortError）先经
   //   saveExecutionLogOnError 复用唯一写盘点生成 executor_messages.json 快照，并把绝对
@@ -916,8 +917,10 @@ export async function runDelegatedTask(
   );
 
   // 构建工具上下文
+  if (options.toolContext?.executionTarget?.kind === 'ssh') sshShell = new RunShellWithSsh();
   const toolContext: Partial<ToolRuntimeContext> = {
     ...options.toolContext,
+    sshShell,
     conversationId: options.conversationId,
     signal: options.signal,
     jobList,
@@ -934,12 +937,8 @@ export async function runDelegatedTask(
   // executor-registry.executeToolCall）。
   // visionEnabled 改读本次 run 快照（原直读 configManager 全局，运行中他处切方案会实时改变工具集）
   const { executionTarget } = toolContext;
-  const delegatedExecutorTools = getExecutorOpenAITools(
-    options.runtimeSettingsSnapshot.visionEnabled
-      ? undefined
-      : getDefaultEnabledExecutorToolNames(hasMcp).filter((name) => name !== 'inspect_media'),
-    executionTarget, hasMcp,
-  );
+  const delegatedExecutorTools = getExecutorOpenAITools(undefined, executionTarget, hasMcp)
+    .filter(tool => options.runtimeSettingsSnapshot.visionEnabled || tool.function.name !== 'inspect_media');
 
 // 构建消息
   const plainExecutorPrompt = buildExecutorPlainTextPrompt({
@@ -1293,6 +1292,7 @@ export async function runDelegatedTask(
     }
     throw error;
   } finally {
+    sshShell?.destroy();
     // 失败、取消和正常交付均释放本任务的原始响应缓存。
     taskAdapter?.close();
 // 任务级进程台账收网：任务收敛统一清理「running 且非挂起」的存活进程；收网自身永不抛错

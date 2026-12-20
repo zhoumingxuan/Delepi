@@ -50,6 +50,7 @@ export const ROLE_DIR_NAME_MAX_LENGTH = 64;
 export const EXECUTOR_TOOL_PROGRESS_NAMES: Record<string, string> = {
   inspect_media: '视觉识别',
   mcp: 'MCP 工具查询和调用',
+  run_shell_with_project: '远端命令执行',
   run_with_python: 'Python 脚本执行',
   read_file: '文件读取',
   run_shell: '命令行执行',

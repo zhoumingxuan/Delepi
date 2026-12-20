@@ -10,7 +10,7 @@ import type {
   ExecutorContextCompressionBlock,
   ExecutorContextCompressionFacts,
 } from './executor-context-compressor';
-import { countStringChars } from '../main-agent/context-compression';
+import { countStringChars } from '../llm/message-size';
 import type { ModelConfig } from '../llm/openai-client';
 
 export { buildExecutorContextCompressionInstruction };

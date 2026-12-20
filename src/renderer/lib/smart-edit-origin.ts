@@ -1,17 +1,26 @@
 import { createContext } from 'react';
 import { IPC_PROJECT_FILES } from '@shared/ipc-channels';
-import type { AssistantEvent, AssistantUpdate, EditorProject, EditorRect, EditSource } from '@shared/smart-edit';
+import type { AssistantEvent, AssistantQuestion, AssistantUpdate, CompressionStatus, EditorProject, EditorRect, EditSource, OpenEditorFile } from '@shared/smart-edit';
 import type { ChatMessage } from '../hooks/useChat';
 
 export type AssistantRow = {
   question?: string; file?: string; final?: boolean; thinking?: string; content?: string; tools?: ChatMessage[]; error?: string;
+  compression?: CompressionStatus;
+  confirmation?: { question: string; answer: string };
 };
-type State = { input: string; rows: AssistantRow[]; busy: boolean; expanded: boolean };
+export type PendingQuestion = AssistantQuestion & {
+  sourcePath: string;
+  choice?: number | 'custom'; customAnswer: string; submitted?: string; error?: string;
+};
+export function selectedAnswer({ choice, customAnswer, options }: PendingQuestion) {
+  return choice === 'custom' ? customAnswer : choice === undefined ? '' : options[choice];
+}
+type State = { input: string; rows: AssistantRow[]; busy: boolean; expanded: boolean; height?: number; pending?: PendingQuestion };
 export type AssistantSession = ReturnType<typeof createAssistantSession>;
 // null 为后台标签，undefined 为未从项目打开的文件。
 export const AssistantContext = createContext<AssistantSession | null | undefined>(null);
 
-export function createAssistantSession(project: EditorProject) {
+export function createAssistantSession(project: EditorProject, openFiles: (id: string) => OpenEditorFile[]) {
   const id = crypto.randomUUID();
   const listeners = new Set<() => void>();
   let state: State = { input: '', rows: [], busy: false, expanded: false };
@@ -20,6 +29,7 @@ export function createAssistantSession(project: EditorProject) {
   let unsubscribe: (() => void) | undefined;
   let stopped = false;
   const request = window.electronAPI.projectFiles.smartEdit;
+  void request({ action: 'open', id, project });
   function flush() {
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
@@ -30,17 +40,36 @@ export function createAssistantSession(project: EditorProject) {
     if (!stream) flush();
     else if (!frame) frame = requestAnimationFrame(flush);
   }
-  function receive(event: AssistantUpdate) {
+  function receive(event: AssistantUpdate, sourcePath: string) {
+    if (event.type === 'question') {
+      update({ pending: { ...event, sourcePath, customAnswer: '' } });
+      return;
+    }
     const rows = state.rows.slice();
     const last = rows.at(-1)!;
+    if (event.type === 'compression') {
+      const row = { compression: event.status };
+      if (last.tools || last.content || last.thinking) rows.push(row);
+      else rows[rows.length - 1] = row;
+      update({ rows });
+      return;
+    }
     if (event.type === 'result') {
       const status = event.success ? 'success' : 'error';
-      rows[rows.length - 1] = { tools: last.tools?.map(item => item.toolCall?.callId !== event.id ? item : {
+      const current: AssistantRow = { ...last, tools: last.tools?.map(item => item.toolCall?.callId !== event.id ? item : {
         ...item, status, content: event.result,
         toolCall: { ...item.toolCall, result: event.result, status, finishedAt: new Date().toISOString() },
       }) };
+      rows[rows.length - 1] = current;
+      const { pending } = state;
+      if (event.success && pending?.submitted && last.tools?.some(item =>
+        item.toolCall?.callId === event.id && item.toolCall.name === 'ask_user')) {
+        current.confirmation = { question: pending.question, answer: pending.submitted };
+        update({ rows, pending: undefined });
+        return;
+      }
     } else {
-      if (last.tools) rows.push({});
+      if (last.tools || last.compression) rows.push({});
       const index = rows.length - 1;
       const row = rows[index];
       if (event.type === 'turn') {
@@ -61,19 +90,58 @@ export function createAssistantSession(project: EditorProject) {
     if (state.expanded) update({ rows }, true);
     else state = { ...state, rows };
   }
-  function close() {
+  function unsubscribeAnswer() {
     unsubscribe?.();
     unsubscribe = undefined;
     active = '';
-    if (state.rows.length) void request({ action: 'close', id });
-    update({ input: '', busy: false, rows: [] });
   }
   const session = {
-    project, close,
+    id,
+    project,
+    close() {
+      unsubscribeAnswer();
+      if (frame) cancelAnimationFrame(frame);
+      listeners.clear();
+      void request({ action: 'close', id });
+    },
+    newConversation() {
+      unsubscribeAnswer();
+      void request({ action: 'newConversation', id });
+      update({ input: '', busy: false, rows: [], pending: undefined });
+    },
     setInput: (input: string) => update({ input }),
+    // 分屏优先在发起提问的文件旁作答。切走该标签时，仅在本窗口的一个可见编辑区继续。
+    showsQuestion(path: string) {
+      const source = state.pending?.sourcePath;
+      if (!source || path === source) return true;
+      const visible = openFiles(id).filter(file => file.visible);
+      return !visible.some(file => file.path === source) && visible[0]?.path === path;
+    },
+    choose(choice: number | 'custom', customAnswer?: string) {
+      const { pending } = state;
+      if (!pending || stopped || pending.submitted) return;
+      update({ pending: { ...pending, choice, customAnswer: customAnswer ?? pending.customAnswer, error: undefined } });
+    },
+    async answer(questionId: string) {
+      const { pending } = state;
+      if (!active || stopped || !pending || pending.questionId !== questionId || pending.submitted) return;
+      const answer = selectedAnswer(pending);
+      if (!answer.trim()) return;
+      update({ pending: { ...pending, submitted: answer, error: undefined } });
+      let error: string;
+      try {
+        const response = await request({ action: 'answer', id, requestId: active, questionId, answer });
+        if (!('error' in response)) return;
+        error = response.error;
+      } catch { error = '提交失败，请重试。'; }
+      if (state.pending?.questionId === questionId && !stopped) update({ pending: { ...pending, error } });
+    },
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     snapshot: () => state,
     expand: (expanded: boolean) => update({ expanded }),
+    resize: (height?: number) => {
+      if (state.height !== height) update({ height }, true);
+    },
     stop() {
       if (!active || stopped) return;
       stopped = true;
@@ -86,11 +154,11 @@ export function createAssistantSession(project: EditorProject) {
       update({ input: '', rows: [...state.rows, { question, file: source.name }, {}], busy: true });
       unsubscribe = window.electronAPI.on(IPC_PROJECT_FILES.ASSISTANT_EVENT, payload => {
         const event = payload as AssistantEvent;
-        if (!stopped && event.requestId === requestId) receive(event.update);
+        if (!stopped && event.requestId === requestId) receive(event.update, source.path);
       });
       let error = '';
       try {
-        const response = await request({ action: 'ask', id, requestId, project, source, question, rect });
+        const response = await request({ action: 'ask', id, requestId, project, source, files: openFiles(id), question, rect });
         if ('error' in response) error = response.error;
       } catch { error = '无法连接智能助手，请重试。'; }
       if (requestId !== active) return;
@@ -100,12 +168,13 @@ export function createAssistantSession(project: EditorProject) {
       const rows = state.rows.slice();
       if (error || stopped) {
         const last = rows.at(-1)!;
-        if (last.tools) rows[rows.length - 1] = { tools: last.tools.map(item =>
+        if (last.compression === 'in-progress') rows.pop();
+        if (last.tools) rows[rows.length - 1] = { ...last, tools: last.tools.map(item =>
           item.status === 'loading' && item.toolCall ? { ...item, status: 'abort',
             toolCall: { ...item.toolCall, status: 'error', finishedAt: new Date().toISOString() } } : item) };
         rows.push({ error: stopped ? '已停止回答' : error });
       }
-      update({ busy: false, rows });
+      update({ busy: false, rows, pending: undefined });
     },
   };
   return session;
