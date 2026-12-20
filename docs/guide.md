@@ -228,9 +228,11 @@ python test/verify-workspace.py
 
 #### 更新归档失败后如何重试
 
-同一版本的归档禁止覆盖。若全量包已生成，请保留构建目录。解决报错后，按渠道运行 `npm run pack:update -- internet` 或 `npm run pack:update -- intranet`，只重试更新归档，复用已有的全量包。
+同一版本可以重复执行发布命令。源码、依赖、渠道配置和资源未变且文件校验通过时，直接复用全量包。只改补丁脚本时重新生成更新归档。已经对外发布的版本有变更时，请递增版本号。
 
-- **Windows** 沿用独立的应用补丁和 Python、Git 组件。保留 `artifacts/.build/`、`artifacts/components/` 和历史版本的文件清单。生成 EXE 补丁还需要构建机上的 `scripts/windows/update.nsi` 和签名证书。
+如果只需从已有全量包重做更新归档，请运行 `npm run pack:update -- internet` 或 `npm run pack:update -- intranet`。该命令使用归档中的应用，不编译工作区的新代码。源码或依赖已修改时，请运行上表的发布命令。
+
+- **Windows** 沿用独立的应用补丁和 Python、Git 组件。保留 `artifacts/full/`、`artifacts/.build/` 下的签名文件树和同名 JSON、`artifacts/components/` 及历史版本的文件清单。补丁入口 `scripts/windows/update.nsi` 随仓库提供，构建机需有签名证书。
 - **macOS 和 Linux** 分别生成 DMG 和 AppImage。请保留上一版更新归档内的 `release.json` 和 `setup.blockmap`。生成差分时只比较同渠道、同系统、同架构的版本。首次发布、差分没有缩小体积或客户端没有可用的旧文件时使用完整包。Mac 保留自动更新下载的当前版本 DMG，Linux 直接使用正在运行的 AppImage。差分还原后校验完整文件。
 - **异地生成差分** 可将 `artifacts/full/<渠道>/<平台-架构>/<版本>/` 和上一版的清单、索引按原目录结构带到另一台已安装项目依赖的机器。例如，处理 Apple 芯片版归档可运行 `npm run pack:update -- internet --platform=mac --arch=arm64`。这一步无需 Mac 签名环境。完整安装包仍在 Mac 上构建。
 

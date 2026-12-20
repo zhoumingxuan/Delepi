@@ -71,8 +71,8 @@ async function main(args) {
   const adapter = target.platform === 'win10'
     ? require('./package-windows.cjs') : require('./package-native.cjs').createRelease(target);
   for (const channel of target.channels) {
-    if (target.mode !== 'update') adapter.makeFull(channel, name => buildLocal(target, name));
-    if (target.mode !== 'full') await adapter.makeUpdate(channel, target.refresh);
+    const full = target.mode === 'update' ? undefined : adapter.makeFull(channel, name => buildLocal(target, name));
+    if (target.mode !== 'full') await adapter.makeUpdate(channel, target.refresh, full);
   }
 }
 

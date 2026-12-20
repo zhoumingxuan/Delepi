@@ -4,7 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { gunzipSync } = require('node:zlib');
-const { describe, digest } = require('./package-files.cjs');
+const { describe, digest, fullInputs, readCache, matches, replaceArtifacts, validUpdate } = require('./package-files.cjs');
 const { join } = path;
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 
@@ -45,12 +45,7 @@ function ranges(base, next) {
   return result;
 }
 
-async function makeDelta(parent, stage, info) {
-  const { buildBlockMap } = require('app-builder-lib/out/targets/blockmap/blockmap');
-  const source = join(stage, info.setup.fileName);
-  const index = join(stage, 'setup.blockmap');
-  await buildBlockMap(source, 'gzip', index);
-  info.blockMapSha256 = digest(index);
+function baseline(parent, info) {
   const previous = fs.readdirSync(parent).filter(v => /^\d+\.\d+\.\d+$/.test(v) &&
     v.localeCompare(info.version, 'en', { numeric: true }) < 0 && fs.existsSync(join(parent, v, 'release.json')))
     .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))[0];
@@ -59,6 +54,17 @@ async function makeDelta(parent, stage, info) {
   const oldMap = join(parent, previous, 'setup.blockmap');
   if (old.channel !== info.channel || old.platform !== info.platform || old.arch !== info.arch ||
       old.version !== previous || digest(oldMap) !== old.blockMapSha256) throw Error('上一版的发行信息或分块索引不匹配');
+  return { old, oldMap, previous };
+}
+
+async function makeDelta(stage, info, base) {
+  const { buildBlockMap } = require('app-builder-lib/out/targets/blockmap/blockmap');
+  const source = join(stage, info.setup.fileName);
+  const index = join(stage, 'setup.blockmap');
+  await buildBlockMap(source, 'gzip', index);
+  info.blockMapSha256 = digest(index);
+  if (!base) return null;
+  const { old, oldMap, previous } = base;
   const plan = ranges(blocks(oldMap, old.setup.size), blocks(index, info.setup.size));
   const header = Buffer.from(JSON.stringify(plan));
   const changed = plan.reduce((bytes, [start, count]) => start === -1 ? bytes + count : bytes, 0);
@@ -100,14 +106,23 @@ function createRelease({ platform, arch }, root = path.resolve(__dirname, '..'),
 
   function makeFull(channel, build) {
     const dir = full(channel);
-    if (fs.existsSync(dir)) throw Error('同版本全量产物已存在，禁止覆盖 ' + dir);
+    const cached = readCache(join(dir, 'build.json'));
+    if (cached?.version === version && cached.setup?.fileName === name &&
+        cached.inputs === fullInputs(root, platform, arch, channel) && matches(join(dir, name), cached.setup)) {
+      console.log('构建输入未变，复用完整安装包', join(dir, name));
+      return;
+    }
     build(channel);
     const output = join(root, 'release-' + platform);
     const setup = describe(output, name);
     fs.mkdirSync(path.dirname(dir), { recursive: true });
-    fs.mkdirSync(dir);
-    archiveFile(join(output, name), join(dir, name));
-    fs.writeFileSync(join(dir, 'build.json'), JSON.stringify({ platform, arch, channel, version, setup }));
+    const stage = fs.mkdtempSync(join(path.dirname(dir), '.full-'));
+    try {
+      archiveFile(join(output, name), join(stage, name));
+      const inputs = fullInputs(root, platform, arch, channel);
+      fs.writeFileSync(join(stage, 'build.json'), JSON.stringify({ platform, arch, channel, version, setup, inputs }));
+      replaceArtifacts([[stage, dir]]);
+    } finally { fs.rmSync(stage, { recursive: true, force: true }); }
     console.log('完整安装包已就绪', join(dir, name));
   }
 
@@ -125,15 +140,24 @@ function createRelease({ platform, arch }, root = path.resolve(__dirname, '..'),
         setup.sha256 !== digest(join(dir, name))) throw Error('平台、架构、渠道或安装包校验失败');
     const parent = join(archive, channel, target);
     const dest = join(parent, version);
-    if (fs.existsSync(dest)) throw Error('升级归档已存在 ' + dest);
     fs.mkdirSync(parent, { recursive: true });
+    const info = { schemaVersion: 2, platform, arch, channel, version, id: setup.sha256, setup };
+    const base = baseline(parent, info);
+    const inputs = JSON.stringify([setup.sha256, base?.previous, base?.old.setup.sha256,
+      base?.old.blockMapSha256, digest(__filename)]);
+    const index = join(dest, 'setup.blockmap');
+    if (validUpdate(dest, built.update, inputs) && fs.existsSync(index) && digest(index) === built.update.index) {
+      console.log('升级归档校验通过，复用', dest);
+      return;
+    }
     const stage = fs.mkdtempSync(join(parent, '.build-'));
     try {
       archiveFile(join(dir, name), join(stage, name));
-      const info = { schemaVersion: 2, platform, arch, channel, version, id: setup.sha256, setup };
-      info.update = await makeDelta(parent, stage, info);
+      info.update = await makeDelta(stage, info, base);
       fs.writeFileSync(join(stage, 'release.json'), JSON.stringify(info));
-      fs.renameSync(stage, dest);
+      built.update = { inputs, manifest: digest(join(stage, 'release.json')), index: info.blockMapSha256 };
+      replaceArtifacts([[stage, dest]]);
+      fs.writeFileSync(receipt, JSON.stringify(built));
       console.log('更新归档已就绪', dest, info.update ? '差分字节数 ' + info.update.size : '无可用差分，使用完整安装包');
     } finally {
       if (fs.existsSync(stage)) fs.rmSync(stage, { recursive: true, force: true });

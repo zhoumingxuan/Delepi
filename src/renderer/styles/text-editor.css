@@ -1,20 +1,8 @@
-.editor-heading, .editor-bar { display: flex; align-items: center; gap: 8px; }
-.text-editor { display: flex; flex-direction: column; box-sizing: border-box; background: #fff; color: #192d48;
-  padding: 16px 24px; flex: 1; min-width: 0; height: 100%; }
-.text-editor[hidden] { display: none; }
-.text-editor[data-docked=true] { padding: 12px 16px; }
-.editor-heading { gap: 6px; padding-bottom: 4px; font-size: 16px; }
-.editor-heading .ant-btn-text:enabled { color: #526787; }
-.editor-heading strong, .editor-bar > span {
-  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.editor-status { margin-left: auto; color: #147363; font-size: 12px; flex: none; }
-.editor-status[data-dirty=true] { color: #9a510d; }
 .editor-language { color: #536784; font-size: 12px; flex: none; margin-left: 5px; }
 .editor-heading .editor-save { margin-inline: .5em .3em; }
-.editor-bar { color: #536785; font-size: 13px; margin-block-end: .5em; gap: .3em; }
+.editor-bar { display: flex; align-items: center; color: #536785; font-size: 13px; margin-block-end: .5em; gap: .3em; }
 .editor-bar .ant-btn { flex: none; }
-.editor-bar > span { margin-right: auto; }
+.editor-bar > span { margin-right: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .editor-bar .ant-btn { color: inherit; }
 .editor-bar .ant-btn:disabled { opacity: .45; }
 .editor-body { position: relative; min-height: 0; flex: 1; overflow: hidden; }
