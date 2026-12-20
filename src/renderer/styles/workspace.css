@@ -368,7 +368,10 @@
 .office-copy > span { margin-right: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-preview .word-find { justify-content: flex-end; gap: 6px; padding: 8px 0; color: #61718a; border-bottom: 1px solid #edf0f5; }
 .word-find small { margin-right: auto; font-size: 12px; }
-.word-find .ant-input-affix-wrapper { width: min(220px, 36%); }
+.word-search { display: flex; align-items: center; flex: 1 1 15em; justify-content: flex-end; gap: .15em; min-width: 0; }
+.word-search .ant-input-affix-wrapper { flex: 1; min-width: 0; max-width: 17em; border-radius: .4em; }
+.word-search output { padding-inline: .5em; white-space: nowrap; font-size: .92em; font-variant-numeric: tabular-nums; }
+.word-search output[data-empty=true] { color: #ae431b; }
 .file-preview article :is(p, td) { white-space: pre-wrap; }
 .file-preview article mark { background: #fff1bb; color: inherit; scroll-margin: 64px 0; }
 .file-preview article mark.active-hit { background: #ffd285; box-shadow: 0 0 0 2px #ffd285; border-radius: 2px; }

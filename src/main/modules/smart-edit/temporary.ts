@@ -13,7 +13,7 @@ async function remove(dir: string) {
 }
 
 // Skip live processes, links, unmarked directories and anything outside our private namespace.
-export async function cleanAbandonedDrafts(base = root) {
+export async function cleanAbandonedScratch(base = root) {
   if (!(await lstat(base).catch(() => undefined))?.isDirectory()) return;
   for (const entry of await readdir(base, { withFileTypes: true })) {
     const match = /^([1-9]\d*)-([a-f0-9-]{36})$/.exec(entry.name);
@@ -29,7 +29,7 @@ export async function cleanAbandonedDrafts(base = root) {
 
 export async function withScratch<T>(run: (dir: string) => Promise<T>): Promise<T> {
   await mkdir(root, { recursive: true, mode: 0o700 });
-  if (!(await lstat(root)).isDirectory()) throw Error('智能编辑临时目录无效');
+  if (!(await lstat(root)).isDirectory()) throw Error('智能助手临时目录无效');
   const id = process.pid + '-' + randomUUID();
   const dir = path.join(root, id);
   await mkdir(dir, { mode: 0o700 });
@@ -44,12 +44,4 @@ export async function withScratch<T>(run: (dir: string) => Promise<T>): Promise<
       retry.unref();
     }
   }
-}
-
-export function withDraftFile<T>(lines: string[], run: (file: string, dir: string) => Promise<T>) {
-  return withScratch(async dir => {
-    const file = path.join(dir, 'draft.txt');
-    await writeFile(file, lines.join('\n'), { mode: 0o600, flag: 'wx' });
-    return run(file, dir);
-  });
 }

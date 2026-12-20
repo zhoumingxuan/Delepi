@@ -103,11 +103,22 @@ export interface SendAttachment {
 
 export interface ConversationListItem {
   id: string;
+  projectId: string | null;
+  projectName: string | null;
   title: string;
   isRunning: boolean;
   createdAt: string;
   updatedAt: string;
 }
+
+function readHistory(filter: string) {
+  return window.electronAPI.conversations.list(filter === 'none' ? null : filter || undefined);
+}
+
+function inHistory(item: ConversationListItem, filter: string) {
+  return !filter || (item.projectId ?? 'none') === filter;
+}
+
 
 /** 新建对话前置检查结果（conv:create-precheck）：全局变量为空时需用户选择方案 */
 export interface NewConversationCreatePrecheck {
@@ -122,7 +133,6 @@ export interface NewConversationCreatePrecheck {
  * electron.d.ts 类型墙未同步声明，沿用既有局部断言方式对接（同 ConfigDrawer/Sidebar）。
  */
 type ConversationsCreateExt = typeof window.electronAPI.conversations & {
-  create: (params?: { modelProfileId?: string }) => Promise<ConversationListItem>;
   createPrecheck: () => Promise<NewConversationCreatePrecheck>;
 };
 
@@ -143,6 +153,7 @@ export interface UseChatMessageApi {
  */
 export interface UseChatOptions {
   messageApi?: UseChatMessageApi;
+  projectsReady?: boolean;
 }
 
 // ============================================================
@@ -455,6 +466,11 @@ export function useChat(options?: UseChatOptions) {
   const creatingConversationRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [conversations, setConversations] = useState<ConversationListItem[]>([]);
+  const [filter, setFilter] = useState('');
+  const historyScope = useRef('');
+  const historyRequest = useRef(0);
+  const switchingHistory = useRef(false);
+  const projectsReady = options?.projectsReady ?? true;
   const [historyReady, setHistoryReady] = useState(false);
   // 空项目之间切换时 conversationId 不变，仍须区分发起创建和恢复的页面。
   const navigationRef = useRef(0);
@@ -714,18 +730,26 @@ const scheduleProjection = useCallback(() => {
     conversationIdRef.current = conversationId;
   }, [conversationId]);
 
-  // 加载对话列表
-  const loadConversations = useCallback(async () => {
+  // 只在查询成功后一起切换项目与列表。晚到的旧查询不能替换新列表。
+  const selectHistory = useCallback(async (scope: string) => {
+    const request = ++historyRequest.current;
+    switchingHistory.current = true;
     try {
-      if (window.electronAPI) {
-        const list = await window.electronAPI.conversations.list();
-        setConversations(list);
-        return list;
-      }
-    } catch (err) {
-      console.error('[useChat] 加载对话列表失败:', err);
+      const rows = await readHistory(scope);
+      if (request !== historyRequest.current) return;
+      historyScope.current = scope;
+      conversationsRef.current = rows;
+      setFilter(scope);
+      setConversations(rows);
+      return rows;
+    } catch {
+      if (request === historyRequest.current) messageApiRef.current?.error('无法读取对话列表，请重试');
+    } finally {
+      if (request === historyRequest.current) switchingHistory.current = false;
     }
   }, []);
+
+  const loadConversations = useCallback(() => selectHistory(historyScope.current), [selectHistory]);
 
   // 创建对话
   // 一个对话一个 is_running 标志位：
@@ -740,19 +764,23 @@ const scheduleProjection = useCallback(() => {
   const createConversation = useCallback(async (
     profileId?: string,
     onCreated?: (id: string, stillHere: () => boolean) => Promise<boolean>,
+    projectId?: string,
   ) => {
     if (creatingConversationRef.current) return null; // 在途去重（同步 ref，拦 await 前的连击）
     creatingConversationRef.current = true;
 // await 前同步捕获"发起创建时的基准位置"（发起那一刻的活跃会话身份）
     const baselineConversationId = conversationIdRef.current;
+    const baselineScope = historyScope.current;
     const navigation = navigationRef.current;
     try {
       if (window.electronAPI) {
         const createApi = window.electronAPI.conversations as ConversationsCreateExt;
         const conv = await createApi.create(
-          profileId === undefined ? undefined : { modelProfileId: profileId },
+          profileId || projectId ? { modelProfileId: profileId, projectId } : undefined,
         );
-        setConversations((prev) => [conv, ...prev.filter(c => c.id !== conv.id)]);
+        if (inHistory(conv, historyScope.current)) {
+          setConversations((prev) => [conv, ...prev.filter(c => c.id !== conv.id)]);
+        }
 // createConversation 不写入按 conversationId 的加载跳过——
 //   useChat 不存在按 conversationId 触发加载的 effect；
 //   禁止在此新增按 conversationId 的加载 effect（将放大对账覆盖窗口）
@@ -768,7 +796,8 @@ const scheduleProjection = useCallback(() => {
           //   用户已切换（conversationIdRef.current !== baselineConversationId）→ 新会话只入库进列表，
           //   不抢界面、不清投影、不动错误条（当前所在会话的视图态由 switchConversation 全权负责）
           const stillHere = () => navigation === navigationRef.current && conversationIdRef.current === baselineConversationId;
-          // 同一轮更新中先交接归属和草稿，避免新会话先按未归类渲染。
+          // 同一会话也可从全部项目切到项目内。创建期间已离开原列表时不抢焦点。
+          if (baselineScope !== historyScope.current) return null;
           if (onCreated && !await onCreated(conv.id, stillHere)) return null;
           if (stillHere()) {
             conversationIdRef.current = conv.id;
@@ -854,7 +883,7 @@ const scheduleProjection = useCallback(() => {
         setConversationId(null);
         setMessages([]);
       }
-      await loadConversations(); // 全量替换（conv:list 唯一权威来源，窗口激活对账同口径）
+      await loadConversations(); // 按当前项目范围刷新列表
       return result;
     },
     [loadConversations],
@@ -1835,9 +1864,15 @@ const scheduleProjection = useCallback(() => {
         const data = payload as ConversationUpdatedPayload;
         const conversation = data?.conversation;
         if (!conversation?.id) return;
+        // 后台任务可能不在当前项目的列表里，运行状态随主进程事件更新。
+        const runtime = conversationRuntimeStoreRef.current.get(conversation.id);
+        if (runtime) runtime.conversationRunning = conversation.isRunning;
 
         setConversations((prev) => {
           const idx = prev.findIndex((item) => item.id === conversation.id);
+          if (!inHistory(conversation, historyScope.current)) {
+            return idx === -1 ? prev : prev.filter(item => item.id !== conversation.id);
+          }
           if (idx === -1) {
             return [conversation, ...prev];
           }
@@ -1915,7 +1950,7 @@ const scheduleProjection = useCallback(() => {
           //   isRunning=true，须两条件同时绑定方能精确命中取消竞态窗口、不误杀正常下一轮。
           if (
             entry.terminal
-            && !conversationsRef.current.find((c) => c.id === data.conversationId)?.isRunning
+            && !(conversationsRef.current.find((c) => c.id === data.conversationId)?.isRunning ?? entry.conversationRunning)
           ) {
             return;
           }
@@ -2048,6 +2083,7 @@ const scheduleProjection = useCallback(() => {
 
   // 初始加载对话列表 + v2恢复方案：自动恢复上次活跃对话
   useEffect(() => {
+    if (!projectsReady) return;
     const init = async () => {
       // 1. 先加载对话列表（确保 switchConversation 时列表已就绪）
       const initialList = await loadConversations();
@@ -2077,7 +2113,7 @@ const scheduleProjection = useCallback(() => {
     };
 
     void init();
-  }, [loadConversations, switchConversation]);
+  }, [loadConversations, switchConversation, projectsReady]);
 
   // ============================================================
   // 窗口/页面激活对账（visibilitychange + focus 双入口）
@@ -2098,6 +2134,7 @@ const scheduleProjection = useCallback(() => {
   useEffect(() => {
     const ACTIVATION_RECONCILE_MIN_INTERVAL_MS = 2000;
     const reconcileOnActivate = () => {
+      if (!historyReady || switchingHistory.current) return;
       const state = activationReconcileStateRef.current;
       // 去重②：激活对账最小间隔节流（≥2s；同时节流权威探针 conv:list，防 focus 风暴）
       if (Date.now() - state.lastAt < ACTIVATION_RECONCILE_MIN_INTERVAL_MS) return;
@@ -2105,8 +2142,7 @@ const scheduleProjection = useCallback(() => {
       if (state.inFlight) return;
       const conversationId = conversationIdRef.current;
       if (!conversationId) {
-        // 无活跃会话：沿用 no-active-conversation 指纹去重（列表态无 per-run 卡死面）
-        if (state.fingerprint === 'no-active-conversation') return;
+        // 空项目也可能新增会话，按相同的激活节流间隔重查当前范围。
         state.fingerprint = 'no-active-conversation';
         state.lastAt = Date.now();
         state.inFlight = true;
@@ -2128,7 +2164,9 @@ const scheduleProjection = useCallback(() => {
       void (async () => {
         try {
           if (!window.electronAPI) return;
-          const authoritativeList = await window.electronAPI.conversations.list();
+          const request = historyRequest.current;
+          const authoritativeList = await readHistory(historyScope.current);
+          if (request !== historyRequest.current || conversationIdRef.current !== conversationId) return;
           const authoritativeActive = authoritativeList.find(
             (c) => c.id === conversationId,
           );
@@ -2145,10 +2183,14 @@ const scheduleProjection = useCallback(() => {
               && localActive.updatedAt === authoritativeActive.updatedAt,
           );
           // 去重①（权威化）：权威指纹与上次对账一致 且 本地态与权威一致 → 无偏差跳过
+          const current = conversationsRef.current;
+          if (current.length !== authoritativeList.length || authoritativeList.some((row, i) => {
+            const previous = current[i];
+            return row.id !== previous.id || row.projectId !== previous.projectId || row.projectName !== previous.projectName ||
+              row.title !== previous.title || row.isRunning !== previous.isRunning || row.updatedAt !== previous.updatedAt;
+          })) setConversations(authoritativeList);
           if (fingerprint === state.fingerprint && localMatchesAuthority) return;
           state.fingerprint = fingerprint;
-          // 权威列表应用（列表态纠偏，与 loadConversations 整体替换同口径）
-          setConversations(authoritativeList);
           // 幂等对账：复用 loadConversationMessages 守卫链（loadSeq 串行化 + conversationIdRef 守卫）
           await loadConversationMessages(conversationId, { silent: true });
         } catch {
@@ -2167,7 +2209,7 @@ const scheduleProjection = useCallback(() => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('focus', reconcileOnActivate);
     };
-  }, [loadConversationMessages, loadConversations]);
+  }, [historyReady, loadConversationMessages, loadConversations]);
 
 // 组件卸载时清理 200ms 节流定时器，避免内存泄漏
   useEffect(() => {
@@ -2182,6 +2224,11 @@ const scheduleProjection = useCallback(() => {
   //   + 终态 LRU 清扫（sweepRuntimeStore 三道闸门，见定义处）
   // ============================================================
   useEffect(() => {
+    // 项目列表只包含一部分对话。仅全量结果可以作为会话已删除的依据。
+    if (filter) {
+      sweepRuntimeStore();
+      return;
+    }
     const validConvIds = new Set(conversations.map((c) => c.id));
     for (const id of Array.from(conversationRuntimeStoreRef.current.keys())) {
       if (!validConvIds.has(id)) {
@@ -2189,13 +2236,15 @@ const scheduleProjection = useCallback(() => {
       }
     }
     sweepRuntimeStore();
-  }, [conversations, sweepRuntimeStore]);
+  }, [conversations, filter, sweepRuntimeStore]);
 
   return {
     messages,
     /** 消息加载过渡态，供 ChatArea 显示 Spin */
     messageLoading,
     historyReady,
+    filter,
+    selectHistory,
     conversationId,
     conversations,
 /** per-conversation：基于 conversationId 的派生 streaming 状态 */

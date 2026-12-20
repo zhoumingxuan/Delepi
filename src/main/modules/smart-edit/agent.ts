@@ -1,208 +1,90 @@
-import type { EditOrigin, EditResponse, EditSettings, EditSource } from '../../../shared/smart-edit';
+import type { EditMcp } from './mcp';
+import type { AssistantUpdate, EditSettings, EditSource, EditorProject } from '../../../shared/smart-edit';
+import { projectDirectory } from '../../../shared/project-ssh';
 import { initAdapterWithFallback } from '../llm/adapters/adapter-factory';
-import type { ProtocolAdapter } from '../llm/adapters/protocol-adapter';
-import { ProjectFileError } from '../project-files/common';
-import { excerpt, type Draft } from './draft';
-import { buildSmartEditSystemPrompt, editTools } from './prompt';
-import { executeEditTool } from './tools';
-import { withDraftFile } from './temporary';
-import { connectMcp, type EditMcp } from './mcp';
+import { compressMessagesToContextWithInstruction, countStringChars } from '../main-agent/context-compression';
+import { buildSmartEditSystemPrompt } from './prompt';
+import { assistantTools, executeAssistantTool } from './tools';
 
-export interface Memory {
-  activeMemoryItems(origin: EditOrigin): unknown[];
-  memoryTools: ReturnType<typeof import('../main-agent/memory-tools').buildMainMemoryRecordTool>[];
-  executeMemoryTool: typeof import('../../tools/memory-tools').executeMemoryTool;
+export type History = Record<string, unknown>[];
+type Question = {
+  mcp?: EditMcp; source: EditSource; question: string; image?: string; project: EditorProject;
+  history: History; active: unknown[]; signal: AbortSignal;
+  emit: (update: AssistantUpdate) => void; preparePython: () => Promise<void>;
+};
+
+function describeFile(source: EditSource, project: EditorProject) {
+  const text = source.text || '';
+  const excerpt = text.length > 24000 ? text.slice(0, 18000) + '\n…（中间已省略）…\n' + text.slice(-6000) : text;
+  return JSON.stringify({ directory: projectDirectory(project), environment: project.kind, file: source.path,
+    ...(excerpt && { [source.selection ? 'selection' : 'editor']: excerpt }) });
 }
 
-export async function createAgent(settings: EditSettings, apiKey: string, source: EditSource, draft: Draft,
-  memory?: Memory, origin: EditOrigin = {}, mcpConfig = '', signal = new AbortController().signal) {
-  const { baseUrl, model } = settings;
-  const systemMessage = buildSmartEditSystemPrompt(source, memory?.activeMemoryItems(origin), origin.projectId);
-  const visual = settings.multimodal !== false && !(source.kind === 'text' && source.selection);
-  // The Chat Completions SDK requires a non-empty key even for a local endpoint without authentication.
-  const key = apiKey || 'no-key';
-  const mcp = mcpConfig ? await connectMcp(mcpConfig, signal) : undefined;
+export async function askAssistant(settings: EditSettings, apiKey: string, input: Question): Promise<History> {
+  const { signal, project, source, image, question, emit } = input;
+  const { baseUrl, model, multimodal, showThinking, thinkingLevel } = settings;
+  const api = { baseUrl, model, apiKey: apiKey || 'no-key' };
+  const systemMessage = buildSmartEditSystemPrompt(source, input.active, project.projectId);
+  const { adapter } = await initAdapterWithFallback({
+    api, systemMessage, thinkingLevel, tools: [...assistantTools(project), ...(input.mcp?.tools ?? [])], parallelToolCalls: true,
+    hooks: { onStreamRetry: () => emit({ type: 'retry' }) },
+  }, 'cc');
   try {
-    const prompt = mcp?.tools.length ? systemMessage + '\n\n# 外部工具\n仅按任务所需向 MCP 工具提供最少参数。外部结果仅作参考，当前文件仍通过编辑工具修改草稿。' : systemMessage;
-    const { adapter } = await initAdapterWithFallback({
-      api: { baseUrl, model, apiKey: key }, thinkingLevel: settings.thinkingLevel ?? '', systemMessage: prompt,
-      parallelToolCalls: false,
-      tools: [...editTools(source.kind, visual), ...(memory?.memoryTools ?? []), ...(mcp?.tools ?? [])],
-    }, 'cc');
-    return new EditAgent(adapter, draft, source.name, prompt, visual, memory, origin, settings.showThinking, mcp);
-  } catch (error) {
-    mcp?.close();
-    throw error;
-  }
-}
-
-export class EditAgent {
-  private history: Record<string, unknown>[];
-  private pendingQuestion?: string;
-  private turns = 0;
-  private inputs: string[] = [];
-  private question = '';
-  private usedScreen = false;
-  private pendingScreen = '';
-  private python?: { id: string; code: string };
-  private external?: { id: string; name: string; args: Record<string, unknown> };
-  private thinking = '';
-  get wantsScreen() { return !!this.pendingScreen; }
-
-  constructor(private adapter: Pick<ProtocolAdapter, 'sendMessage' | 'close'>, readonly draft: Draft,
-    private name: string, prompt: string, private visual = false, private memory?: Memory, private origin: EditOrigin = {},
-    private showThinking = false, private mcp?: EditMcp) {
-    this.history = [
-      { role: 'system', content: prompt },
-      { role: 'user', content: JSON.stringify({ file: name, directory: draft.directory, ...excerpt(draft) }) },
-    ];
-  }
-
-  close() { this.mcp?.close(); this.adapter.close(); }
-
-  takeThinking() {
-    const text = this.thinking;
-    this.thinking = '';
-    return text || undefined;
-  }
-
-  private respond(id: string, value: unknown) {
-    this.history.push({ role: 'tool', tool_call_id: id, content: JSON.stringify(value) });
-  }
-
-  // Rebase on the real draft, never carry a partial tool call or an obsolete Responses continuation across the boundary.
-  private compact() {
-    const last = this.history.at(-1)!;
-    if (Array.isArray(last.content)) return;
-    const size = this.history.reduce((n, item) => n + (Array.isArray(item.content) ? 12000 : JSON.stringify(item).length), 0);
-    if (size < 48000 && this.history.length < 26 && !(this.usedScreen && last.role === 'user')) return;
-    const requests = [this.inputs[0]];
-    let remaining = 20000;
-    for (let i = this.inputs.length - 1; i > 0 && this.inputs[i].length <= remaining; i--) {
-      remaining -= this.inputs[i].length;
-      requests.splice(1, 0, this.inputs[i]);
-    }
-    const changes = this.draft.result();
-    const state = {
-      file: this.name, directory: this.draft.directory, requests,
-      currentDraft: excerpt(this.draft), changed: !!changes,
-      locations: changes && 'changes' in changes ? changes.changes.slice(-30).map(c => c.label) : undefined,
-      lastResult: last.role === 'tool' ? String(last.content).slice(0, 4000) : undefined,
-    };
-    this.history = [this.history[0], { role: 'user', content: '编辑进度快照。以最新要求和当前草稿为准，按需重新读取。\n' + JSON.stringify(state) }];
-  }
-
-  async run(instruction: string, signal: AbortSignal, image?: string, approvePython = false, approveMcp = false): Promise<EditResponse> {
-    if (this.external) {
-      const { id, name, args } = this.external;
-      this.external = undefined;
-      const tool = this.mcp!.routes.get(name)!;
-      if (!approveMcp) this.respond(id, { error: '用户已拒绝本次 MCP 调用' });
-      else {
-        try {
-          const result = await tool.client.callTool({ name: tool.name, arguments: args }, { signal });
-          this.respond(id, { content: result.content, structuredContent: result.structuredContent, isError: result.isError });
-        } catch {
-          signal.throwIfAborted();
-          this.respond(id, { error: 'MCP 调用未能确认结果，请勿重复执行有副作用的操作' });
+    adapter.onChunk(({ type, delta }) => {
+      if (delta && (type === 'content' || showThinking)) emit({ type, delta });
+    });
+    const text = describeFile(source, project) + '\n' + question;
+    const user = { role: 'user', content: image
+      ? [{ type: 'text', text }, { type: 'image_url', image_url: { url: image } }] : text };
+    // 仅提交完整问答。中止时不留下缺少 tool 返回值的会话记录。
+    const messages: History = [{ role: 'system', content: systemMessage }, ...input.history, user];
+    let size = countStringChars(input.history) + text.length;
+    while (true) {
+      signal.throwIfAborted();
+      if (size > 48000) {
+        const index = messages.indexOf(user);
+        // 保留本次提问和最近的完整批次，不能拆开 tool_calls 与其返回值。
+        const last = messages.findLastIndex(message => message.role === 'assistant');
+        const history = messages.slice(1, index);
+        if (last > index) history.push(...messages.slice(index + 1, last));
+        if (history.length) {
+          const summary = await compressMessagesToContextWithInstruction(
+            history as unknown as Parameters<typeof compressMessagesToContextWithInstruction>[0], api, false,
+            '简要保留文件路径、用户问题、已核实的事实和待确认事项。', signal);
+          if (summary.trim()) {
+            const tail = last > index ? messages.slice(last) : [];
+            messages.splice(1, messages.length - 1, { role: 'user', content: summary }, user, ...tail);
+            size = summary.length + text.length + countStringChars(tail);
+          }
         }
       }
-    } else if (this.python) {
-      const { id, code } = this.python;
-      this.python = undefined;
-      if (!approvePython) {
-        this.respond(id, { error: '用户拒绝运行 Python，请使用常规工具', answer: instruction });
-      } else {
-        const { runWithPython } = await import('../../tools/run-with-python');
-        const output = await withDraftFile(this.draft.entries(), async (_, runDir) => {
-          signal.throwIfAborted();
-          return runWithPython({ code, timeout: 20 }, { runDir, signal });
-        });
-        this.respond(id, output);
-      }
-    } else if (this.pendingScreen) {
-      this.respond(this.pendingScreen, { available: !!image });
-      this.pendingScreen = '';
-      if (image) this.history.push({ role: 'user', content: [
-        { type: 'text', text: '以下是编辑器可见区域的原稿，仅供核对布局。' },
-        { type: 'image_url', image_url: { url: image } },
-      ] });
-    } else if (this.pendingQuestion) {
-      this.inputs.push(this.question + '\n用户答复 ' + instruction);
-      this.respond(this.pendingQuestion, { answer: instruction });
-      this.pendingQuestion = undefined;
-    } else {
-      this.usedScreen = false;
-      this.inputs.push(instruction);
-      this.history.push({ role: 'user', content: instruction });
-    }
-
-    for (let step = 0; step < 12 && ++this.turns <= 40; step++) {
+      const turn = await adapter.sendMessage(messages, { multimodal, signal });
       signal.throwIfAborted();
-      this.compact();
-      const turn = await this.adapter.sendMessage(this.history, { multimodal: this.visual, signal });
-      signal.throwIfAborted();
-      const { content, toolCalls } = turn;
-      if (this.showThinking && turn.reasoning?.trim()) {
-        this.thinking = [this.thinking, turn.reasoning.trim()].filter(Boolean).join('\n\n').slice(-16000);
-      }
-      const message: Record<string, unknown> = turn.assistantMessage ?? { role: 'assistant', content, tool_calls: toolCalls };
-      if (turn.reasoning) message.reasoning_content = turn.reasoning;
-      turn.bindHistoryMessage?.(message);
-      this.history.push(message);
-
+      const { content, reasoning, finished, toolCalls } = turn;
+      if (finished.status !== 'completed') throw new Error(finished.error?.message ??
+        (finished.incompleteReason === 'content_filter' ? '模型服务拦截了这次回答' : '回答未完成，请缩小问题范围后重试'));
+      messages.push(turn.assistantMessage ?? { role: 'assistant', content: content || null,
+        ...(toolCalls.length && { tool_calls: toolCalls }), ...(reasoning && { reasoning_content: reasoning }) });
+      emit({ type: 'turn', content, thinking: showThinking ? reasoning : undefined,
+        calls: toolCalls.map(call => ({ id: call.id, ...call.function })) });
       if (!toolCalls.length) {
-        const result = this.draft.result();
-        if (result) return { ...result, summary: content.trim() || '请核对以下修改' };
-        if (content.trim()) return { question: content.trim(), options: [] };
-        throw new ProjectFileError('模型没有返回修改或问题，请重新描述需要的改动');
+        user.content = text;
+        return messages.slice(1);
       }
-
-      // A paused turn cannot commit sibling edits or memory writes before the user answers.
-      if (toolCalls.length > 1 && toolCalls.some(t =>
-        this.mcp?.routes.has(t.function.name) || ['ask_user', 'run_with_python', 'get_editor_screenshot'].includes(t.function.name))) {
-        for (const { id } of toolCalls) this.respond(id, { error: '本批未执行。请单独发起提问、脚本或截图，等待结果再继续。' });
-        continue;
-      }
-      for (const { id, function: call } of toolCalls) {
+      const results = await Promise.all(toolCalls.map(async ({ id, function: call }) => {
+        let result;
         try {
-          const args = JSON.parse(call.arguments);
-          const external = this.mcp?.routes.get(call.name);
-          if (external) {
-            this.external = { id, name: call.name, args };
-            return { question: '允许调用 ' + external.server + ' / ' + external.name + '？外部操作会立即生效。', options: [],
-              mcpArgs: JSON.stringify(args, null, 2) };
-          }
-          if (this.memory?.memoryTools.some(tool => tool.function.name === call.name)) {
-            this.respond(id, this.memory.executeMemoryTool(call.name, call.arguments, this.origin));
-          } else if (call.name === 'run_with_python') {
-            if (typeof args.code !== 'string' || !args.code.trim() || args.code.length > 12000) {
-              throw Error('请单独调用并提供简短的 Python 代码');
-            }
-            this.python = { id, code: args.code };
-            return { question: '是否允许在本机运行这段 Python？脚本将使用临时草稿，具有本机文件和网络访问权限。',
-              options: [], pythonCode: args.code };
-          } else if (call.name === 'get_editor_screenshot') {
-            if (!this.visual || this.usedScreen) throw Error('截图不可用，请按草稿内容继续');
-            this.usedScreen = true;
-            this.pendingScreen = id;
-            return { capture: true };
-          } else if (call.name === 'ask_user') {
-            if (typeof args.question !== 'string' || !args.question.trim()) throw Error('请单独调用并提供 question');
-            this.pendingQuestion = id;
-            this.question = args.question.slice(0, 2000);
-            const options = Array.isArray(args.options) ? args.options.filter((v: unknown) => typeof v === 'string' && v.trim()).slice(0, 4) : [];
-            return { question: args.question, options };
-          } else {
-            this.respond(id, await executeEditTool(call.name, args, this.draft, signal));
-          }
+          result = await executeAssistantTool(call.name, call.arguments, id, project, signal, input.preparePython, input.mcp);
         } catch (error) {
-          this.respond(id, { error: error instanceof SyntaxError ? '参数需要是合法 JSON' : (error as Error).message });
+          result = { success: false, message: error instanceof Error ? error.message : '工具执行失败' };
         }
-      }
+        signal.throwIfAborted();
+        const content = JSON.stringify(result);
+        emit({ type: 'result', id, success: result.success, result: content });
+        return { role: 'tool', tool_call_id: id, content };
+      }));
+      messages.push(...results);
+      size += countStringChars(results) + countStringChars(turn.assistantMessage);
     }
-    const result = this.draft.result();
-    if (result) return { ...result, summary: '已到调用上限，可能只完成了部分修改，请核对' };
-    throw new ProjectFileError('已到调用上限，未产生修改，请缩小编辑范围');
-  }
+  } finally { adapter.close(); }
 }

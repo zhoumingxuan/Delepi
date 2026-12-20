@@ -33,8 +33,8 @@ export function WindowButton({ popup, label, move, editor }: {
 }
 
 // 保持 Portal 容器不变，只移动它所在的文档，避免切换窗口时重新挂载编辑器和终端。
-export function PanelWindow({ popup, children, onWindowClose }: {
-  popup?: Window; children: ReactNode; onWindowClose: () => void;
+export function PanelWindow({ popup, children, onWindowClose, onBeforeClose }: {
+  popup?: Window; children: ReactNode; onWindowClose: () => void; onBeforeClose?: () => void;
 }) {
   const anchor = useRef<HTMLSpanElement>(null);
   const [container, setContainer] = useState(document);
@@ -46,6 +46,8 @@ export function PanelWindow({ popup, children, onWindowClose }: {
   });
   const close = useRef(onWindowClose);
   close.current = onWindowClose;
+  const confirm = useRef(onBeforeClose);
+  confirm.current = onBeforeClose;
   useLayoutEffect(() => {
     if (!popup) {
       anchor.current!.before(host);
@@ -54,33 +56,33 @@ export function PanelWindow({ popup, children, onWindowClose }: {
     }
     if (popup.closed) { close.current(); return; }
     const doc = popup.document;
-    const styles = new Map<Element, Node>();
-    function syncStyles() {
-      for (const [source, copy] of styles) {
-        if (!source.isConnected) { copy.parentNode?.removeChild(copy); styles.delete(source); }
-      }
-      for (const source of document.head.querySelectorAll('style,link[rel=stylesheet]')) {
-        if (styles.has(source)) continue;
-        const copy = source.cloneNode(true);
-        if (source instanceof HTMLLinkElement) (copy as HTMLLinkElement).href = source.href;
-        doc.head.append(copy);
-        styles.set(source, copy);
-      }
+    let styles = sharedStyles.get(popup);
+    if (!styles) {
+      styles = observeStyles(doc);
+      sharedStyles.set(popup, styles);
     }
-    syncStyles();
-    const observer = new MutationObserver(syncStyles);
-    observer.observe(document.head, { childList: true });
     doc.body.style.margin = '0';
     doc.body.className = 'panel-window';
     doc.body.append(host);
     setContainer(doc);
     const closed = () => close.current();
+    function beforeClose(event: BeforeUnloadEvent) {
+      if (!confirm.current || event.defaultPrevented) return;
+      event.preventDefault();
+      event.returnValue = true;
+      confirm.current();
+    }
+    popup.addEventListener('beforeunload', beforeClose);
     popup.addEventListener('pagehide', closed, { once: true });
     return () => {
-      observer.disconnect();
+      popup.removeEventListener('beforeunload', beforeClose);
       popup.removeEventListener('pagehide', closed);
       host.remove();
-      if (!popup.closed) popup.close();
+      if (!doc.body.querySelector('.panel-host')) {
+        styles.disconnect();
+        sharedStyles.delete(popup);
+        if (!popup.closed) popup.close();
+      }
     };
   }, [host, popup]);
   return <><span hidden ref={anchor} />{createPortal(
@@ -88,4 +90,25 @@ export function PanelWindow({ popup, children, onWindowClose }: {
       <PanelDocument.Provider value={container}>{children}</PanelDocument.Provider>
     </ConfigProvider>, host,
   )}</>;
+}
+
+const sharedStyles = new WeakMap<Window, MutationObserver>();
+function observeStyles(doc: Document) {
+  const styles = new Map<Element, Node>();
+  function syncStyles() {
+    for (const [source, copy] of styles) {
+      if (!source.isConnected) { copy.parentNode?.removeChild(copy); styles.delete(source); }
+    }
+    for (const source of document.head.querySelectorAll('style,link[rel=stylesheet]')) {
+      if (styles.has(source)) continue;
+      const copy = source.cloneNode(true);
+      if (source instanceof HTMLLinkElement) (copy as HTMLLinkElement).href = source.href;
+      doc.head.append(copy);
+      styles.set(source, copy);
+    }
+  }
+  syncStyles();
+  const observer = new MutationObserver(syncStyles);
+  observer.observe(document.head, { childList: true });
+  return observer;
 }

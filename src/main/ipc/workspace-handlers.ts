@@ -1,7 +1,11 @@
 import { dialog, type BrowserWindow } from 'electron';
 import { registerTaskNotifications } from './task-notifications';
-import { IPC_DIALOG, IPC_PROJECT_FILES, IPC_SSH } from '@shared/ipc-channels';
-import { ACTIVE_MEMORY_LIMIT, listActiveMemories, readSmartEditSettings, saveSetting } from '../db';
+import { IPC_DIALOG, IPC_PROJECT_FILES, IPC_PROJECTS, IPC_SSH } from '@shared/ipc-channels';
+import {
+  ACTIVE_MEMORY_LIMIT, listActiveMemories, readSmartEditSettings, saveSetting,
+  assignProject, loadProjects, ProjectConfigError, removeProject, saveProject,
+} from '../db';
+import type { Project } from '@shared/projects';
 import { showWindow } from './workspace-windows';
 import { treeChange } from '@shared/project-location';
 import { registerScreenLock } from '../modules/screen-lock';
@@ -15,12 +19,11 @@ import { projectGit } from '../modules/project-files/git';
 import { modify } from '../modules/project-files/tree';
 import { saveAs } from '../modules/project-files/save-as';
 import { checkRoot } from '../modules/project-files/root';
-import { officeCopies, preview } from '../modules/project-files/office';
+import { officeCopies, preview, saveWord } from '../modules/project-files/office';
 import { pythonManager } from '../modules/python';
 import { configManager } from '../modules/config/config-manager';
 import { createSmartEditService } from '../modules/smart-edit/service';
-import { toMemoryDisplayItem, executeMemoryTool } from '../tools/memory-tools';
-import { buildMainMemoryRecordTool, buildMainMemoryQueryTool, buildMainMemoryDeleteTool } from '../modules/main-agent/memory-tools';
+import { toMemoryDisplayItem } from '../tools/memory-tools';
 
 // 主窗口和独立编辑器共用同一份配置、记忆库和文件服务。编辑会话按各编辑器的 ID 隔离。
 export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () => void) {
@@ -51,6 +54,7 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () 
     if (event.senderFrame === owner.mainFrame) selectProjectSsh(target, ownerId);
   };
   owner.ipc.on(IPC_SSH.SELECT_PROJECT, selectSsh);
+  let pythonReady: Promise<unknown> | undefined;
   const smartEdit = createSmartEditService(readSmartEditSettings, value => saveSetting('smartEdit', value),
     async rect => {
       const { x, y, width, height } = rect;
@@ -66,8 +70,12 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () 
     }, {
       activeMemoryItems: origin => listActiveMemories(ACTIVE_MEMORY_LIMIT, origin)
         .map(record => toMemoryDisplayItem(record, origin.conversationId)),
-      memoryTools: [buildMainMemoryRecordTool(), buildMainMemoryQueryTool(), buildMainMemoryDeleteTool()],
-      executeMemoryTool,
+      async preparePython() {
+        if (configManager.getSettings().useBuiltinPython) {
+          await (pythonReady ??= pythonManager.init().finally(() => { pythonReady = undefined; }));
+        }
+      },
+      send: event => { if (!owner.isDestroyed()) owner.send(IPC_PROJECT_FILES.ASSISTANT_EVENT, event); },
     });
   const releaseResources = () => {
     smartEdit.close();
@@ -91,13 +99,31 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () 
       return handler(...args);
     });
   }
-  handleFile(IPC_PROJECT_FILES.SMART_EDIT, async (request: Parameters<typeof smartEdit.handle>[0]) => {
-    // 单独打开文档时，直到真正需要 Python 才初始化运行环境。
-    if (request.action === 'reply' && request.approvePython && configManager.getSettings().useBuiltinPython) {
-      await pythonManager.init();
-    }
-    return smartEdit.handle(request);
+  function handleProject<T extends unknown[]>(channel: string, run: (...args: T) => unknown) {
+    handleFile(channel, async (...args: T) => {
+      try { return run(...args); }
+      catch (error) {
+        return { error: error instanceof ProjectConfigError ? error.message : '项目数据读写失败' };
+      }
+    });
+  }
+  handleProject(IPC_PROJECTS.LOAD, loadProjects);
+  handleProject(IPC_PROJECTS.SAVE, (value: Project) => {
+    const { project, previous } = saveProject(value);
+    if (previous?.authId && previous.authId !== project.ssh?.authId) void forgetCredentials(previous);
+    return project;
   });
+  handleProject(IPC_PROJECTS.ASSIGN, (conversationId: string, projectId: string) => {
+    assignProject(conversationId, projectId);
+    return true;
+  });
+  handleProject(IPC_PROJECTS.REMOVE, (id: string) => {
+    const ssh = removeProject(id);
+    if (ssh?.authId) void forgetCredentials(ssh);
+    return true;
+  });
+
+  handleFile(IPC_PROJECT_FILES.SMART_EDIT, smartEdit.handle);
   handleFile(IPC_PROJECT_FILES.LIST, list);
   handleFile(IPC_PROJECT_FILES.REFRESH_REMOTE, refreshRemote);
   handleFile(IPC_PROJECT_FILES.CHECK_ROOT, checkRoot);
@@ -118,6 +144,7 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () 
   }));
   handleFile(IPC_PROJECT_FILES.READ, readText);
   handleFile(IPC_PROJECT_FILES.SAVE, saveText);
+  handleFile(IPC_PROJECT_FILES.SAVE_WORD, saveWord);
   handleFile(IPC_PROJECT_FILES.PREVIEW, preview);
   handleFile(IPC_PROJECT_FILES.COPY, createCopy);
   handleFile(IPC_PROJECT_FILES.SAVE_COPY, saveCopy);

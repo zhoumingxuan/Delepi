@@ -6,7 +6,7 @@ import type { Project } from '../hooks/useProjects';
 import type { SshCredentials } from '@shared/project-ssh';
 import { LocalPathInput } from './LocalPathInput';
 
-export type ProjectDetails = Omit<Project, 'ids'>;
+export type ProjectDetails = Project;
 type Props = {
   initial: ProjectDetails;
   onSave: (value: ProjectDetails, initGit: boolean) => Promise<boolean>;
@@ -16,7 +16,7 @@ type Props = {
 export function ProjectEditor({ initial, onSave, onCancel }: Props) {
   const [name, setName] = useState(initial.name);
   const [path, setPath] = useState(initial.path);
-  const [enabled, setEnabled] = useState(!!initial.ssh);
+  const [isLocal, setIsLocal] = useState(initial.isLocal);
   const [initGit, setInitGit] = useState(false);
   const [remote, setRemote] = useState<ProjectSsh>(
     initial.ssh ?? { host: '', port: 22, username: '', directory: '' },
@@ -33,14 +33,14 @@ export function ProjectEditor({ initial, onSave, onCancel }: Props) {
   const picker = useRef<HTMLInputElement>(null);
   const revision = useRef(0);
   const target = sshTarget(remote);
-  const ssh = enabled ? projectSsh(remote) : undefined;
+  const ssh = isLocal ? undefined : projectSsh(remote);
   const localValid = isAbsoluteDirectory(path.trim());
   const saved = remote.authId && remote.authType === method;
   const draft: SshCredentials | undefined = !secret ? undefined :
     method === 'password' ? { type: method, password: secret } : { type: method, privateKey: secret, passphrase };
   const ready = !!ssh && !!(saved || draft);
-  const valid = !!name.trim() && (enabled ? ready && !pendingHost && !testing &&
-    status !== 'key' && status !== 'auth' && status !== 'changed' : localValid);
+  const valid = !!name.trim() && (isLocal ? localValid : ready && !pendingHost && !testing &&
+    status !== 'key' && status !== 'auth' && status !== 'changed');
 
   function clearSecret() {
     setSecret('');
@@ -95,7 +95,7 @@ export function ProjectEditor({ initial, onSave, onCancel }: Props) {
         if ('error' in result) return setError(result.error);
         Object.assign(ssh, result);
       }
-      const ok = await onSave({ id: initial.id, name: name.trim(), path: enabled ? initial.path : path.trim(), ssh }, initGit);
+      const ok = await onSave({ id: initial.id, name: name.trim(), isLocal, path: isLocal ? path.trim() : initial.path, ssh }, initGit);
       if (!ok && ssh && draft) void window.electronAPI.ssh.forget(ssh);
     } catch { setError('无法保存项目设置'); }
     finally { setSaving(false); }
@@ -108,15 +108,15 @@ export function ProjectEditor({ initial, onSave, onCancel }: Props) {
       <label>项目名称<Input autoFocus maxLength={60} placeholder="例如，季度报告" value={name}
         onChange={e => setName(e.target.value)} /></label>
       <div>
-        <Typography.Text disabled={enabled}>本机目录</Typography.Text>
-        <LocalPathInput directoryOnly disabled={enabled} value={path} onChange={setPath} />
-        {!enabled && path.trim() && !localValid && <small role="alert">请填写本机绝对路径</small>}
+        <Typography.Text disabled={!isLocal}>本机目录</Typography.Text>
+        <LocalPathInput directoryOnly disabled={!isLocal} value={path} onChange={setPath} />
+        {isLocal && path.trim() && !localValid && <small role="alert">请填写本机绝对路径</small>}
       </div>
       <div className="project-option">
         <span><ApiOutlined /> 远端连接（SSH）</span>
-        <Switch checked={enabled} aria-label="SSH 连接" onChange={next => { change({}); setEnabled(next); }} />
+        <Switch checked={!isLocal} aria-label="SSH 连接" onChange={next => { change({}); setIsLocal(!next); }} />
       </div>
-      {enabled && <>
+      {!isLocal && <>
         <div className="project-ssh-host">
           <label>主机<Input value={remote.host} autoComplete="off" placeholder="主机名或 IP 地址" maxLength={253}
             onChange={e => change({ host: e.target.value })} /></label>
@@ -172,7 +172,7 @@ export function ProjectEditor({ initial, onSave, onCancel }: Props) {
         <span><BranchesOutlined /> 自动 Git 跟踪</span>
         <Switch checked={initGit} aria-label="自动 Git 跟踪" onChange={setInitGit} />
       </div>}
-      {enabled && initGit && <small>优先使用远端仓库，无可用仓库时在本机建立版本缓存。</small>}
+      {!isLocal && initGit && <small>优先使用远端仓库，无可用仓库时在本机建立版本缓存。</small>}
       <span>项目目录是默认交付位置。</span>
     </div>
   </Modal>;

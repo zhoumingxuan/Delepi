@@ -696,7 +696,7 @@ export function registerIpcHandlers(openResult: (id: string) => void): void {
     // 【值守开关守卫】watchEnabled 唯一语义=用户意图，仅允许 watch:start（自检通过）/
     // watch:stop 两个用户动作服务侧出口写回；运行态回落（自检失败/轮询故障）只复位 runtimeStatus
     // 不写本键。config:save 直写该键会造成"意图与运行态不一致"的绕过态，一律拒绝。
-    if (params.key === 'smartEdit') throw new Error('请在智能助手中配置智能编辑');
+    if (params.key === 'smartEdit') throw new Error('请在「设置 → 智能助手」中配置模型');
     if (params.key === 'watchEnabled') {
       throw new Error(
         'ERR_WATCH_ENABLED_DIRECT_WRITE_FORBIDDEN：watchEnabled 不允许经 config:save 直接写入；请经 watch:start / watch:stop 调整值守开关',
@@ -1703,18 +1703,18 @@ export function registerIpcHandlers(openResult: (id: string) => void): void {
   // 对话管理处理器
   // ================================================================
 
-  ipcMain.handle(IPC_CONV.LIST, async (): Promise<ConversationListItem[]> => {
-    return listConversations();
+  ipcMain.handle(IPC_CONV.LIST, async (_event, projectId?: string | null): Promise<ConversationListItem[]> => {
+    return listConversations(projectId);
   });
 
   ipcMain.handle(
     IPC_CONV.CREATE,
-    async (_event, params?: { modelProfileId?: string }): Promise<ConversationListItem> => {
-      // 用户在新建对话弹框中显式选择方案：校验方案存在 → 创建绑定该方案的对话 → 写入全局变量。
+    async (_event, params?: { modelProfileId?: string; projectId?: string }): Promise<ConversationListItem> => {
+      // 两种模型方案选择路径都在创建时写入项目归属。
       const selectedProfileId = params?.modelProfileId;
       const conversation = selectedProfileId
-        ? await createConversationWithSelectedProfile(selectedProfileId)
-        : await createUnboundConversation();
+        ? await createConversationWithSelectedProfile(selectedProfileId, params?.projectId)
+        : await createUnboundConversation(undefined, params?.projectId);
       return conversation;
     },
   );

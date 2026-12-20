@@ -2,17 +2,18 @@ import { FileConflict } from './FileConflict';
 import { useFileChanges } from '../hooks/useFileChanges';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject, type ReactNode } from 'react';
 import { App, Button, Spin } from 'antd';
-import { CloseOutlined, ExpandOutlined, LayoutOutlined, MinusOutlined, CopyOutlined, RedoOutlined, ReloadOutlined, SearchOutlined, UndoOutlined } from '@ant-design/icons';
+import { CloseOutlined, ExpandOutlined, LayoutOutlined, MinusOutlined, CopyOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { basicSetup } from 'codemirror';
 import { DocumentPreview } from './DocumentPreview';
-import { notifySmartEdit, useSmartEdit } from './SmartEdit';
+import { EditorAssistant } from './SmartEdit';
 import { DockTitle } from './DockLayout';
 import { usePanelDocument } from './PanelWindow';
 import { VersionButton } from './ProjectVersions';
 import { acceptCompletion, autocompletion, startCompletion } from '@codemirror/autocomplete';
 import { Compartment, EditorState, Prec, type Text } from '@codemirror/state';
 import { EditorView, keymap, tooltips } from '@codemirror/view';
-import { indentWithTab, isolateHistory, redo, undo, redoDepth, undoDepth } from '@codemirror/commands';
+import { indentWithTab, redo, undo, redoDepth, undoDepth } from '@codemirror/commands';
+import { useEditorFind } from './EditorFind';
 import { openSearchPanel } from '@codemirror/search';
 import { editorLanguage, editorColors, plain } from '../lib/editor-language';
 import { copyText, displayPath, type PreviewFormat, type WorkspaceFile } from '../lib/workspace-files';
@@ -39,6 +40,14 @@ const suggestions = [
   Prec.high(keymap.of([{ key: 'Tab', run: acceptCompletion }, { key: 'Alt-/', run: startCompletion }])),
 ];
 
+function HistoryArrow({ forward = false }: { forward?: boolean }) {
+  return <svg aria-hidden="true" width="1.15em" height="1.15em" viewBox="0 0 20 20" fill="none"
+    stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+    <path transform={forward ? 'translate(20 0) scale(-1 1)' : undefined}
+      d="M7 3 2.5 7.5 7 12M3 7.5h8.5a5 5 0 0 1 5 5V16" />
+  </svg>;
+}
+
 type Props = {
   windowButton?: ReactNode;
   file: WorkspaceFile; onClose?: () => void; docked: boolean; wide: boolean; onToggle?: () => void;
@@ -48,6 +57,7 @@ type Props = {
 };
 export default function TextEditor({ file, onClose, guard, docked, wide, onToggle, visible = true, group,
   tabs, heading, preview, onMinimize, onActivate, onDirty, windowButton }: Props) {
+  const find = useEditorFind();
   const panelDocument = usePanelDocument();
   const { modal } = App.useApp();
   const [written, setWritten] = useState(false);
@@ -58,8 +68,6 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
   const editor = useRef<EditorView | null>(null);
   const saved = useRef<{ doc: Text; version: string } | null>(null);
   const saving = useRef(false);
-  const smartChange = useRef(false);
-  const notifyChange = () => notifySmartEdit(file.remote ?? { kind: 'local', path: file.target });
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState(false);
@@ -78,15 +86,13 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
       editor.current?.focus();
     }
   }, [panelDocument, visible, loading, preview]);
-  const [draft, setDraft] = useState(false);
   const lastDirty = useRef(false);
   useLayoutEffect(() => {
-    const changed = dirty || draft;
-    if (lastDirty.current !== changed) {
-      lastDirty.current = changed;
-      onDirty?.(changed);
+    if (lastDirty.current !== dirty) {
+      lastDirty.current = dirty;
+      onDirty?.(dirty);
     }
-  }, [dirty, draft, onDirty]);
+  }, [dirty, onDirty]);
   useEffect(() => () => { editor.current?.destroy(); editor.current = null; }, []);
   useEffect(() => {
     if (!dirty && !pending) return;
@@ -107,7 +113,7 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
       const view = new EditorView({
         parent: mount.current, root: mount.current.ownerDocument, doc: result.text,
         extensions: [
-          basicSetup, phrases, editorColors, mode.extension, keymap.of([indentWithTab]),
+          find.extension, basicSetup, phrases, editorColors, mode.extension, keymap.of([indentWithTab]),
           result.readOnly || mode === plain ? noSuggestions : suggestions,
           mode.wrap ? EditorView.lineWrapping : [],
           EditorState.readOnly.of(!!result.readOnly), EditorView.editable.of(!result.readOnly),
@@ -158,11 +164,6 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
       setExternal(current => current === external ? undefined : current);
       setDirty(!view.state.doc.eq(doc));
       setWritten(true);
-      // 文本草稿先进入编辑器，保存后 Git 才能看到磁盘上的变更。
-      if (smartChange.current) {
-        smartChange.current = false;
-        notifyChange();
-      }
     } catch {
       setError('保存失败，修改仍在窗口中');
     } finally {
@@ -173,8 +174,8 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
 
   function discard(action: () => void) {
     if (saving.current) return;
-    if (!dirty && !smart.activeDraft) return action();
-    const title = smart.activeDraft ? dirty ? '放弃智能编辑草稿和未保存的修改？' : '放弃智能编辑草稿？' : '放弃未保存的修改？';
+    if (!dirty) return action();
+    const title = '放弃未保存的修改？';
     modal.confirm({ title, content: address + ' · ' + path, okText: '放弃修改', cancelText: '继续编辑',
       getContainer: panelDocument.body, okButtonProps: { danger: true }, autoFocusButton: 'cancel', onOk: action });
   }
@@ -183,33 +184,11 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
     return () => { guard.current = null; };
   });
   const ready = !loading && !!editor.current;
-  const smart = useSmartEdit({
-    available: ready && !readOnly, suspended: !!preview, onDraftChange: setDraft,
-    scope: selected ? '仅选区' : '当前文件',
-    capture() {
-      const view = editor.current!;
-      const { doc, selection } = view.state;
-      const { from, to, empty } = selection.main;
-      const text = empty ? doc.toString() : doc.sliceString(from, to);
-      return {
-        source: { kind: 'text', name: file.name, text, selection: !empty },
-        apply(next) {
-          if (editor.current !== view || !view.state.doc.eq(doc) || next === undefined) {
-            throw Error('编辑器内容已变化，未覆盖你的修改。请重新生成草稿');
-          }
-          view.dispatch({ changes: { from: empty ? 0 : from, to: empty ? doc.length : to, insert: next },
-            userEvent: 'input.smart-edit', annotations: isolateHistory.of('full'), scrollIntoView: true });
-          smartChange.current = true;
-          notifyChange();
-          view.focus();
-        },
-      };
-    },
-  });
+  const openAssistant = useRef<(() => void) | null>(null);
   useFileChanges(file, action => {
     const view = editor.current;
     setWritten(false);
-    if (action !== 'save' || saving.current || smart.activeDraft || (view && !saved.current?.doc.eq(view.state.doc))) {
+    if (action !== 'save' || saving.current || (view && !saved.current?.doc.eq(view.state.doc))) {
       setExternal(previous => ({ action, revision: (previous?.revision ?? 0) + 1 }));
     } else {
       setLoading(true);
@@ -228,8 +207,12 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
     }}
     onKeyDownCapture={e => {
       if (!e.currentTarget.contains(e.target as Node)) return;
-      if (smart.visible && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') {
-        e.preventDefault(); e.stopPropagation(); smart.show();
+      if (!preview && ready && !readOnly && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'h'
+        && mount.current?.contains(e.target as Node)) {
+        e.preventDefault(); e.stopPropagation(); find.openReplace(editor.current!);
+      }
+      if (openAssistant.current && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') {
+        e.preventDefault(); e.stopPropagation(); openAssistant.current();
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); void save(); }
     }}>
@@ -253,31 +236,41 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
       {onClose && <Button type="text" icon={<CloseOutlined />} aria-label="关闭编辑器" disabled={pending} onClick={() => discard(onClose)} />}
     </DockTitle>
     {tabs}
-    <div className="editor-bar" role="group" aria-label="编辑工具">
-      <span title={address + ' · ' + path} dir="ltr">{address} · {path}</span>
-      {file.versionSource && <VersionButton source={file.versionSource} disabled={!ready || pending || dirty} />}
-      {!preview && <Button size="small" type="text" title="查找 (Ctrl+F)" aria-label="查找" disabled={!ready}
-        icon={<SearchOutlined />} onClick={() => openSearchPanel(editor.current!)} />}
-      {!preview && !readOnly && <>
-        <Button size="small" type="text" title="撤销" aria-label="撤销" disabled={!ready || !canUndo}
-          icon={<UndoOutlined />} onClick={() => undo(editor.current!)} />
-        <Button size="small" type="text" title="重做" aria-label="重做" disabled={!ready || !canRedo}
-          icon={<RedoOutlined />} onClick={() => redo(editor.current!)} />
-      </>}
-      {!external && <><Button size="small" type="text" title="复制全文" aria-label="复制全文" disabled={!ready}
-        icon={<CopyOutlined />} onClick={() => copyText(editor.current!.state.doc.toString())} />
-      <Button size="small" type="text" title="重新载入" aria-label="重新载入" disabled={loading || pending}
-        icon={<ReloadOutlined />} onClick={reload} /></>}
-    </div>
-    {external && ready && <FileConflict key={external.revision} action={external.action}
-      file={file.remote ?? { kind: 'local', path: file.target }} content={content}
-      copy={() => void copyText(content())} reload={reload} replace={save} />}
-    {error && <div role="alert" className="editor-error">{error}</div>}
-    {smart.panel}
-    <div className="editor-body">
-      <div className="editor-mount" ref={mount} inert={loading} hidden={!!preview} />
-      {preview && ready && <DocumentPreview format={preview} doc={editor.current!.state.doc} />}
-      {loading && <Spin />}
+    <div className="editor-surface">
+      <div className="editor-file">
+        <div className="editor-bar" role="group" aria-label="编辑工具">
+          <span title={address + ' · ' + path} dir="ltr">{address} · {path}</span>
+          {file.versionSource && <VersionButton source={file.versionSource} disabled={!ready || pending || dirty} />}
+          {!preview && <Button size="small" type="text" title="查找 (Ctrl+F)" aria-label="查找" disabled={!ready}
+            icon={<SearchOutlined />} onClick={() => openSearchPanel(editor.current!)} />}
+          {!preview && !readOnly && <>
+            <Button size="small" type="text" title="撤销" aria-label="撤销" disabled={!ready || !canUndo}
+              icon={<HistoryArrow />} onClick={() => undo(editor.current!)} />
+            <Button size="small" type="text" title="重做" aria-label="重做" disabled={!ready || !canRedo}
+              icon={<HistoryArrow forward />} onClick={() => redo(editor.current!)} />
+          </>}
+          {!external && <><Button size="small" type="text" title="复制全文" aria-label="复制全文" disabled={!ready}
+            icon={<CopyOutlined />} onClick={() => copyText(editor.current!.state.doc.toString())} />
+          <Button size="small" type="text" title="重新载入" aria-label="重新载入" disabled={loading || pending}
+            icon={<ReloadOutlined />} onClick={reload} /></>}
+        </div>
+        {external && ready && <FileConflict key={external.revision} action={external.action}
+          file={file.remote ?? { kind: 'local', path: file.target }} content={content}
+          copy={() => void copyText(content())} reload={reload} replace={save} />}
+        {error && <div role="alert" className="editor-error">{error}</div>}
+        <div className="editor-body">
+          <div className="editor-mount" ref={mount} inert={loading} hidden={!!preview} />
+          {find.content}
+          {preview && ready && <DocumentPreview format={preview} doc={editor.current!.state.doc} />}
+          {loading && <Spin />}
+        </div>
+      </div>
+      <EditorAssistant file={file} openRef={openAssistant} selected={selected} capture={() => {
+        const state = editor.current?.state;
+        if (!state) return;
+        const { from, to, empty } = state.selection.main;
+        return { text: empty ? state.doc.toString() : state.doc.sliceString(from, to), selection: !empty };
+      }} />
     </div>
   </section>;
 }

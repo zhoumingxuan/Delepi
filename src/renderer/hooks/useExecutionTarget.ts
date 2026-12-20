@@ -23,13 +23,14 @@ export function useExecutionTarget(id: string | null, project?: Project) {
     return () => window.removeEventListener('storage', sync);
   }, [id]);
   const saved = useMemo(() => choice?.key === key ? choice.value : id ? readChoice(id) : null, [choice, key, id]);
-  const remote = useMemo(() => project?.ssh ? snapshotTarget({
+  const remote = useMemo(() => project?.isLocal === false && project.ssh ? snapshotTarget({
     kind: 'ssh', projectId: project.id, ssh: project.ssh,
   }) : undefined, [project]);
   const local = useMemo(() => !project ? localTarget : isAbsoluteDirectory(project.path)
     ? snapshotTarget({ kind: 'local', projectId: project.id, projectDirectory: project.path }) : undefined, [project]);
   // 未选过环境时跟随项目。已保存的远端目标发生变化时仍须重选。
-  const target = !saved ? remote ?? local : saved === 'local' ? local :
+  const defaultTarget = project?.isLocal === false ? remote : local;
+  const target = !saved ? defaultTarget : saved === 'local' ? local :
     remote && saved === targetKey(remote) ? remote : undefined;
   const select = useCallback((next: ExecutionTarget, conversationId = id) => {
     const value = targetKey(next);

@@ -1,7 +1,7 @@
 /**
  * SQLite 数据库适配器
- * 数据表：team_roles / role_tools / conversations / messages / context_compressions / settings / model_profiles / team_members / team_member_skills / memories / memory_relations
- * conversations 含列 model_profile_id（会话级模型方案绑定），
+ * 数据表：team_roles / role_tools / projects / conversations / messages / context_compressions / settings / model_profiles / team_members / team_member_skills / memories / memory_relations
+ * conversations.project_id 关联项目，model_profile_id 关联模型方案。
  * 存量库就地 ALTER TABLE ADD COLUMN 补建 + 存量行回填空串；不 DROP、不重建、不动既有列。
  * 值守模式的指令邮件一律不落库（不创建值守状态/已处理两张表；存量库中的
  * 两张旧表保留不动——仅代码不再创建、不再读写，且不执行任何 DROP/ALTER）
@@ -33,7 +33,6 @@ function resolveDbPath(): string {
 const SCHEMA_SQL = `-- ============================================================================
 -- SQLite 数据库 Schema
 -- 自动生成，请勿手动编辑
--- 包含 10 张表和 8 条索引，全部使用 IF NOT EXISTS
 -- ============================================================================
 
 -- PRAGMA 配置（仅在新数据库创建时执行）
@@ -42,11 +41,23 @@ PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
 
 -- ============================================================================
--- 1. 对话表
+-- 1. 项目与对话
 -- ============================================================================
+CREATE TABLE IF NOT EXISTS projects (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL UNIQUE,
+    path TEXT NOT NULL DEFAULT '',
+    is_local INTEGER NOT NULL CHECK (is_local IN (0, 1)), -- 1 本机，0 远端
+    ssh_json TEXT CHECK (ssh_json IS NULL OR json_valid(ssh_json)),
+    aes_key BLOB NOT NULL CHECK (typeof(aes_key) = 'blob' AND length(aes_key) = 32),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS conversations (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL DEFAULT '新对话',
+    project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
     is_running INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
@@ -157,6 +168,7 @@ CREATE TABLE IF NOT EXISTS memory_relations (
 -- ============================================================================
 -- 索引
 -- ============================================================================
+CREATE INDEX IF NOT EXISTS idx_conversations_project_id ON conversations(project_id) WHERE project_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_conversations_updated_at ON conversations(updated_at DESC, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_messages_conversation_seq ON messages(conversation_id, seq);
 CREATE INDEX IF NOT EXISTS idx_context_compressions_conversation_max_seq ON context_compressions(conversation_id, max_message_seq DESC);
@@ -165,6 +177,19 @@ CREATE INDEX IF NOT EXISTS idx_memories_active ON memories(COALESCE(last_queried
 CREATE INDEX IF NOT EXISTS idx_memories_created_at ON memories(created_at);
 CREATE INDEX IF NOT EXISTS idx_memory_relations_related ON memory_relations(related_memory_id);
 `;
+
+// 存量数据库升级，保持与内联建库脚本中的项目表和索引一致。
+const PROJECTS_DDL = `CREATE TABLE IF NOT EXISTS projects (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL UNIQUE,
+    path TEXT NOT NULL DEFAULT '',
+    is_local INTEGER NOT NULL CHECK (is_local IN (0, 1)), -- 1 本机，0 远端
+    ssh_json TEXT CHECK (ssh_json IS NULL OR json_valid(ssh_json)),
+    aes_key BLOB NOT NULL CHECK (typeof(aes_key) = 'blob' AND length(aes_key) = 32),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);`;
+const PROJECT_INDEX_DDL = 'CREATE INDEX IF NOT EXISTS idx_conversations_project_id ON conversations(project_id) WHERE project_id IS NOT NULL;';
 
 /**
  * conversations.model_profile_id 就地补建 DDL
@@ -634,9 +659,23 @@ export function getDb(): Database.Database {
     } else {
       console.log(`[SQLite] Database file existed but tables missing, re-initialized at: ${dbPath}`);
     }
-    console.log(`[SQLite] Tables: conversations, messages, context_compressions, settings, model_profiles, team_members, team_member_skills, memories, memory_relations`);
+    console.log(`[SQLite] Tables: projects, conversations, messages, context_compressions, settings, model_profiles, team_members, team_member_skills, memories, memory_relations`);
   } else {
     console.log(`[SQLite] Database already exists, skipping DDL/PRAGMA: ${dbPath}`);
+
+    dbInstance.exec(PROJECTS_DDL);
+    if (!columnExists(dbInstance, 'projects', 'is_local')) {
+      // 早期项目表只支持本机和 SSH。只在补列时区分一次，后续以 is_local 为准。
+      const db = dbInstance;
+      db.transaction(() => {
+        db.exec('ALTER TABLE projects ADD COLUMN is_local INTEGER NOT NULL DEFAULT 1 CHECK (is_local IN (0, 1))');
+        db.exec('UPDATE projects SET is_local = 0 WHERE ssh_json IS NOT NULL');
+      })();
+    }
+    if (!columnExists(dbInstance, 'conversations', 'project_id')) {
+      dbInstance.exec('ALTER TABLE conversations ADD COLUMN project_id TEXT REFERENCES projects(id) ON DELETE SET NULL');
+    }
+    dbInstance.exec(PROJECT_INDEX_DDL);
 
     // conversations.model_profile_id 就地补建（ADD COLUMN + 存量行回填空串；
     // 不 DROP 表、不删改既有列、不重建表）

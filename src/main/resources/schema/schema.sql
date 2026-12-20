@@ -1,7 +1,6 @@
 -- ============================================================================
 -- SQLite 数据库 Schema
 -- 自动生成，请勿手动编辑
--- 包含 8 张表和 7 条索引，全部使用 IF NOT EXISTS
 -- 本文件为开发参考镜像，运行时以 src/main/db/sqlite-adapter.ts 内联 SCHEMA_SQL 为准（打包生效=内联版）
 -- ============================================================================
 
@@ -11,11 +10,23 @@ PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
 
 -- ============================================================================
--- 1. 对话表
+-- 1. 项目与对话
 -- ============================================================================
+CREATE TABLE IF NOT EXISTS projects (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL UNIQUE,
+    path TEXT NOT NULL DEFAULT '',
+    is_local INTEGER NOT NULL CHECK (is_local IN (0, 1)), -- 1 本机，0 远端
+    ssh_json TEXT CHECK (ssh_json IS NULL OR json_valid(ssh_json)),
+    aes_key BLOB NOT NULL CHECK (typeof(aes_key) = 'blob' AND length(aes_key) = 32),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS conversations (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL DEFAULT '新对话',
+    project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
     is_running INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
@@ -126,6 +137,7 @@ CREATE TABLE IF NOT EXISTS memory_relations (
 -- ============================================================================
 -- 索引
 -- ============================================================================
+CREATE INDEX IF NOT EXISTS idx_conversations_project_id ON conversations(project_id) WHERE project_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_conversations_updated_at ON conversations(updated_at DESC, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_messages_conversation_seq ON messages(conversation_id, seq);
 CREATE INDEX IF NOT EXISTS idx_context_compressions_conversation_max_seq ON context_compressions(conversation_id, max_message_seq DESC);

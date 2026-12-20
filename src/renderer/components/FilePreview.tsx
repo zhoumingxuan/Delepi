@@ -3,8 +3,9 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { Alert, Button, Spin, Upload } from 'antd';
 import { CodeHighlighter } from '@ant-design/x';
 import { copyText, fileKind, localUrl, type WorkspaceFile } from '../lib/workspace-files';
-import { WordPreview } from './WordPreview';
-import { notifySmartEdit, useSmartEdit } from './SmartEdit';
+import type { WordDraft } from '@shared/project-files';
+import { WordPreview, type WordMode } from './WordPreview';
+import { notifyFileSaved, EditorAssistant } from './SmartEdit';
 import { DiffView } from './DiffView';
 import { PreviewImage } from './PreviewImage';
 
@@ -61,8 +62,14 @@ function SourceFile({ data, name }: { data: ArrayBuffer; name: string }) {
   </>;
 }
 
-export default function FilePreview({ file, conversationId, onQuote, onDraftChange }: {
-  onDraftChange?: (active: boolean) => void;
+async function versionOf(data: ArrayBuffer) {
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+  return Array.from(hash, n => n.toString(16).padStart(2, '0')).join('');
+}
+
+export default function FilePreview({ file, conversationId, onQuote, editor, wordMode, onWordMode, copyOpen }: {
+  wordMode: WordMode; onWordMode: (mode: WordMode) => void; copyOpen: boolean;
+  editor: boolean;
   file: WorkspaceFile; conversationId: string | null; onQuote?: (excerpt: string) => void;
 }) {
   const kind = fileKind(file.name);
@@ -71,34 +78,21 @@ export default function FilePreview({ file, conversationId, onQuote, onDraftChan
   const [external, setExternal] = useState<'save' | 'rename' | 'delete'>();
   const [officeData, setOfficeData] = useState<ArrayBuffer>();
   const [revision, setRevision] = useState(0);
-  const smart = useSmartEdit({
-    available: !!officeData && !file.uploaded && (kind === 'word' || kind === 'sheet'),
-    scope: kind === 'word' ? 'Word 段落' : 'Excel 单元格',
-    office: true, remote: !!file.remote,
-    onDraftChange,
-    async capture() {
-      const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', officeData!));
-      const version = Array.from(hash, n => n.toString(16).padStart(2, '0')).join('');
-      return {
-        source: { kind: kind === 'word' ? 'word' : 'sheet', name: file.name,
-          file: file.remote ?? { kind: 'local', path: file.target }, version },
-        apply() {
-          notifySmartEdit(file.remote ?? { kind: 'local', path: file.target });
-          setOfficeData(undefined);
-          setContent(<Spin />);
-          setRevision(n => n + 1);
-        },
-      };
-    },
-  });
+  async function saveWord(edits: WordDraft['edits']) {
+    const target = file.remote ?? { kind: 'local' as const, path: file.target };
+    const result = await window.electronAPI.projectFiles.saveWord(target, { version: await versionOf(officeData!), edits });
+    if ('error' in result) return result.error;
+    setOfficeData(result.data);
+    notifyFileSaved(target);
+  }
   useFileChanges(file, setExternal);
   useEffect(() => {
-    if (!smart.activeDraft && external === 'save') {
+    if (wordMode === 'view' && external === 'save') {
       setExternal(undefined);
       setContent(<Spin />);
       setRevision(n => n + 1);
     }
-  }, [external, smart.activeDraft]);
+  }, [external, wordMode]);
   useEffect(() => {
     setFailed('');
     setOfficeData(undefined);
@@ -136,7 +130,7 @@ export default function FilePreview({ file, conversationId, onQuote, onDraftChan
       if (signal.aborted) return;
       if (kind === 'word') {
         setOfficeData(data);
-        setContent(<WordPreview data={data} />);
+        setContent(<Spin />);
       } else if (kind === 'sheet') {
         setOfficeData(data);
         setContent(<Suspense fallback={<Spin />}><SheetPreview data={data} onQuote={onQuote} /></Suspense>);
@@ -147,10 +141,12 @@ export default function FilePreview({ file, conversationId, onQuote, onDraftChan
     void load().catch(() => { if (!signal.aborted) setFailed(file.remote ? '此文件暂时无法预览' : failure); });
     return () => { controller.abort(); if (blob) URL.revokeObjectURL(blob); };
   }, [kind, file, conversationId, onQuote, revision]);
-  return <div className="file-preview">
-    {external && <Alert type="warning" title={external === 'save' ? '其他窗口已更新文件，结束当前草稿后刷新预览。'
+  const view = <div className="file-preview">
+    {external && <Alert type="warning" title={external === 'save' ? '文件已在其他窗口更改。请先复制要保留的修改，退出编辑后将刷新预览。'
       : external === 'rename' ? '文件或上级目录已改名，请从新位置打开。' : '文件已删除，当前显示的是此前的预览。'} />}
-    {smart.visible && <div className="smart-office">{smart.panel}</div>}
-    {failed ? <Alert type="warning" title={failed} /> : content}
+    {failed ? <Alert type="warning" title={failed} /> : kind === 'word' && officeData ?
+      <WordPreview data={officeData} mode={wordMode} onMode={onWordMode} remote={!!file.remote}
+        onSave={file.uploaded || copyOpen || external ? undefined : saveWord} /> : content}
   </div>;
+  return editor ? <div className="editor-surface">{view}<EditorAssistant file={file} /></div> : view;
 }

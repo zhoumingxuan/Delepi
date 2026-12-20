@@ -1,9 +1,8 @@
-import type { ProjectPath } from './project-files';
+import type { ExecutionTarget } from './project-ssh';
 
 export const editEfforts = ['', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 
 export interface EditSettings {
-  enabled: boolean;
   baseUrl: string;
   model: string;
   hasKey: boolean;
@@ -13,28 +12,27 @@ export interface EditSettings {
   showThinking: boolean;
 }
 
-export type EditSource =
-  | { kind: 'text'; name: string; text: string; selection: boolean }
-  | { kind: 'word' | 'sheet'; name: string; file: ProjectPath; version: string };
-
-export type EditOrigin = { conversationId?: string; projectId?: string };
+export type EditSource = {
+  kind: 'text' | 'word' | 'sheet';
+  name: string;
+  path: string;
+  text?: string;
+  selection?: boolean;
+};
+export type EditorProject = ExecutionTarget & { projectId: string; conversationId?: string };
+export type EditorRect = { panel?: string; x: number; y: number; width: number; height: number };
 export type EditRequest =
   | { action: 'settings' }
   | { action: 'configure'; settings: EditSettings; apiKey?: string; mcpConfig?: string }
   | { action: 'mcpConfig' }
   | { action: 'testMcp'; mcpConfig: string }
-  | { action: 'start'; id: string; source: EditSource; instruction: string; origin?: EditOrigin }
-  | { action: 'reply'; id: string; instruction: string; approvePython?: boolean; approveMcp?: boolean }
-  | { action: 'screen'; id: string; rect?: { panel?: string; x: number; y: number; width: number; height: number } }
-  | { action: 'apply' | 'cancel'; id: string };
+  | { action: 'ask'; id: string; requestId: string; project: EditorProject; source: EditSource; question: string; rect?: EditorRect }
+  | { action: 'stop' | 'close'; id: string };
 
-export type OfficeChange = { label: string; before: string; after: string };
-export type EditResponse =
-  | { error: string }
-  | { settings: EditSettings }
-  | { mcpConfig: string }
-  | { mcpTools: string[] }
-  | { capture: true }
-  | { done: true; text?: string }
-  | { question: string; options: string[]; pythonCode?: string; mcpArgs?: string; thinking?: string }
-  | { summary: string; text?: string; changes?: OfficeChange[]; patch?: string; thinking?: string };
+export type EditResponse = { mcpConfig: string } | { mcpTools: string[] } | { error: string } | { settings: EditSettings } | { done: true };
+export type AssistantUpdate =
+  | { type: 'content' | 'reasoning'; delta: string }
+  | { type: 'retry' }
+  | { type: 'turn'; content: string; thinking?: string; calls: { id: string; name: string; arguments: string }[] }
+  | { type: 'result'; id: string; success: boolean; result: string };
+export type AssistantEvent = { requestId: string; update: AssistantUpdate };

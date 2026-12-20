@@ -7,6 +7,8 @@ export interface WorkspaceFile {
   size?: number;
   uploaded?: boolean;
   remote?: RemotePath;
+  projectName?: string;
+  project?: import('@shared/smart-edit').EditorProject;
   versionSource?: VersionSource;
   edit?: boolean;
 }

@@ -66,6 +66,7 @@ export function resolveToolGroupStatus(messages: ChatMessage[]): ToolGroupStatus
 interface ToolCallGroupCardProps {
   /** 组内小工具消息（连续 ≥1 条，按消息序列原顺序） */
   messages: ChatMessage[];
+  countOnly?: boolean;
   /** 工具摘要（透传给子卡 ChatMessageContent；当前全链为空） */
   toolSummaries?: ToolSummary[];
   /** 当前会话 ID（透传） */
@@ -79,6 +80,7 @@ interface ToolCallGroupCardProps {
 
 export const ToolCallGroupCard = memo(function ToolCallGroupCard({
   messages,
+  countOnly = false,
   toolSummaries,
   conversationId,
   executorPanel,
@@ -86,13 +88,16 @@ export const ToolCallGroupCard = memo(function ToolCallGroupCard({
   /** 手动切换态：null=未手动（跟随状态默认）；true/false=已手动固定 */
   const [userToggled, setUserToggled] = useState<boolean | null>(null);
   const status = resolveToolGroupStatus(messages);
-  const expanded = userToggled ?? (status === 'loading');
-  const toggle = () => setUserToggled((prev) => !(prev ?? (status === 'loading')));
+  const total = '共调用工具 ' + messages.length + ' 次';
+  const autoExpand = !countOnly && status === 'loading';
+  const expanded = userToggled ?? autoExpand;
+  const toggle = () => setUserToggled((prev) => !(prev ?? autoExpand));
   /**
    * 组头分项统计：聚合键 = resolveToolDisplayName 的返回标签（toolSummaries → 内置映射 → 原始名），
    * 顺序 = 组内首次出现顺序（不排序）；同显示名合并计数；缺失 name 的消息跳过不计。
    */
   const toolStats = useMemo(() => {
+    if (countOnly) return [];
     const stats: { label: string; count: number }[] = [];
     for (const message of messages) {
       const toolName = message.toolCall?.name;
@@ -103,7 +108,7 @@ export const ToolCallGroupCard = memo(function ToolCallGroupCard({
       else stats.push({ label, count: 1 });
     }
     return stats;
-  }, [messages, toolSummaries]);
+  }, [messages, toolSummaries, countOnly]);
   const statusIcon = status === 'loading' ? (
     <LoadingOutlined />
   ) : status === 'error' ? (
@@ -122,7 +127,7 @@ export const ToolCallGroupCard = memo(function ToolCallGroupCard({
         tabIndex={0}
         aria-expanded={expanded}
         aria-label={
-          toolStats.length > 0
+          countOnly ? total : toolStats.length > 0
             ? `工具调用，共 ${messages.length} 个：${toolStats.map(({ label, count }) => `${label} ${count} 次`).join('，')}`
             : `工具调用，共 ${messages.length} 个`
         }
@@ -137,10 +142,10 @@ export const ToolCallGroupCard = memo(function ToolCallGroupCard({
         <span className={`chat-tool-group-status chat-tool-group-status-${status}`}>
           {statusIcon}
         </span>
-        <span className="chat-tool-group-title">工具调用</span>
-        <span className="chat-tool-group-stats">
+        <span className="chat-tool-group-title">{countOnly ? total : '工具调用'}</span>
+        {!countOnly && <span className="chat-tool-group-stats">
           {toolStats.map(({ label, count }) => `${label} ×${count}`).join(' · ')}
-        </span>
+        </span>}
         <RightOutlined
           className={
             expanded

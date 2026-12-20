@@ -1,3 +1,4 @@
+import type { WordMode } from './WordPreview';
 import { createContext, lazy, Suspense, useCallback, useLayoutEffect, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { App, Button, Modal, Spin } from 'antd';
 import { fileKind, openLocal, type PreviewFormat, type WorkspaceFile } from '../lib/workspace-files';
@@ -6,7 +7,6 @@ import { IPC_DIALOG } from '@shared/ipc-channels';
 import { usePanelDocument } from './PanelWindow';
 import '../styles/workspace.css';
 import { PaneDivider } from './PaneDivider';
-import { SmartEditOrigin } from '../lib/smart-edit-origin';
 import { DockLayout } from './DockLayout';
 import type { OfficeCopy } from '@shared/project-files';
 
@@ -132,9 +132,11 @@ export function FileViewer({ children, initialPath }: { children: ReactNode; ini
     if (!file.uploaded && (file.edit || (file.versionSource && ['word', 'sheet', 'pdf', 'image', 'video'].includes(fileKind(file.name))))) {
       file.leaveOrigin?.();
       setActive(null);
-      editFile(file, file.preview);
+      const project = file.project;
+      editFile(project && project.projectId === projectId && conversationId
+        ? { ...file, project: { ...project, conversationId } } : file, file.preview);
     } else setActive(file);
-  }, [message, editFile]);
+  }, [message, editFile, conversationId, projectId]);
   return <ChatBindings.Provider value={connect}><Viewer.Provider value={open}>
     <DockLayout onDockEditor={() => changeSplit(true)}>
       <div className="workspace-stage" inert={editing && !docked}>
@@ -145,15 +147,13 @@ export function FileViewer({ children, initialPath }: { children: ReactNode; ini
         </EditingFiles.Provider>
       </div>
       {docked && <PaneDivider pane="editor" />}
-      <SmartEditOrigin.Provider value={{ projectId, conversationId: conversationId ?? undefined }}>
       {!!editors.tabs.length && <EditorWorkspace workspace={editors} docked={docked} wide={wide && !standalone}
         standalone={standalone} showChat={() => { attach.current = true; window.electronAPI.openMainWindow(); }}
         renderPreview={(file, panel) => <PreviewWindow file={file} panel={panel} conversationId={null}
-          onQuote={onQuote && (value => onQuote(file, value))} onClose={panel.close} />}
+          onQuote={onQuote && file.project?.projectId === projectId ? value => onQuote(file, value) : undefined} onClose={panel.close} />}
         onToggle={() => changeSplit(!docked)} />}
       {active && <PreviewWindow file={active} conversationId={conversationId} onQuote={quote}
         onClose={() => setActive(null)} onEdit={() => open({ ...active, edit: true })} />}
-      </SmartEditOrigin.Provider>
     </DockLayout>
   </Viewer.Provider></ChatBindings.Provider>;
 }
@@ -165,7 +165,8 @@ function PreviewWindow({ file, conversationId, onQuote, onEdit, onClose, panel }
 }) {
   const { message, modal } = App.useApp();
   const doc = usePanelDocument();
-  const [hasDraft, setHasDraft] = useState(false);
+  const [wordMode, setWordMode] = useState<WordMode>('view');
+  const wordDirty = wordMode === 'dirty' || wordMode === 'saving';
   const [copy, setCopy] = useState<OfficeCopy>();
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -199,10 +200,14 @@ function PreviewWindow({ file, conversationId, onQuote, onEdit, onClose, panel }
   }
 
   const confirmLeave = useCallback((action: () => void) => {
-    if (!hasDraft) return action();
-    modal.confirm({ title: '放弃智能编辑草稿？', content: file.name, okText: '放弃草稿', cancelText: '继续编辑',
-      okButtonProps: { danger: true }, autoFocusButton: 'cancel', getContainer: doc.body, onOk: action });
-  }, [hasDraft, file.name, modal, doc]);
+    if (wordMode === 'saving') return;
+    if (wordDirty) {
+      modal.confirm({ title: '放弃未保存的修改？', content: file.name, okText: '放弃修改', cancelText: '继续编辑',
+        okButtonProps: { danger: true }, autoFocusButton: 'cancel', getContainer: doc.body, onOk: action });
+      return;
+    }
+    action();
+  }, [wordMode, wordDirty, file.name, modal, doc]);
   const latest = useRef(confirmLeave);
   latest.current = confirmLeave;
   const send = useRef(onQuote);
@@ -215,21 +220,28 @@ function PreviewWindow({ file, conversationId, onQuote, onEdit, onClose, panel }
     guard.current = action => { if (!busy) confirmLeave(action); };
     return () => { guard.current = null; };
   }, [guard, busy, confirmLeave]);
-  useLayoutEffect(() => { panel?.setDirty(hasDraft || busy); }, [hasDraft, busy, panel?.setDirty]);
+  useLayoutEffect(() => { panel?.setDirty(wordDirty || busy); }, [wordDirty, busy, panel?.setDirty]);
+  useEffect(() => {
+    if (!wordDirty) return;
+    const protect = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = true; };
+    window.addEventListener('beforeunload', protect);
+    return () => window.removeEventListener('beforeunload', protect);
+  }, [wordDirty]);
   const actions = <>
     {onQuote && !copy && ['code','word'].includes(kind) && <QuoteSelection onQuote={quote} />}
     {kind === 'code' && onEdit && !file.uploaded && <Button size="small" onClick={onEdit}>编辑</Button>}
     {!remote && !panel && <Button size="small" onClick={() => openLocal(file.target)}>
       {file.uploaded ? '打开附件' : office ? '编辑原文件' : '打开原文件'}</Button>}
-    {remote && office && !copy && <Button size="small" loading={busy} onClick={editCopy}>编辑本机副本</Button>}
+    {remote && office && !copy && <Button size="small" loading={busy} disabled={wordMode !== 'view'} onClick={editCopy}>编辑本机副本</Button>}
   </>;
   const footer = copy && <div className="office-copy">
     <span title={copy.path}>请先在本机保存并关闭副本，再保存到远端。</span>
     <Button disabled={busy} title={copy.path} onClick={() => openLocal(copy.path)}>打开本机副本</Button>
     <Button type="primary" loading={busy} onClick={() => confirmLeave(saveCopy)}>保存到远端</Button>
   </div>;
-  const content = <Suspense fallback={<Spin />}><FilePreview key={revision} file={file}
-    onQuote={onQuote ? quote : undefined} onDraftChange={setHasDraft} conversationId={conversationId} /></Suspense>;
+  const content = <Suspense fallback={<Spin />}><FilePreview editor={!!panel} key={revision} file={file}
+    wordMode={wordMode} onWordMode={setWordMode} copyOpen={busy || !!copy}
+    onQuote={onQuote ? quote : undefined} conversationId={conversationId} /></Suspense>;
   if (panel) return panel.render(actions, content, footer);
   return <Modal open centered width={kind === 'word' ? 'min(1240px, 94vw)' : 'min(1080px, 92vw)'}
     className={office ? 'file-viewer office-viewer' : 'file-viewer'} onCancel={() => { if (!busy) confirmLeave(onClose); }} closable={!busy} maskClosable={!copy && !busy}

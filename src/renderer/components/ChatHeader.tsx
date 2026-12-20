@@ -6,7 +6,6 @@ import {
   MenuUnfoldOutlined, PlusOutlined, SearchOutlined, SettingOutlined,
 } from '@ant-design/icons';
 import type { SidebarConversation } from './Sidebar';
-import type { Project } from '../hooks/useProjects';
 
 export type Panel = 'tasks';
 
@@ -61,23 +60,21 @@ export function ChatHeader(props: HeaderProps) {
 
 interface QuickProps {
   conversations: SidebarConversation[];
-  projects: Project[];
   commands: { label: string; run: () => void }[];
   onSelect: (id: string) => void;
   onClose: () => void;
 }
 
-export function QuickOpen({ conversations, projects, commands, onSelect, onClose }: QuickProps) {
+export function QuickOpen({ conversations, commands, onSelect, onClose }: QuickProps) {
   const [text, setText] = useState('');
   const [index, setIndex] = useState(0);
   const query = text.trim().toLocaleLowerCase();
   const options = commands.filter(c => c.label.toLocaleLowerCase().includes(query))
     .map(c => ({ ...c, id: c.label, info: '操作' }));
-  const owners = new Map(projects.flatMap(p => p.ids.map(id => [id, p.name] as const)));
   for (const item of conversations) {
     if (options.length >= 40) break;
     const label = item.title?.trim() || '未命名对话';
-    const info = [owners.get(item.id), (item.updatedAt || item.createdAt)?.slice(0, 10)]
+    const info = [item.projectName, (item.updatedAt || item.createdAt)?.slice(0, 10)]
       .filter(Boolean).join(' · ');
     if ((label + ' ' + info).toLocaleLowerCase().includes(query)) {
       options.push({ id: item.id, label, info, run: () => onSelect(item.id) });

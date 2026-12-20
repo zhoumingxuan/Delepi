@@ -19,6 +19,8 @@ import { copyText, fileKind, previewFormat, type PreviewFormat } from '../lib/wo
 import '../styles/remote-directory.css';
 
 type BrowserProps = {
+  projectId: string;
+  projectName: string;
   target: ProjectSsh | string;
   onInsert?: (path: string) => void;
 };
@@ -36,7 +38,7 @@ function QuoteIcon() {
   );
 }
 
-const FileRow = memo(function FileRow({ name, type, ignored, path, onInsert, target, relative }: BrowserProps & {
+const FileRow = memo(function FileRow({ projectId, projectName, name, type, ignored, path, onInsert, target, relative }: BrowserProps & {
   path: string; relative: string; ignored?: boolean;
 } & DirectoryEntry) {
   const view = useFileViewer();
@@ -46,7 +48,9 @@ const FileRow = memo(function FileRow({ name, type, ignored, path, onInsert, tar
     ? { target, relative } : undefined;
   const format = previewFormat(name);
   const open = (preview?: PreviewFormat) => view({
-    name, target: path, versionSource, preview,
+    name, target: path, versionSource, preview, projectName,
+    project: typeof target === 'string' ? { kind: 'local', projectId, projectDirectory: target }
+      : { kind: 'ssh', projectId, ssh: target },
     remote: typeof target === 'string' ? undefined : { kind: 'ssh', target, relative },
     edit: (kind === 'other' || kind === 'code') && !/\.(patch|diff)$/i.test(name),
   });
@@ -78,7 +82,7 @@ type BranchProps = BrowserProps & {
 const pageSize = 80;
 
 const Branch = memo(function DirectoryBranch({
-  target, onInsert, relative, revision, folder, path, ignored, ignoredPaths, onFailure, subscribe, reader,
+  projectId, projectName, target, onInsert, relative, revision, folder, path, ignored, ignoredPaths, onFailure, subscribe, reader,
 }: BranchProps) {
   const [open, setOpen] = useState(!folder);
   const [limit, setLimit] = useState(pageSize);
@@ -161,9 +165,9 @@ const Branch = memo(function DirectoryBranch({
           const path = data.directory + (data.directory.endsWith(separator) ? '' : separator) + item.name;
           const child = relative ? `${relative}/${item.name}` : item.name;
           return item.type === 'directory'
-            ? <Branch key={item.name} target={target} onInsert={onInsert} folder={item.name} path={path} ignored={ignored || ignoredPaths.has(child) || item.name === '.git'}
+            ? <Branch projectId={projectId} projectName={projectName} key={item.name} target={target} onInsert={onInsert} folder={item.name} path={path} ignored={ignored || ignoredPaths.has(child) || item.name === '.git'}
                 relative={child} ignoredPaths={ignoredPaths} reader={reader} revision={revision} onFailure={onFailure} subscribe={subscribe} />
-            : <FileRow key={item.name} target={target} relative={child} name={item.name} type={item.type} ignored={ignored || ignoredPaths.has(child)} path={path} onInsert={onInsert} />;
+            : <FileRow projectId={projectId} projectName={projectName} key={item.name} target={target} relative={child} name={item.name} type={item.type} ignored={ignored || ignoredPaths.has(child)} path={path} onInsert={onInsert} />;
         })}
         {limit < data.entries.length && <Button type="link" size="small" onClick={() => setLimit(n => n + pageSize)}>
           显示更多（剩余 {data.entries.length - limit}）
@@ -174,8 +178,8 @@ const Branch = memo(function DirectoryBranch({
 });
 
 export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
-  projectId, target, onSelectMode, onInsert, access, onEdit, remoteReader,
-}: BrowserProps & { projectId: string; remoteReader?: DirectoryReader; onSelectMode?: (remote: boolean) => void; access: RootAccess; onEdit: () => void }) {
+  projectId, projectName, target, onSelectMode, onInsert, access, onEdit, remoteReader,
+}: BrowserProps & { remoteReader?: DirectoryReader; onSelectMode?: (remote: boolean) => void; access: RootAccess; onEdit: () => void }) {
   const reader = useMemo(() => typeof target !== 'string' && remoteReader
     ? remoteReader : createDirectoryReader(target), [target, remoteReader]);
   const [revision, setRevision] = useState(0);
@@ -232,7 +236,7 @@ export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
       if ((e.target as Element).closest('.remote-file, .remote-root, .remote-folder')) select('');
     }}>
       <TreeContext.Provider value={tree}>
-        <Branch ignoredPaths={ignoredPaths} reader={reader} target={target} revision={revision} relative="" onInsert={onInsert} onFailure={access.check} subscribe={subscribe} />
+        <Branch projectId={projectId} projectName={projectName} ignoredPaths={ignoredPaths} reader={reader} target={target} revision={revision} relative="" onInsert={onInsert} onFailure={access.check} subscribe={subscribe} />
       </TreeContext.Provider>
     </div>
     <ProjectChanges projectId={projectId} target={target} onIgnored={updateIgnored} selected={selection} select={select}

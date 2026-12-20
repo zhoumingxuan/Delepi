@@ -6,12 +6,40 @@ import type { ProjectFiles, RemotePath } from '../../../shared/project-files';
 import { withProjectPath } from '../ssh/directory';
 import { readSnapshot, replaceSnapshot } from '../ssh/project-file';
 import { fileOperation, officeLimit, ProjectFileError, requireVersion } from './common';
-import { readLocal } from './local';
+import { updateWordText } from './word-text';
+import { readLocal, replaceLocal } from './local';
 
 export const preview: ProjectFiles['preview'] = async file => {
   if (file?.kind !== 'ssh') return { error: '文件位置无效' };
   return withProjectPath(file.target, file.relative, '无法打开文件', async (sftp, name) => {
     const { bytes } = await readSnapshot(sftp, name, officeLimit);
+    return { data: Uint8Array.from(bytes).buffer };
+  });
+};
+
+export const saveWord: ProjectFiles['saveWord'] = async (file, draft) => {
+  const name = file?.kind === 'local' ? file.path : file?.kind === 'ssh' ? file.relative : '';
+  const { version, edits } = draft ?? {};
+  if (typeof name !== 'string' || !/\.docx$/i.test(name) || !/^[a-f0-9]{64}$/.test(version) ||
+      !Array.isArray(edits) || !edits.length || edits.length > 500 ||
+      edits.some(edit => !/^P[1-9]\d*\.[1-9]\d*$/.test(edit?.id) || typeof edit.text !== 'string')) {
+    return { error: '文档或修改内容无效，未保存' };
+  }
+  function update(original: { version: string; bytes: Buffer; readOnly?: string }) {
+    requireVersion(original, version);
+    return updateWordText(original.bytes, edits);
+  }
+  const error = '保存失败，请检查文件是否被占用或没有写入权限';
+  if (file.kind === 'ssh') return withProjectPath(file.target, file.relative, error, async (sftp, path) => {
+    const original = await readSnapshot(sftp, path, officeLimit);
+    const bytes = update(original);
+    await replaceSnapshot(sftp, path, original, bytes, officeLimit);
+    return { data: Uint8Array.from(bytes).buffer };
+  });
+  return fileOperation(error, async () => {
+    const original = await readLocal(name, officeLimit);
+    const bytes = update(original);
+    await replaceLocal(original, bytes, officeLimit);
     return { data: Uint8Array.from(bytes).buffer };
   });
 };

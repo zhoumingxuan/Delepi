@@ -94,10 +94,13 @@ type QueuedSend = { text: string; executionTarget: ExecutionTarget; conversation
 
 export function ChatShell() {
   const { message: messageApi } = AntApp.useApp();
+  const workspace = useProjects();
 
   const {
     messages,
     historyReady,
+    filter,
+    selectHistory,
     messageLoading,
     conversationId,
     conversations,
@@ -124,29 +127,39 @@ export function ChatShell() {
     /** ：取消待收口标记查询 / 可重发通知订阅 */
     isConversationCancelPendingSettle,
     onCancelPendingSettleReissue,
-  } = useChat({ messageApi: { error: (content: string) => messageApi.error(content) } });
+  } = useChat({ projectsReady: !workspace.loading && !workspace.unavailable, messageApi: { error: (content: string) => messageApi.error(content) } });
 
-  const workspace = useProjects(conversationId);
-  const { assign, filter, setFilter, forget, conversationFor } = workspace;
-  const browsing = workspace.projects.find(p => p.id === filter);
+  const { forget, byId } = workspace;
+  const browsing = byId.get(filter);
+  const activeConversation = useMemo(
+    () => conversations.find(c => c.id === conversationId),
+    [conversations, conversationId],
+  );
+  const lastViewed = useRef(new Map<string, string>());
   useLayoutEffect(() => {
-    window.electronAPI?.ssh?.selectProject?.(browsing?.ssh);
+    if (activeConversation) lastViewed.current.set(activeConversation.projectId ?? 'none', activeConversation.id);
+  }, [activeConversation]);
+  const browsingRemote = browsing?.isLocal === false;
+  const browsingSsh = browsingRemote ? browsing.ssh : undefined;
+  useLayoutEffect(() => {
+    window.electronAPI?.ssh?.selectProject?.(browsingSsh);
     return () => window.electronAPI?.ssh?.selectProject?.();
-  }, [browsing?.id, browsing?.ssh]);
+  }, [browsing?.id, browsingSsh]);
   useEffect(() => { window.electronAPI?.viewing?.(conversationId); }, [conversationId]);
   const historyRef = useRef(conversations);
   historyRef.current = conversations;
+  const reveal = useCallback(async (id: unknown) => {
+    if (typeof id !== 'string') return;
+    const history = await selectHistory('');
+    if (!history) return;
+    setDirectory(null);
+    if (!history.some(c => c.id === id)) {
+      messageApi.info('此对话已删除或暂时无法打开');
+      return;
+    }
+    switchConversation(id);
+  }, [messageApi, selectHistory, switchConversation]);
   useEffect(() => {
-    const reveal = (id: unknown) => {
-      if (typeof id !== 'string') return;
-      if (!historyRef.current.some(c => c.id === id)) {
-        messageApi.info('此对话已删除或暂时无法打开');
-        return;
-      }
-      setFilter('');
-      setDirectory(null);
-      switchConversation(id);
-    };
     const offReveal = window.electronAPI.on(IPC_CHAT.REVEAL, reveal);
     const offFinished = window.electronAPI.on(IPC_CHAT.FINISHED, id => {
       const title = historyRef.current.find(c => c.id === id)?.title;
@@ -158,17 +171,20 @@ export function ChatShell() {
         </span>, 6);
     });
     return () => { offReveal(); offFinished(); };
-  }, [messageApi, setFilter, switchConversation]);
-  const project = conversationId ? workspace.owner.get(conversationId) : browsing;
+  }, [messageApi, reveal]);
+  const project = conversationId ? byId.get(activeConversation?.projectId ?? '') : browsing;
   const execution = useExecutionTarget(conversationId, project);
-  const { target, select, draftKey } = execution;
+  const { select, draftKey } = execution;
+  // 恢复会话时先确定项目，避免把远端任务误派到本机。
+  const target = workspace.loading || workspace.unavailable ||
+    (conversationId && (!activeConversation || (activeConversation.projectId && !project))) ? undefined : execution.target;
   const terminals = useTerminals(target?.kind === 'ssh' ? target.ssh : undefined);
   const openTerminal = terminals.open;
   const [directoryMode, setDirectory] = useState<'auto' | 'local' | 'ssh' | null>(null);
   const directory = directoryMode === 'auto'
-    ? (browsing?.ssh && (!isAbsoluteDirectory(browsing.path) || target?.kind === 'ssh') ? 'ssh' : 'local')
+    ? (browsingRemote && (!isAbsoluteDirectory(browsing.path) || target?.kind !== 'local') ? 'ssh' : 'local')
     : directoryMode;
-  const access = useProjectRoot(directory === 'ssh' ? browsing?.ssh : directory === 'local' ? browsing?.path : undefined);
+  const access = useProjectRoot(directory === 'ssh' ? browsingSsh : directory === 'local' ? browsing?.path : undefined);
   const viewingTarget = project && project.id === filter && directory === target?.kind;
   const draftsRef = useRef(new Map<string, string>());
   const carryDraftTo = useRef<string | null>(null);
@@ -176,19 +192,22 @@ export function ChatShell() {
   currentDraft.current = draftKey;
   const createConversation = useCallback(async (profileId?: string, fromDraft = true, local = false) => {
     if (currentDraft.current !== draftKey) return null;
+    if (!local && browsingRemote && !browsingSsh) {
+      messageApi.warning('请先设置项目的远端连接');
+      return null;
+    }
     const standalone = local && (!browsing || !isAbsoluteDirectory(browsing.path));
     return createChat(profileId, async (id, stillHere) => {
-      if (!standalone && filter && filter !== 'none' && !await assign(id, filter)) return false;
       const activate = stillHere() && currentDraft.current === draftKey;
       if (local) {
         // 仅有 SSH 目录的项目没有本机工作区。保留原项目和草稿，在全部项目下打开本机对话。
         select(localTarget, id);
-        if (standalone && activate) setFilter('');
+        if (standalone && activate && !await selectHistory('')) return false;
         return activate;
       }
       // 从已有对话新建时按选中的项目确定环境，直发和添加附件保留草稿中的手动选择。
-      if (browsing?.ssh) {
-        const next = fromDraft && !conversationId && target ? target : { kind: 'ssh' as const, projectId: browsing.id, ssh: browsing.ssh };
+      if (browsing && browsingSsh) {
+        const next = fromDraft && !conversationId && target ? target : { kind: 'ssh' as const, projectId: browsing.id, ssh: browsingSsh };
         select(next, id);
       }
       if (!conversationId) {
@@ -200,8 +219,8 @@ export function ChatShell() {
         }
       }
       return activate;
-    });
-  }, [createChat, assign, filter, setFilter, conversationId, browsing, target, select, draftKey]);
+    }, standalone ? undefined : browsing?.id);
+  }, [createChat, selectHistory, conversationId, browsing, browsingRemote, browsingSsh, messageApi, target, select, draftKey]);
 
   // 当前会话错误统一提示一次。
   const shownErrorRef = useRef<string | null>(null);
@@ -324,12 +343,6 @@ const { check } = useConfigReadiness();
 
   const messageListRef = useRef<HTMLDivElement | null>(null);
 
-  // 适配 Sidebar 组件的 conversations 数据结构
-  const activeConversation = useMemo(
-    () => conversations.find((c) => c.id === conversationId) ?? null,
-    [conversations, conversationId],
-  );
-
   // 空项目也有独立的输入位置。切换前保存草稿，首次创建时随新会话迁移。
   useLayoutEffect(() => {
     const previous = previousDraft.current;
@@ -341,11 +354,11 @@ const { check } = useConfigReadiness();
       draftsRef.current.delete(previous.draftKey);
       return;
     }
-    const exists = !previous.conversationId || conversations.some(c => c.id === previous.conversationId);
+    const exists = !!filter || !previous.conversationId || conversations.some(c => c.id === previous.conversationId);
     if (exists && inputValue.trim()) draftsRef.current.set(previous.draftKey, inputValue);
     else draftsRef.current.delete(previous.draftKey);
     setInputValue(draftsRef.current.get(draftKey) ?? '');
-  }, [draftKey, conversationId, inputValue, conversations]);
+  }, [draftKey, conversationId, inputValue, conversations, filter]);
 
   // ============================================================
 // useFileUpload 需要知道当前会话 ID 才能调用 file:upload
@@ -361,8 +374,7 @@ const { check } = useConfigReadiness();
   // 值守指令解析成功 → 自动切到目标对话 + 用户可见提示
   // - 主进程只在「解析成功且目标会话确定」时推送（role 过滤 / 主题过滤 /
   //   发件人拒绝 / 非指令 四类在解析前即返回，永不推送）
-  // - 新建对话指令：目标会话由主进程 createConversation() 新建，随后 conv:updated
-  //   事件会把它补进列表；此处只需切会话，标题首帧回退为「Delepi」后随列表刷新纠正
+  // 值守目标可能位于其他项目，和任务完成通知共用跨项目定位。
   // ============================================================
   useEffect(() => {
     const watchApi = (window as unknown as { electronAPI?: { watch?: WatchNavigateApi } })
@@ -375,9 +387,7 @@ const { check } = useConfigReadiness();
       if (!payload?.conversationId) {
         return;
       }
-      setFilter('');
-      setDirectory(null);
-      switchConversation(payload.conversationId);
+      void reveal(payload.conversationId);
       const title = payload.conversationTitle || '新对话';
       messageApi.success(
         payload.createdNewConversation
@@ -387,7 +397,7 @@ const { check } = useConfigReadiness();
       );
     });
     return unsubscribe;
-  }, [messageApi, switchConversation, setFilter]);
+  }, [messageApi, reveal]);
 
   // ============================================================
 // 落盘窗口中的文件数取自 useFileUpload.savingCount
@@ -815,7 +825,7 @@ const { check } = useConfigReadiness();
   const showHistory = useCallback(() => setDirectory(null), []);
   const insertPath = useCallback((path: string) => draftActions.current?.append(path), []);
   const dismissPanel = useCallback(() => setPanel(null), []);
-  const [quick, setQuick] = useState(false);
+  const [quick, setQuick] = useState<typeof conversations | null>(null);
   const [narrow, setNarrow] = useState(() => window.innerWidth < 1180);
   useEffect(() => {
     const resize = () => setNarrow(window.innerWidth < 1180);
@@ -824,17 +834,18 @@ const { check } = useConfigReadiness();
   }, []);
   useLayoutEffect(() => setPanel(null), [draftKey]);
   const { activeTaskView, openTask, closePanel, activeDelegateCallId } = executorRecords;
-  const selectProject = useCallback((id: string) => {
-    const next = conversationFor(id, conversations);
-    setFilter(id);
+  const selectProject = useCallback(async (id: string) => {
+    const rows = await selectHistory(id);
+    if (!rows) return;
+    const previous = id ? lastViewed.current.get(id) : conversationId;
+    const next = rows.find(row => row.id === previous)?.id ?? (id ? rows[0]?.id ?? null : null);
     setDirectory(id && id !== 'none' ? 'auto' : null);
-    // 两个空项目的会话 ID 都是 null，仍需使旧页面的异步操作失效。
     if (!next || next !== conversationId) switchConversation(next);
     if (overlay) setOverlayOpen(false);
     if (!next) requestAnimationFrame(() => draftActions.current?.focus());
-  }, [conversationFor, conversations, conversationId, setFilter, switchConversation, overlay]);
-  const browseProject = useCallback((projectId: string, remote: boolean) => {
-    setFilter(projectId);
+  }, [selectHistory, conversationId, switchConversation, overlay]);
+  const browseProject = useCallback(async (projectId: string, remote: boolean) => {
+    if (projectId !== filter && !await selectHistory(projectId)) return;
     setDirectory(remote ? 'ssh' : 'local');
     if (split || narrow) {
       setPanel(null);
@@ -842,7 +853,7 @@ const { check } = useConfigReadiness();
     }
     setSidebarOpen(true);
     setOverlayOpen(true);
-  }, [closePanel, narrow, split, setFilter]);
+  }, [closePanel, narrow, split, filter, selectHistory]);
   const recordOpen = EXECUTOR_RECORD_PANEL_ENABLED && !!activeTaskView && activeTaskView.conversationId === conversationId;
   const switchLayout = useCallback((next: boolean) => {
     setSplit(next);
@@ -870,7 +881,10 @@ const { check } = useConfigReadiness();
     onOpenPanel: (id: string) => { setPanel(null); openTask(id); },
     activeDelegateCallId,
   }), [activeDelegateCallId, openTask]);
-  const openSearch = useCallback(() => setQuick(true), []);
+  const openSearch = useCallback(async () => {
+    try { setQuick(await window.electronAPI.conversations.list()); }
+    catch { messageApi.error('无法读取对话列表，请重试'); }
+  }, [messageApi]);
   const openCleanup = useCallback(() => setCleanupOpen(true), []);
   const welcome = !messageLoading && !messages.length && !showCancel &&
     !(EXECUTOR_RECORD_PANEL_ENABLED && executorRecords.executorTaskMessages.length);
@@ -914,11 +928,11 @@ const { check } = useConfigReadiness();
   return (
     <div className="workspace" ref={stageRef}>
       <div hidden={collapsed} className="sidebar-slot">
-        <Sidebar onSelectProject={selectProject} historyReady={historyReady}
+        <Sidebar onSelectProject={selectProject} filter={filter} selectHistory={selectHistory} historyReady={historyReady}
           onBrowse={browseProject} onHistory={showHistory} directory={directory} access={access}
           onInsert={filter === project?.id && target?.kind === directory ? insertPath : undefined}
           activeMode={target?.kind} conversations={conversations} workspace={workspace} activeConversationId={conversationId}
-          onNewChat={handleNewChat} onLocalChat={browsing?.ssh ? handleLocalChat : undefined} onSearch={openSearch} onSettings={handleGoToConfig}
+          onNewChat={handleNewChat} onLocalChat={browsingRemote ? handleLocalChat : undefined} onSearch={openSearch} onSettings={handleGoToConfig}
           onSwitchConversation={handleSwitchConversation} onRemoveConversation={handleRemoveConversation}
           onRename={renameConversation} onCleanupClick={openCleanup} />
       </div>
@@ -928,12 +942,12 @@ const { check } = useConfigReadiness();
       <main className="workspace-main" onPointerDown={e => {
         if (overlay && !(e.target as HTMLElement).closest('.workspace-header')) setOverlayOpen(false);
       }}>
-        <ChatHeader title={activeConversation?.title || '新对话'} project={project?.name ?? ''}
+        <ChatHeader title={activeConversation?.title || '新对话'} project={activeConversation?.projectName ?? project?.name ?? ''}
           onOpenTerminal={openTerminal}
-          onProject={() => project && browseProject(project.id, target?.kind === 'ssh' || (!project.path && !!project.ssh))}
+          onProject={() => project && browseProject(project.id, !project.isLocal && target?.kind !== 'local')}
           isRunning={showCancel} collapsed={collapsed} panel={recordOpen ? 'tasks' : panel}
           model={conversationReadiness?.profileName || (conversationModelReady && configConfigured ? '模型方案' : '配置模型')}
-          onMenuClick={toggleSidebar} onPanel={togglePanel} onSearch={openSearch} onNewChat={handleNewChat} onLocalChat={browsing?.ssh ? handleLocalChat : undefined}
+          onMenuClick={toggleSidebar} onPanel={togglePanel} onSearch={openSearch} onNewChat={handleNewChat} onLocalChat={browsingRemote ? handleLocalChat : undefined}
           onSettingsClick={() => handleGoToConfig('model')} />
         {!welcome && <ChatArea key={conversationId} messages={messages}
           executorTaskMessages={EXECUTOR_RECORD_PANEL_ENABLED ? executorRecords.executorTaskMessages : undefined}
@@ -941,7 +955,7 @@ const { check } = useConfigReadiness();
           stickToBottomRef={stickToBottomRef} scrollSettleTick={scrollSettleTick}
           showScrollToBottom={showScrollToBottom} onShowScrollToBottomChange={setShowScrollToBottom}
           isStreaming={isStreaming} messageLoading={messageLoading} />}
-        <SenderBox ref={draftActions} welcome={welcome} projectPath={project?.path ?? ''} execution={{ ...execution, select: next => {
+        <SenderBox ref={draftActions} welcome={welcome} projectPath={project?.path ?? ''} execution={{ ...execution, target, select: next => {
             if (sendInFlightConversationIdsRef.current.has(draftKey)) return;
             select(next);
             if (project && (next.kind === 'ssh' || (directory && project.id === filter))) {
@@ -958,14 +972,14 @@ const { check } = useConfigReadiness();
       {panel === 'tasks' && !recordOpen && <WorkspaceInspector
         conversationId={conversationId} messages={messages} taskViews={executorRecords.taskViews}
         onOpen={executorPanel.onOpenPanel} onClose={dismissPanel} />}
-      {quick && <QuickOpen conversations={conversations} projects={workspace.projects}
-        onSelect={id => { setFilter(''); showHistory(); handleSwitchConversation(id); }} onClose={() => setQuick(false)}
+      {quick && <QuickOpen conversations={quick}
+        onSelect={reveal} onClose={() => setQuick(null)}
         commands={[
-          { label: browsing?.ssh ? '远端新建对话' : '新建对话', run: handleNewChat },
-          ...(browsing?.ssh ? [{ label: '本机新建对话', run: handleLocalChat }] : []),
+          { label: browsingRemote ? '远端新建对话' : '新建对话', run: handleNewChat },
+          ...(browsingRemote ? [{ label: '本机新建对话', run: handleLocalChat }] : []),
           ...(openTerminal ? [{ label: '打开终端窗口', run: openTerminal }] : []),
           ...(project?.path ? [{ label: '浏览本机目录', run: () => browseProject(project.id, false) }] : []),
-          ...(project?.ssh ? [{ label: '浏览远端目录', run: () => browseProject(project.id, true) }] : []),
+          ...(project?.isLocal === false && project.ssh ? [{ label: '浏览远端目录', run: () => browseProject(project.id, true) }] : []),
           { label: '会话任务', run: () => { closePanel(); setPanel('tasks'); } },
           { label: '人员与技能', run: () => handleGoToConfig('team') },
           { label: '记忆管理', run: () => handleGoToConfig('memory') },

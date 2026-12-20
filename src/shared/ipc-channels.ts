@@ -206,8 +206,16 @@ export const IPC_SSH = {
   TERMINAL_EVENT: 'ssh:terminal-event',
 } as const;
 
+export const IPC_PROJECTS = {
+  LOAD: 'projects:load',
+  SAVE: 'projects:save',
+  ASSIGN: 'projects:assign',
+  REMOVE: 'projects:remove',
+} as const;
+
 export const IPC_PROJECT_FILES = {
   CHANGED: 'project-files:changed',
+  ASSISTANT_EVENT: 'project-files:assistant-event',
   SMART_EDIT: 'project-files:smart-edit',
   REFRESH_REMOTE: 'project-files:refresh-remote',
   CHECK_ROOT: 'project-files:check-root',
@@ -218,6 +226,7 @@ export const IPC_PROJECT_FILES = {
   MODIFY: 'project-files:modify',
   SAVE_AS: 'project-files:save-as',
   LIST: 'project-files:list', READ: 'project-files:read', SAVE: 'project-files:save',
+  SAVE_WORD: 'project-files:save-word',
   PREVIEW: 'project-files:preview', COPY: 'project-files:copy', SAVE_COPY: 'project-files:save-copy',
 } as const;
 

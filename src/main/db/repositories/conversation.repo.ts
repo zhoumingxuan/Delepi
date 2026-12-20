@@ -8,63 +8,58 @@ import { getDb } from '../sqlite-adapter';
 import { nowIso } from '../helpers';
 import type { ConversationRecord } from '../types';
 
-function mapConversationRow(row: {
+type ConversationRow = {
   id: string;
   title: string;
+  project_id: string | null;
+  project_name: string | null;
   is_running: number;
   created_at: string;
   updated_at: string;
-}): ConversationRecord {
+};
+
+const conversationQuery = `
+  SELECT c.id, c.title, c.project_id, p.name AS project_name, c.is_running, c.created_at, c.updated_at
+  FROM conversations c LEFT JOIN projects p ON p.id = c.project_id`;
+
+function mapConversationRow(row: ConversationRow): ConversationRecord {
   return {
     id: row.id,
     title: row.title,
+    projectId: row.project_id,
+    projectName: row.project_name,
     isRunning: row.is_running === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
 
-export function listConversations(): ConversationRecord[] {
-  const db = getDb();
-  const rows = db.prepare(`
-    SELECT id, title, is_running, created_at, updated_at
-    FROM conversations
-    ORDER BY updated_at DESC, created_at DESC
-  `).all() as Array<{
-    id: string;
-    title: string;
-    is_running: number;
-    created_at: string;
-    updated_at: string;
-  }>;
-
+// undefined 查全部，null 只查未归类，指定 ID 只查该项目。
+export function listConversations(projectId?: string | null): ConversationRecord[] {
+  const where = projectId === undefined ? '' : projectId === null ? 'WHERE c.project_id IS NULL' : 'WHERE c.project_id = ?';
+  const rows = getDb().prepare(conversationQuery + ' ' + where + ' ORDER BY c.updated_at DESC, c.created_at DESC')
+    .all(...(typeof projectId === 'string' ? [projectId] : [])) as ConversationRow[];
   return rows.map(mapConversationRow);
 }
 
 export function createConversation(
   modelProfileId: string,
   title = DEFAULT_CONVERSATION_TITLE,
+  projectId: string | null = null,
 ): ConversationRecord {
   const id = uuidv4();
   const createdAt = nowIso();
   const db = getDb();
-  // 新建对话的 model_profile_id 由调用方显式传入（'' = 无方案）：既不依赖列默认值隐式得到空串，
-  // 也不在本函数内读取任何全局状态；并校验落库行数，
-  // 0 行即视为创建失败，禁止静默返回未落库的会话。
-  const result = db.prepare(`
-    INSERT INTO conversations (id, title, model_profile_id, is_running, created_at, updated_at)
-    VALUES (?, ?, ?, 0, ?, ?)
-  `).run(id, title, modelProfileId, createdAt, createdAt);
-  if (result.changes <= 0) {
-    throw new Error(`新建对话落库失败：conversations 未写入任何行（id=${id}）`);
-  }
-  return {
-    id,
-    title,
-    isRunning: false,
-    createdAt,
-    updatedAt: createdAt,
-  };
+  // 与模型方案一次写入，项目已删除时不创建游离对话。
+  const row = db.prepare(`
+    INSERT INTO conversations (id, title, model_profile_id, project_id, is_running, created_at, updated_at)
+    SELECT @id, @title, @modelProfileId, @projectId, 0, @createdAt, @createdAt
+    WHERE @projectId IS NULL OR EXISTS (SELECT 1 FROM projects WHERE id = @projectId)
+    RETURNING id, title, project_id, (SELECT name FROM projects WHERE id = @projectId) AS project_name,
+              is_running, created_at, updated_at
+  `).get({ id, title, modelProfileId, projectId, createdAt }) as ConversationRow | undefined;
+  if (!row) throw new Error('项目已被删除，无法创建对话');
+  return mapConversationRow(row);
 }
 
 export function ensureConversation(conversationId: string): void {
@@ -82,19 +77,7 @@ export function ensureConversation(conversationId: string): void {
 }
 
 export function getConversationById(conversationId: string): ConversationRecord | null {
-  const db = getDb();
-  const row = db.prepare(`
-    SELECT id, title, is_running, created_at, updated_at
-    FROM conversations
-    WHERE id = ?
-  `).get(conversationId) as {
-    id: string;
-    title: string;
-    is_running: number;
-    created_at: string;
-    updated_at: string;
-  } | undefined;
-
+  const row = getDb().prepare(conversationQuery + ' WHERE c.id = ?').get(conversationId) as ConversationRow | undefined;
   return row ? mapConversationRow(row) : null;
 }
 
@@ -104,8 +87,7 @@ export function getConversationById(conversationId: string): ConversationRecord 
 // 设计说明：
 // - 列由 sqlite-adapter 的 DDL 与就地补建共同保证存在；本文件只读写，不建表；
 // - 绑定写入 **不更新 updated_at**（绑定是会话属性，不应把会话顶到列表顶部）；
-// - 对外的 ConversationRecord 结构保持五字段不变（IPC 载荷契约零破坏），
-//   绑定信息经下面三个专用访问器读取。
+// - 模型方案绑定信息经下面三个专用访问器读取。
 // ============================================================
 
 /** 读取会话绑定的模型方案 id（未绑定/会话不存在 → 空串） */

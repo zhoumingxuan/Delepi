@@ -20,8 +20,8 @@ export function AssistantSettingsTab({ effortOptions }: { effortOptions: { value
       if ('settings' in response) {
         setSaved(response.settings);
         setForm(response.settings);
-      } else setError('无法读取智能编辑配置');
-    }).catch(() => setError('无法读取智能编辑配置'));
+      } else setError('无法读取智能助手配置');
+    }).catch(() => setError('无法读取智能助手配置'));
   }, []);
   if (!form || !saved) return error ? <Alert type="error" title={error} /> : <Spin />;
 
@@ -52,20 +52,18 @@ export function AssistantSettingsTab({ effortOptions }: { effortOptions: { value
         setSavedMcp(undefined);
         setTools(undefined);
         window.dispatchEvent(new Event('smart-edit-configured'));
-        message.success(result.settings.enabled ? '智能编辑已启用，配置已保存' : '配置已保存，智能编辑已关闭');
+        message.success('智能助手配置已保存');
       }
     } catch { setError('保存失败，请重试'); }
     finally { setBusy(false); }
   }
   const dirty = saved !== form || key !== undefined || mcp !== savedMcp;
-  return <section aria-label="智能编辑配置" className="assistant-settings">
+  return <section aria-label="智能助手配置" className="assistant-settings">
     <Flex align="center" justify="space-between">
-      <Typography.Title level={5} style={{ margin: 0 }}><SmartEditIcon /> 智能编辑</Typography.Title>
-      <Switch aria-label="启用智能编辑" checked={saved.enabled} loading={busy}
-        onChange={enabled => enabled ? save({ ...form, enabled }, key, mcp) : save({ ...saved, enabled })} />
+      <Typography.Title level={5} style={{ margin: 0 }}><SmartEditIcon /> 智能助手</Typography.Title>
     </Flex>
     <Typography.Paragraph type="secondary" style={{ margin: '0.3em 0 .8em' }}>
-      在编辑器中生成草稿，核对差异后应用。各项目共用下方的独立模型。
+      从项目中打开文件即可提问。所有项目共用此处配置的独立模型。
     </Typography.Paragraph>
     <Form layout="vertical" disabled={busy} onFinish={() => save(form, key, mcp)}>
       <div className="assistant-fields">
@@ -95,18 +93,18 @@ export function AssistantSettingsTab({ effortOptions }: { effortOptions: { value
       <Flex gap="small" align="center">
         <Switch aria-label="显示思考" checked={form.showThinking} onChange={showThinking => setForm({ ...form, showThinking })} />
         显示思考
-        <Typography.Text type="secondary">有返回时可展开</Typography.Text>
+        <Typography.Text type="secondary">模型返回思考过程时默认展开</Typography.Text>
       </Flex>
       </div>
       <Typography.Paragraph type="secondary" style={{ margin: '.4em 0 .8em' }}>
-        默认允许模型按需查看编辑区截图，纯文本模型请关闭此项。编辑时会发送当前文件或选区的相关内容及活跃记忆。保存配置会结束进行中的编辑。
+        默认使用多模态模型，提问时会发送当前文件或选区、活跃记忆和编辑区截图。纯文本模型请关闭多模态。保存配置后，编辑器将开始新对话。
       </Typography.Paragraph>
       <details className="assistant-mcp" ref={mcpPanel} onToggle={e => {
         if (e.currentTarget.open && mcp === undefined) void loadMcp();
       }}>
         <summary>MCP 工具{saved.hasMcp ? ' · 已配置' : ' · 可选'}</summary>
         <Typography.Paragraph type="secondary">
-          填入 mcpServers JSON，支持 stdio 和 Streamable HTTP。测试连接或开始编辑会启动服务，请仅配置可信来源。清空并保存可移除。
+          填入 mcpServers JSON，支持 stdio 和 Streamable HTTP。测试连接或提问时会连接服务，工具调用将直接执行。清空并保存可移除。
         </Typography.Paragraph>
         <Input.TextArea aria-label="MCP 配置" autoSize={{ minRows: 3, maxRows: 12 }} value={mcp ?? ''}
           disabled={busy || mcp === undefined} spellCheck={false}
@@ -118,7 +116,6 @@ export function AssistantSettingsTab({ effortOptions }: { effortOptions: { value
       {error && <Alert type="error" showIcon title={error} style={{ marginBottom: 12 }} />}
       <Flex gap={8} justify="end">
         <Button type="primary" htmlType="submit" disabled={!dirty} loading={busy}>保存配置</Button>
-        {!saved.enabled && <Button onClick={() => save({ ...form, enabled: true }, key, mcp)}>保存并启用</Button>}
       </Flex>
     </Form>
   </section>;

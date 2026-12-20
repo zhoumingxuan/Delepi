@@ -7,6 +7,7 @@ export type DirectoryProbe = { relative: string; mtime?: number };
 export type RemotePath = { kind: 'ssh'; target: ProjectSsh; relative: string };
 export type ProjectPath = RemotePath | { kind: 'local'; path: string };
 export type TextDraft = { text: string; version: string };
+export type WordDraft = { version: string; edits: { id: string; text: string }[] };
 export type TextDocument = TextDraft & { readOnly?: string };
 export type FileError = { error: string };
 export type SaveResult = { version: string } | FileError;
@@ -72,5 +73,6 @@ export interface ProjectFiles {
   saveText: (file: ProjectPath, draft: TextDraft) => Promise<SaveResult>;
   preview: (file: RemotePath) => Promise<{ data: ArrayBuffer } | FileError>;
   createCopy: (file: RemotePath) => Promise<OfficeCopy | FileError | null>;
+  saveWord: (file: ProjectPath, draft: WordDraft) => Promise<{ data: ArrayBuffer } | FileError>;
   saveCopy: (id: string) => Promise<SaveResult>;
 }

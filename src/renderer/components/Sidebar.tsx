@@ -25,6 +25,8 @@ interface SidebarProps {
   activeConversationId: string | null;
   onBrowse: (projectId: string, remote: boolean) => void;
   onSelectProject: (id: string) => void;
+  filter: string;
+  selectHistory: (scope: string) => Promise<SidebarConversation[] | undefined>;
   historyReady: boolean;
   onHistory: () => void;
   directory: 'local' | 'ssh' | null;
@@ -55,35 +57,35 @@ function groupIndex(date: Date, today: number) {
 export const Sidebar = memo(function Sidebar({
   conversations, activeConversationId, onNewChat, onLocalChat, onSwitchConversation, onRemoveConversation,
   onRename, onCleanupClick, onSearch, onSettings, workspace, onBrowse, onHistory, onSelectProject, historyReady,
-  directory, activeMode, onInsert, access,
+  directory, activeMode, onInsert, access, filter, selectHistory,
 }: SidebarProps) {
   const { modal, message } = App.useApp();
   const [renameId, setRenameId] = useState('');
   const [title, setTitle] = useState('');
   const [runningOnly, setRunningOnly] = useState(false);
-  const { projects, owner, filter, setFilter, update, assign, remove } = workspace;
-  const project = projects.find(p => p.id === filter);
+  const { projects, byId, update, assign, remove } = workspace;
+  const project = byId.get(filter);
   const hasLocal = !!project && isAbsoluteDirectory(project.path);
-  const remoteReader = useMemo(() => project?.ssh && createDirectoryReader(project.ssh), [project?.id, project?.ssh]);
-  const folder = directory === 'ssh' ? project?.ssh : directory === 'local' && hasLocal ? project?.path : undefined;
+  const remote = project?.isLocal === false;
+  const ssh = remote ? project.ssh : undefined;
+  const remoteReader = useMemo(() => ssh && createDirectoryReader(ssh), [project?.id, ssh]);
+  const folder = directory === 'ssh' ? ssh : directory === 'local' && hasLocal ? project?.path : undefined;
   const [editor, setEditor] = useState<ProjectDetails | null>(null);
   const editProject = useCallback(() => { if (project) setEditor(project); }, [project]);
   const selectMode = useCallback((remote: boolean) => { if (filter) onBrowse(filter, remote); }, [filter, onBrowse]);
   const [limit, setLimit] = useState(50);
-  const filtered = useMemo(() => !filter ? conversations :
-    conversations.filter(c => (owner.get(c.id)?.id ?? 'none') === filter), [conversations, owner, filter]);
-  const running = filtered.filter(c => c.isRunning).length;
+  const running = conversations.filter(c => c.isRunning).length;
   const { groups, more } = useMemo(() => {
     const today = dayNumber(new Date());
     const result = groupNames.map(() => [] as SidebarConversation[]);
     let count = 0;
-    for (const item of filtered) {
+    for (const item of conversations) {
       if (runningOnly && !item.isRunning) continue;
       if (++count > limit && item.id !== activeConversationId) continue;
       result[groupIndex(new Date(item.updatedAt || item.createdAt), today)].push(item);
     }
     return { groups: result, more: count > limit };
-  }, [filtered, runningOnly, activeConversationId, limit]);
+  }, [conversations, runningOnly, activeConversationId, limit]);
 
   const rename = async () => {
     if (!title.trim() || !renameId) return;
@@ -110,7 +112,7 @@ export const Sidebar = memo(function Sidebar({
             <h3>{groupNames[index]}</h3>
             {items.map(item => {
               const name = item.title?.trim() || '未命名对话';
-              const group = !filter && owner.get(item.id)?.name;
+              const group = !filter && item.projectName;
               return (
                 <div key={item.id} className="conversation-row" data-active={activeConversationId === item.id}>
                   <button className="conversation-open" title={group ? name + ' · ' + group : name}
@@ -123,8 +125,8 @@ export const Sidebar = memo(function Sidebar({
                     items: [
                       { key: 'rename', label: '重命名', icon: <EditOutlined /> },
                       { key: 'move', disabled: !projects.length, label: '归入项目', icon: <FolderOutlined />, children: [
-                        ...projects.map(p => ({ key: p.id, label: p.name, disabled: owner.get(item.id)?.id === p.id || (!p.ssh && !isAbsoluteDirectory(p.path)) })),
-                        { key: 'none', label: '移出项目', disabled: !owner.has(item.id) },
+                        ...projects.map(p => ({ key: p.id, label: p.name, disabled: item.projectId === p.id || (p.isLocal ? !isAbsoluteDirectory(p.path) : !p.ssh) })),
+                        { key: 'none', label: '移出项目', disabled: !item.projectId },
                       ] },
                       { key: 'delete', label: '删除对话', icon: <DeleteOutlined />, danger: true, disabled: item.isRunning },
                     ],
@@ -133,10 +135,10 @@ export const Sidebar = memo(function Sidebar({
                         setTitle(name);
                         setRenameId(item.id);
                       } else if (key !== 'delete') {
-                        if (await assign(item.id, key === 'none' ? '' : key) && filter && item.id === activeConversationId) {
-                          setFilter(key);
-                          setRunningOnly(false);
-                        }
+                        if (!await assign(item.id, key === 'none' ? '' : key)) return;
+                        const follow = filter && item.id === activeConversationId;
+                        await selectHistory(follow ? key : filter);
+                        if (follow) setRunningOnly(false);
                       } else {
                         modal.confirm({
                           title: '删除对话？', content: name, okText: '删除', cancelText: '取消',
@@ -160,8 +162,8 @@ export const Sidebar = memo(function Sidebar({
     <aside className="workspace-sidebar" aria-label="对话导航">
       <DockTitle pane="sidebar" className="brand"><img src={logo} draggable={false} alt="" />Delepi</DockTitle>
       <div className="nav-actions">
-        {project?.ssh && onLocalChat ? <>
-          <Button type="primary" block aria-label="远端新建对话" icon={<CloudServerOutlined />} title={'连接 ' + project.ssh.host + '，在远端目录中执行任务'}
+        {remote && onLocalChat ? <>
+          <Button type="primary" block aria-label="远端新建对话" icon={<CloudServerOutlined />} title={ssh ? '连接 ' + ssh.host + '，在远端目录中执行任务' : '请先设置远端连接'} disabled={!ssh}
             onClick={() => { setRunningOnly(false); onNewChat(); }}>远端新建对话</Button>
           <Button block aria-label="本机新建对话" icon={<DesktopOutlined />} title={hasLocal ? '使用本机目录 ' + project.path : '在这台电脑上执行任务，新对话可在「全部项目」中查看'}
             onClick={() => { setRunningOnly(false); onLocalChat(); }}>本机新建对话</Button>
@@ -173,13 +175,13 @@ export const Sidebar = memo(function Sidebar({
       </div>
       <div className="project-filter">
         <FolderOutlined />
-        <Select aria-label="切换项目" value={filter} variant="borderless" disabled={!historyReady} loading={!historyReady}
+        <Select aria-label="切换项目" value={filter} variant="borderless" disabled={!historyReady || workspace.loading} loading={!historyReady || workspace.loading}
           onChange={id => {
             const next = projects.find(p => p.id === id);
             setRunningOnly(false);
             setLimit(50);
             onSelectProject(id);
-            if (next && !isAbsoluteDirectory(next.path) && !next.ssh) setEditor(next);
+            if (next && (next.isLocal ? !isAbsoluteDirectory(next.path) : !next.ssh)) setEditor(next);
           }}
           options={[{ value: '', label: '全部项目' }, { value: 'none', label: '未归类' },
             ...projects.map(p => ({ value: p.id, label: p.name }))]} />
@@ -188,23 +190,26 @@ export const Sidebar = memo(function Sidebar({
           onClick: ({ key }) => {
             if (key === 'edit') setEditor(project);
             else modal.confirm({ title: '删除「' + project.name + '」？', content: '保留所有对话和本地文件。',
-              okText: '删除项目', okButtonProps: { danger: true }, onOk: () => remove(project.id) });
+              okText: '删除项目', okButtonProps: { danger: true }, onOk: async () => {
+                if (await remove(project.id)) await selectHistory('');
+              } });
           },
         }}><Button type="text" size="small" icon={<MoreOutlined />} aria-label="项目管理" /></Dropdown>}
-        <Button type="text" size="small" icon={<FolderAddOutlined />} title="新建项目" aria-label="新建项目"
-          onClick={() => setEditor({ id: '', name: '', path: '' })} />
+        <Button type="text" size="small" icon={<FolderAddOutlined />} title="新建项目" aria-label="新建项目" disabled={workspace.loading || !!workspace.unavailable}
+          onClick={() => setEditor({ id: '', name: '', path: '', isLocal: true })} />
       </div>
-      {workspace.unavailable && <div role="alert">无法读取项目，已显示全部对话</div>}
+      {workspace.unavailable && <div role="alert">{workspace.unavailable}
+        <Button type="link" size="small" onClick={workspace.reload}>重试</Button></div>}
       {!project ? history : <Tabs className="project-tabs" size="small" centered
         activeKey={directory ? 'directory' : 'history'}
         onChange={key => key === 'history' ? onHistory() :
-          onBrowse(project.id, !!project.ssh && (!hasLocal || activeMode !== 'local'))}
+          onBrowse(project.id, remote && (!hasLocal || activeMode !== 'local'))}
         items={[
           { key: 'history', label: '历史对话', children: history },
           { key: 'directory', label: '项目文件', children: folder
-            ? <ProjectDirectoryPanel key={JSON.stringify([project.id, folder])} projectId={project.id} target={folder}
+            ? <ProjectDirectoryPanel key={JSON.stringify([project.id, folder])} projectId={project.id} projectName={project.name} target={folder}
                 remoteReader={remoteReader} access={access} onEdit={editProject}
-                onInsert={onInsert} onSelectMode={hasLocal && project.ssh ? selectMode : undefined} />
+                onInsert={onInsert} onSelectMode={hasLocal && ssh ? selectMode : undefined} />
             : <Button type="link" onClick={() => setEditor(project)}>设置项目目录</Button> },
         ]} />}
       <div className="sidebar-footer">
@@ -215,15 +220,18 @@ export const Sidebar = memo(function Sidebar({
       </div>
       {editor && <ProjectEditor initial={editor} onCancel={() => setEditor(null)}
         onSave={async (value, initGit) => {
-          const id = await update(value.id, value.name, value.path, value.ssh);
+          const id = await update(value);
           if (id) {
-            if (!value.id && initGit) {
+            const target = value.isLocal ? value.path : value.ssh;
+            if (!value.id && initGit && target) {
               const failed = () => message.warning('项目已保存，Git 仓库未建立，可在“更改”中重试');
-              void window.electronAPI.projectFiles.versions({ action: 'init', target: value.ssh ?? value.path })
+              void window.electronAPI.projectFiles.versions({ action: 'init', target })
                 .then(result => { if (result && 'error' in result) failed(); }, failed);
             }
-            if (value.id) onBrowse(id, !!value.ssh && (!value.path || directory === 'ssh'));
-            else onSelectProject(id);
+            if (value.id) {
+              await selectHistory(id);
+              onBrowse(id, !value.isLocal && (editor.isLocal || !value.path || directory === 'ssh'));
+            } else onSelectProject(id);
             setEditor(null);
             setRunningOnly(false);
           }

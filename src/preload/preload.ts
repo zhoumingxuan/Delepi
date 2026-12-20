@@ -8,7 +8,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { realpathSync, watch } from 'node:fs';
 import { isAbsolute } from 'node:path';
-import { IPC_CHAT, IPC_CONFIG, IPC_CONV, IPC_EXECUTOR, IPC_FILE, IPC_SSH, IPC_PROJECT_FILES, IPC_PYTHON, IPC_DIALOG, IPC_SKILLS, IPC_TEAM, IPC_MEMORY, IPC_LOG, IPC_WATCH, IPC_UPDATE } from '@shared/ipc-channels';
+import { IPC_CHAT, IPC_CONFIG, IPC_CONV, IPC_EXECUTOR, IPC_FILE, IPC_SSH, IPC_PROJECTS, IPC_PROJECT_FILES, IPC_PYTHON, IPC_DIALOG, IPC_SKILLS, IPC_TEAM, IPC_MEMORY, IPC_LOG, IPC_WATCH, IPC_UPDATE } from '@shared/ipc-channels';
 import { GET_LAST_ACTIVE_CONVERSATION } from '@shared/last-active-conversation';
 import { screenLockChanged, screenLockChannel, type ScreenLockApi } from '@shared/screen-lock';
 import type { ConversationCleanupOptions } from '@shared/types/conversation-cleanup';
@@ -44,8 +44,8 @@ const electronAPI = {
     abort: (conversationId: string) => ipcRenderer.send(IPC_CHAT.ABORT, conversationId),
   },
   conversations: {
-    list: () => ipcRenderer.invoke(IPC_CONV.LIST),
-    create: (params?: { modelProfileId?: string }) => ipcRenderer.invoke(IPC_CONV.CREATE, params),
+    list: (projectId?: string | null) => ipcRenderer.invoke(IPC_CONV.LIST, projectId),
+    create: (params?: { modelProfileId?: string; projectId?: string }) => ipcRenderer.invoke(IPC_CONV.CREATE, params),
     /** 新建对话前置检查：返回 { needsProfileSelection, profiles }（全局变量为空时需用户选择方案） */
     createPrecheck: () => ipcRenderer.invoke(IPC_CONV.CREATE_PRECHECK),
     delete: (id: string) => ipcRenderer.invoke(IPC_CONV.DELETE, id),
@@ -241,6 +241,12 @@ const electronAPI = {
     save: (target: unknown, draft: unknown) => ipcRenderer.invoke(IPC_SSH.SAVE, target, draft),
     forget: (target: unknown) => ipcRenderer.invoke(IPC_SSH.FORGET, target),
   },
+  projects: {
+    load: legacy => ipcRenderer.invoke(IPC_PROJECTS.LOAD, legacy),
+    save: project => ipcRenderer.invoke(IPC_PROJECTS.SAVE, project),
+    assign: (conversationId, projectId) => ipcRenderer.invoke(IPC_PROJECTS.ASSIGN, conversationId, projectId),
+    remove: id => ipcRenderer.invoke(IPC_PROJECTS.REMOVE, id),
+  } satisfies import('@shared/projects').ProjectsApi,
   projectFiles: {
     smartEdit: request => ipcRenderer.invoke(IPC_PROJECT_FILES.SMART_EDIT, request),
     refreshRemote: (target, folders) => ipcRenderer.invoke(IPC_PROJECT_FILES.REFRESH_REMOTE, target, folders),
@@ -264,6 +270,7 @@ const electronAPI = {
     versions: request => ipcRenderer.invoke(IPC_PROJECT_FILES.VERSIONS, request),
     list: file => ipcRenderer.invoke(IPC_PROJECT_FILES.LIST, file),
     readText: file => ipcRenderer.invoke(IPC_PROJECT_FILES.READ, file),
+    saveWord: (file, draft) => ipcRenderer.invoke(IPC_PROJECT_FILES.SAVE_WORD, file, draft),
     saveText: (file, draft) => ipcRenderer.invoke(IPC_PROJECT_FILES.SAVE, file, draft),
     preview: file => ipcRenderer.invoke(IPC_PROJECT_FILES.PREVIEW, file),
     createCopy: file => ipcRenderer.invoke(IPC_PROJECT_FILES.COPY, file),

@@ -1,5 +1,7 @@
+import { targetKey, projectDirectory } from '@shared/project-ssh';
+import { AssistantContext, createAssistantSession } from '../lib/smart-edit-origin';
 import {
-  createContext, lazy, Suspense, useCallback, useContext, useLayoutEffect, useRef, useState,
+  createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState,
   type DragEvent, type ReactElement, type ReactNode, type RefObject,
 } from 'react';
 import { Button, Dropdown, Spin } from 'antd';
@@ -13,6 +15,7 @@ const TextEditor = lazy(() => import('./TextEditor'));
 type Group = 0 | 1;
 type Tab = {
   popup?: Window;
+  assistant?: ReturnType<typeof createAssistantSession>;
   id: string; file: WorkspaceFile; preview?: PreviewFormat; group: Group; active: boolean; dirty: boolean;
   guard: RefObject<((action: () => void) => void) | null>;
 };
@@ -24,7 +27,14 @@ export type DocumentPanel = {
 };
 const dragType = 'application/x-delepi-editor';
 
+function scope(file: WorkspaceFile) {
+  const project = file.project;
+  return project?.projectId ? JSON.stringify([project.projectId, targetKey(project), projectDirectory(project)]) : '';
+}
 function fileKey(file: WorkspaceFile) {
+  return JSON.stringify([scope(file), locationKey(file)]);
+}
+function locationKey(file: WorkspaceFile) {
   const ssh = file.remote?.target;
   if (ssh) return JSON.stringify([ssh.username, ssh.host.toLowerCase(), ssh.port, file.target]);
   const path = displayPath(file.target).replaceAll('\\', '/');
@@ -34,10 +44,10 @@ function fileKey(file: WorkspaceFile) {
 // 所有标签留在同一层。换组只改变可见性和排列，保留编辑器实例、选区及撤销记录。
 function activate(tabs: Tab[], id: string, to?: Group) {
   const item = tabs.find(t => t.id === id);
-  if (!item || item.popup) return tabs;
+  if (!item || (item.popup && to !== undefined)) return tabs;
   const group = to ?? item.group;
   const next = tabs.map(t => t.id === id ? { ...t, group, active: true }
-    : t.group === group && t.active ? { ...t, active: false } : t);
+    : t.popup === item.popup && t.group === group && t.active ? { ...t, active: false } : t);
   return normalize(next);
 }
 
@@ -47,6 +57,13 @@ function normalize(tabs: Tab[]) {
     const members = tabs.filter(t => !t.popup && t.group === group);
     if (members.length && !members.some(t => t.active)) {
       tabs = tabs.map(t => t === members.at(-1) ? { ...t, active: true } : t);
+    }
+  }
+  const active = new Set(tabs.filter(t => t.active).map(t => t.popup));
+  for (const t of tabs) {
+    if (t.popup && !active.has(t.popup)) {
+      active.add(t.popup);
+      tabs = tabs.map(item => item === t ? { ...item, active: true } : item);
     }
   }
   return tabs;
@@ -66,27 +83,56 @@ function newTab(file: WorkspaceFile, group: Group, preview?: PreviewFormat): Tab
 }
 
 export function useEditorWorkspace(initialPath?: string | null) {
-  const [tabs, set] = useState<Tab[]>(() => initialPath ? [newTab(fileAt(initialPath), 0)] : []);
+  const [tabs, render] = useState<Tab[]>(() => initialPath ? [newTab(fileAt(initialPath), 0)] : []);
   const panels = tabs.filter(tab => !tab.popup);
   const current = useRef(tabs);
-  current.current = tabs;
+  const set = useCallback((update: (prev: Tab[]) => Tab[]) => {
+    const prev = current.current;
+    const next = update(prev);
+    if (prev === next) return;
+    current.current = next;
+    const retained = new Set(next.map(t => t.assistant));
+    for (const session of new Set(prev.map(t => t.assistant))) {
+      if (session && !retained.has(session)) session.close();
+    }
+    render(next);
+  }, []);
+  useLayoutEffect(() => () => {
+    for (const session of new Set(current.current.map(t => t.assistant))) session?.close();
+  }, []);
+  useEffect(() => {
+    function reset() {
+      for (const session of new Set(current.current.map(t => t.assistant))) session?.close();
+    }
+    window.addEventListener('smart-edit-configured', reset);
+    return () => window.removeEventListener('smart-edit-configured', reset);
+  }, []);
   const [minimized, minimize] = useState(false);
   const focused = useRef<Group>(0);
   const open = useCallback((file: WorkspaceFile, preview?: PreviewFormat) => {
     const id = fileKey(file);
-    const popup = current.current.find(t => t.id === id)?.popup;
-    if (popup && !popup.closed) popup.focus();
-    const group = focused.current;
-    set(prev => {
-      // 同一文件切换视图时保留原来的 file 引用，避免重新读取并覆盖草稿。
-      if (prev.some(t => t.id === id)) {
-        return activate(prev.map(t => t.id === id ? { ...t, preview } : t), id);
-      }
-      const tab = newTab(file, group, preview);
-      return activate([...prev, tab], id);
-    });
-    if (!popup) minimize(false);
-  }, []);
+    const tabs = current.current;
+    const match = tabs.find(t => t.id === id);
+    if (match) {
+      if (match.popup) match.popup.focus();
+      else minimize(false);
+      set(prev => activate(prev.map(t => t.id === id && t.preview !== preview ? { ...t, preview } : t), id));
+      return;
+    }
+    // 同一路径在不同项目中有独立的文档、窗口和问答上下文。
+    const dock = tabs.find(t => !t.popup);
+    const key = scope(file);
+    const another = dock && scope(dock.file) !== key;
+    const owner = another ? tabs.find(t => t.popup && !t.popup.closed && scope(t.file) === key) : dock;
+    const popup = another ? owner?.popup ?? separateWindow(file.name, true) : undefined;
+    if (another && !popup) return;
+    const tab = newTab(file, popup ? 0 : focused.current, preview);
+    tab.popup = popup;
+    tab.assistant = owner?.assistant ?? (file.project?.projectId ? createAssistantSession(file.project) : undefined);
+    set(prev => activate([...prev, tab], id));
+    if (popup) popup.focus();
+    else minimize(false);
+  }, [set]);
   const openFile = useCallback((path: string, standalone: boolean) => {
     const file = fileAt(path);
     const id = fileKey(file);
@@ -103,26 +149,32 @@ export function useEditorWorkspace(initialPath?: string | null) {
       const item = match ?? newTab(file, focused.current);
       return normalize([...prev.filter(t => t.id !== id), { ...item, popup, active: false }]);
     });
-  }, []);
+  }, [set]);
   const separateInitial = useCallback(() => {
     const tab = current.current.find(t => !t.popup && t.active);
     if (!tab) return;
     const popup = separateWindow(tab.file.name, true);
     if (popup) set(prev => normalize(prev.map(t => t === tab ? { ...t, active: false, popup } : t)));
-  }, []);
+  }, [set]);
   const close = (tab: Tab) => set(prev => normalize(prev.filter(t => t.id !== tab.id)));
   const [files] = useState(createEditingFiles);
   useLayoutEffect(() => { files.update(tabs); }, [files, tabs]);
   const move = useCallback((tab: Tab, popup?: Window) => {
+    const tabs = current.current;
+    const dock = tabs.find(t => !t.popup);
+    if (!popup && dock && scope(dock.file) !== scope(tab.file)) return;
+    const shared = tabs.some(t => t !== tab && t.popup === tab.popup && t.id !== tab.id);
+    const assistant = !popup && dock ? dock.assistant : shared && tab.file.project
+      ? createAssistantSession(tab.file.project) : tab.assistant;
     set(prev => {
-      const next = prev.map(t => t.id === tab.id ? { ...t, popup, active: false } : t);
+      const next = prev.map(t => t.id === tab.id ? { ...t, popup, assistant, group: 0 as const, active: false } : t);
       return popup ? normalize(next) : activate(next, tab.id);
     });
     if (!popup) {
       minimize(false);
       window.electronAPI.showWorkspace?.();
     }
-  }, []);
+  }, [set]);
   return { tabs, panels, set, files, focused, open, openFile, separateInitial, close, move, minimize, minimized, visible: !!panels.length && !minimized };
 }
 
@@ -144,7 +196,8 @@ function FileLabel({ tab, workspace, children }: { tab: Tab; workspace: Workspac
 }
 
 function TabBar({ item, workspace }: { item: Tab; workspace: Workspace }) {
-  const { panels: tabs, set, close } = workspace;
+  const { set, close } = workspace;
+  const tabs = item.popup ? workspace.tabs.filter(t => t.popup === item.popup) : workspace.panels;
   const current = useRef<HTMLDivElement>(null);
   const members = tabs.filter(t => t.group === item.group);
   const split = members.length !== tabs.length;
@@ -165,7 +218,7 @@ function TabBar({ item, workspace }: { item: Tab; workspace: Workspace }) {
           <FileLabel tab={t} workspace={workspace}>
             <button role="tab" aria-selected={t.active} aria-label={t.file.name + (same ? ' · ' + place + ' ' + path : '')}
               title={place + ' · ' + path + (t.dirty ? ' · 未保存' : '')}
-              draggable onDragStart={e => {
+              draggable={!item.popup} onDragStart={e => {
                 e.dataTransfer.effectAllowed = 'move';
                 e.dataTransfer.setData(dragType, t.id);
               }}
@@ -185,9 +238,9 @@ function TabBar({ item, workspace }: { item: Tab; workspace: Workspace }) {
         </div>;
       })}
     </div>
-    <Button type="text" size="small" icon={split ? <MergeCellsOutlined /> : <SplitCellsOutlined />}
+    {!item.popup && <Button type="text" size="small" icon={split ? <MergeCellsOutlined /> : <SplitCellsOutlined />}
       title={action} aria-label={action} onClick={() => set(prev => split
-        ? activate(prev.map(t => ({ ...t, group: 0 })), item.id) : activate(prev, item.id, 1))} />
+        ? activate(prev.map(t => t.popup ? t : ({ ...t, group: 0 })), item.id) : activate(prev, item.id, 1))} />}
   </div>;
 }
 
@@ -269,26 +322,28 @@ export function EditorWorkspace({ workspace, docked, wide, onToggle, standalone,
   }
   function body(tab: Tab) {
     const surface = standalone && !tab.popup;
-    const heading = (tab.popup || panels.length === 1) && <FileLabel tab={tab} workspace={workspace}>
-      <strong title={tab.popup ? '拖回主窗口' : tab.file.target} draggable={!!tab.popup}
+    const canReturn = !panels.length || scope(tab.file) === scope(panels[0].file);
+    const multiple = tab.popup ? tabs.some(t => t !== tab && t.popup === tab.popup) : panels.length > 1;
+    const heading = !multiple && <FileLabel tab={tab} workspace={workspace}>
+      <strong title={tab.popup && canReturn ? '拖回主窗口' : tab.file.target} draggable={!!tab.popup && canReturn}
         onDragStart={event => {
-          if (!tab.popup) return;
+          if (!tab.popup || !canReturn) return;
           event.dataTransfer.effectAllowed = 'move';
           event.dataTransfer.setData('application/x-delepi-return', 'editor');
           setReturning(tab);
         }} onDragEnd={() => { setOver(false); setReturning(undefined); }}>
-        {tab.popup && <HolderOutlined />}{tab.file.name}
+        {tab.popup && canReturn && <HolderOutlined />}{tab.file.name}
       </strong>
     </FileLabel>;
     const controls = surface
       ? <Button type="text" size="small" title="在主窗口中打开" aria-label="在主窗口中打开"
           icon={<ImportOutlined />} onClick={showChat} />
-      : <WindowButton editor popup={tab.popup} label={tab.file.name} move={popup => {
+      : canReturn && <WindowButton editor popup={tab.popup} label={tab.file.name} move={popup => {
           if (!popup && standalone) showChat();
           workspace.move(tab, popup);
         }} />;
-    const bar = panels.length > 1 && tab.active ? <TabBar item={tab} workspace={workspace} /> : null;
-    const visible = !!tab.popup || (tab.active && !minimized);
+    const bar = multiple && tab.active ? <TabBar item={tab} workspace={workspace} /> : null;
+    const visible = tab.active && (!!tab.popup || !minimized);
     const close = () => workspace.close(tab);
     const onDirty = (dirty: boolean) => set(prev => prev.some(t => t.id === tab.id && t.dirty !== dirty)
       ? prev.map(t => t.id === tab.id ? { ...t, dirty } : t) : prev);
@@ -334,8 +389,10 @@ export function EditorWorkspace({ workspace, docked, wide, onToggle, standalone,
       set(prev => activate(prev, id, group));
     }}>
     {tabs.map(tab => <PanelWindow key={tab.id} popup={tab.popup}
-      onWindowClose={() => tab.dirty ? workspace.move(tab) : workspace.close(tab)}>
+      onWindowClose={() => workspace.close(tab)} onBeforeClose={tab.dirty ? () => tab.guard.current?.(() => workspace.close(tab)) : undefined}>
+      <AssistantContext.Provider value={tab.active && (tab.popup || !minimized) ? tab.assistant : null}>
       <Suspense fallback={tab.active && <Spin />}>{body(tab)}</Suspense>
+      </AssistantContext.Provider>
     </PanelWindow>)}
     {split && <GroupDivider vertical={vertical} />}
   </div></>;

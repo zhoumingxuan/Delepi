@@ -55,7 +55,7 @@ export function createWorkspaceLifecycle(app: App, platform = process.platform) 
         if (parked) window.show();
         const discard = dialog.showMessageBoxSync(window, {
           type: 'warning', title: '编辑尚未完成', message: '要放弃当前窗口中的编辑吗？',
-          detail: '未保存的修改和未应用的草稿将丢失。',
+          detail: '未保存的修改将丢失。',
           buttons: ['继续编辑', '放弃修改'], cancelId: 0, defaultId: 0, noLink: true,
         }) === 1;
         if (discard) event.preventDefault(); // Electron 取消的是页面的阻止请求。

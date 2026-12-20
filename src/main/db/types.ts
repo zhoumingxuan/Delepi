@@ -28,6 +28,8 @@ export type AssistantMessageSegment =
 
 export interface ConversationRecord {
   id: string;
+  projectId: string | null;
+  projectName: string | null;
   title: string;
   isRunning: boolean;
   createdAt: string;

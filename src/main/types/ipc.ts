@@ -36,6 +36,8 @@ export interface ChatSendResult {
 /** 对话列表项 */
 export interface ConversationListItem {
   id: string;
+  projectId: string | null;
+  projectName: string | null;
   title: string;
   isRunning: boolean;
   createdAt: string;

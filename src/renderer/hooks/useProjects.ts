@@ -1,142 +1,88 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
 import { App } from 'antd';
-import type { ConversationListItem } from './useChat';
+import type { Project } from '@shared/projects';
+export type { Project } from '@shared/projects';
 
-import { projectSsh, type ProjectSsh } from '@shared/project-ssh';
+const legacyKey = 'delepi.workspace.projects.v1';
 
-export type Project = { id: string; name: string; path: string; ssh?: ProjectSsh; ids: string[] };
-const storageKey = 'delepi.workspace.projects.v1';
-
-function readProjects(): Project[] | null {
-  try {
-    const value: unknown = JSON.parse(localStorage.getItem(storageKey) ?? '[]');
-    if (!Array.isArray(value) || !value.every(p => p && typeof p.id === 'string' &&
-      typeof p.name === 'string' && typeof p.path === 'string' &&
-      Array.isArray(p.ids) && p.ids.every((id: unknown) => typeof id === 'string'))) return null;
-    if (value.some(p => p.ssh != null && (!projectSsh(p.ssh) || !/^[\w-]{1,128}$/.test(p.id)))) return null;
-    return value.map(p => ({ ...p, ssh: projectSsh(p.ssh) }));
-  } catch {
-    return null;
+async function loadWorkspace() {
+  const legacy = localStorage.getItem(legacyKey);
+  const result = await window.electronAPI.projects.load(legacy);
+  if ('error' in result) return { error: legacy === null ? result.error : '项目迁移失败，原数据已保留。' };
+  if (legacy !== null) {
+    // 主进程提交后才清理。若清理失败，数据库内的迁移标记可阻止重复导入。
+    try {
+      if (localStorage.getItem(legacyKey) === legacy) localStorage.removeItem(legacyKey);
+    } catch { /* 下次打开时重试清理 */ }
   }
+  return result;
 }
 
-// 用会话 ID 记录项目归属，移动会话时保留原文件。
-export function useProjects(conversationId: string | null) {
+export function useProjects() {
   const { message } = App.useApp();
-  const [projects, setProjects] = useState(readProjects);
-  const [filter, setFilter] = useState('');
-  const owner = useMemo(() => new Map((projects ?? []).flatMap(p => p.ids.map(id => [id, p] as const))), [projects]);
-  const lastViewed = useRef(new Map<string, string>());
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [unavailable, setError] = useState('');
+  const [revision, retry] = useState(0);
+  const reload = useCallback(() => retry(n => n + 1), []);
   useLayoutEffect(() => {
-    if (conversationId) lastViewed.current.set(owner.get(conversationId)?.id ?? 'none', conversationId);
-  }, [owner, conversationId]);
-
-  // 归属可能含已删 ID，运行中的更新时间也可能先于列表重排。
-  const conversationFor = useCallback((scope: string, history: readonly ConversationListItem[]) => {
-    if (!scope) return conversationId;
-    const previous = lastViewed.current.get(scope);
-    let latest: string | null = null;
-    let latestTime = 0;
-    for (const { id, updatedAt, createdAt } of history) {
-      if ((owner.get(id)?.id ?? 'none') !== scope) continue;
-      if (id === previous) return id;
-      const time = Date.parse(updatedAt || createdAt) || 0;
-      if (!latest || time > latestTime) {
-        latest = id;
-        latestTime = time;
-      }
-    }
-    return latest;
-  }, [conversationId, owner]);
-
-  // 同一来源的窗口串行读改写，锁内读取最新归属，避免同时创建对话时整表相互覆盖。
-  const apply = useCallback((items: Project[] | null) => {
-    setProjects(previous => {
-      if (!items || !previous) return items;
-      const byId = new Map(previous.map(p => [p.id, p]));
-      return items.map(item => {
-        const old = byId.get(item.id);
-        // 只变更会话归属时保持目标引用，避免重连 SSH、重挂目录观察器。
-        if (!old || JSON.stringify(old.ssh) !== JSON.stringify(item.ssh)) return item;
-        if (old.name === item.name && old.path === item.path && old.ids.length === item.ids.length &&
-          old.ids.every((id, i) => item.ids[i] === id)) return old;
-        return { ...item, ssh: old.ssh };
-      });
+    let closed = false;
+    setLoading(true);
+    setError('');
+    void loadWorkspace().then(result => {
+      if (closed) return;
+      if ('error' in result) setError(result.error);
+      else setProjects(result);
+      setLoading(false);
+    }, () => {
+      if (closed) return;
+      setError('无法读取项目配置。');
+      setLoading(false);
     });
-    if (items) setFilter(id => !id || id === 'none' || items.some(p => p.id === id) ? id : '');
-  }, []);
-  useLayoutEffect(() => {
-    const sync = (event: StorageEvent) => {
-      if (event.key === storageKey || event.key === null) apply(readProjects());
-    };
-    window.addEventListener('storage', sync);
-    return () => window.removeEventListener('storage', sync);
-  }, [apply]);
+    return () => { closed = true; };
+  }, [revision]);
 
-  const change = useCallback(<T,>(mutate: (items: Project[]) => T) => navigator.locks.request(storageKey, () => {
-    const items = readProjects();
-    if (!items) {
-      message.error('项目数据读取失败，已保留原数据');
-      return false as const;
-    }
-    return mutate(items);
-  }), [message]);
-
-  const save = useCallback((items: Project[]) => {
+  const byId = useMemo(() => new Map(projects.map(p => [p.id, p])), [projects]);
+  const commit = useCallback(async <T,>(operation: () => Promise<T | { error: string }>) => {
     try {
-      localStorage.setItem(storageKey, JSON.stringify(items));
-      apply(items);
-      return true;
-    } catch {
-      message.error('项目未能保存在本机');
-      return false;
-    }
-  }, [message, apply]);
+      const result = await operation();
+      if (typeof result === 'object' && result && 'error' in result) {
+        message.warning(String(result.error));
+        return;
+      }
+      return result as T;
+    } catch { message.error('项目更改未保存，请重试。'); }
+  }, [message]);
 
-  const assign = useCallback((id: string, projectId: string) => change(items => {
-    if (projectId && !items.some(p => p.id === projectId)) return;
-    if (!projectId && !items.some(p => p.ids.includes(id))) return;
-    return save(items.map(p => {
-      const ids = p.ids.filter(item => item !== id);
-      return { ...p, ids: p.id === projectId ? [...ids, id] : ids };
-    }));
-  }), [change, save]);
-  const forget = useCallback((ids: string[]) => change(items => {
-    const removed = new Set(ids);
-    for (const id of removed) {
+  const assign = useCallback(async (id: string, projectId: string) => {
+    if (!await commit(() => window.electronAPI.projects.assign(id, projectId))) return false;
+    return true;
+  }, [commit]);
+
+  const forget = useCallback((ids: string[]) => {
+    // 数据库已删除对应会话。这里只同步当前工作区和会话级环境偏好。
+    for (const id of ids) {
       try { localStorage.removeItem('delepi.execution.v1.' + id); } catch { /* 存储不可用 */ }
     }
-    if (items.some(p => p.ids.some(id => removed.has(id)))) {
-      save(items.map(p => ({ ...p, ids: p.ids.filter(id => !removed.has(id)) })));
-    }
-  }), [change, save]);
+  }, []);
 
-  const update = useCallback((id: string, name: string, path: string, ssh?: ProjectSsh) => change(items => {
-    if (id && !items.some(p => p.id === id)) {
-      message.warning('项目已被删除');
-      return false;
-    }
-    if (items.some(p => p.id !== id && p.name === name)) {
-      message.warning('已有同名项目');
-      return false;
-    }
-    const target = id || crypto.randomUUID();
-    const next = id ? items.map(p => p.id === id ? { ...p, name, path, ssh } : p)
-      : [...items, { id: target, name, path, ssh, ids: [] }];
-    if (!save(next)) return false;
-    const previous = items.find(p => p.id === id)?.ssh;
-    if (previous?.authId && previous.authId !== ssh?.authId) void window.electronAPI.ssh.forget(previous);
-    return target;
-  }), [change, message, save]);
+  const update = useCallback(async (value: Project) => {
+    const project = await commit(() => window.electronAPI.projects.save(value));
+    if (!project) return false;
+    setProjects(items => !value.id ? [...items, project] : items.map(old => {
+      if (old.id !== value.id) return old;
+      // 只改项目名时不重连 SSH。
+      return JSON.stringify(old.ssh) === JSON.stringify(project.ssh) ? { ...project, ssh: old.ssh } : project;
+    }));
+    return project.id;
+  }, [commit]);
 
-  const remove = useCallback((id: string) => change(items => {
-    const ssh = items.find(p => p.id === id)?.ssh;
-    if (save(items.filter(p => p.id !== id))) {
-      if (ssh?.authId) void window.electronAPI.ssh.forget(ssh);
-      setFilter('');
-    }
-  }), [change, save]);
+  const remove = useCallback(async (id: string) => {
+    if (!await commit(() => window.electronAPI.projects.remove(id))) return;
+    setProjects(items => items.filter(p => p.id !== id));
+    return true;
+  }, [commit]);
 
-  return useMemo(() => ({ projects: projects ?? [], owner, conversationFor, filter, setFilter, assign, update, remove, forget, unavailable: projects === null }),
-    [projects, owner, conversationFor, filter, assign, update, remove, forget]);
+  return useMemo(() => ({ projects, byId, assign, update, remove, forget, loading, unavailable, reload }),
+    [projects, byId, assign, update, remove, forget, loading, unavailable, reload]);
 }

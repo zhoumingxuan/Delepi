@@ -17,8 +17,8 @@ export interface ElectronAPI {
     abort: (conversationId: string) => void;
   };
   conversations: {
-    list: () => Promise<import('./ipc').ConversationListItem[]>;
-    create: () => Promise<import('./ipc').ConversationListItem>;
+    list: (projectId?: string | null) => Promise<import('./ipc').ConversationListItem[]>;
+    create: (params?: { modelProfileId?: string; projectId?: string }) => Promise<import('./ipc').ConversationListItem>;
     delete: (id: string) => Promise<void>;
     getMessages: (id: string) => Promise<unknown[]>;
     /** v2恢复方案：获取上次活跃的对话ID，主进程内存维护，重启后返回null */
@@ -101,6 +101,7 @@ export interface ElectronAPI {
       sinceSeq?: number;
     }) => Promise<import('@shared/types/executor-record').ExecutorTaskRecordQueryResult>;
   };
+  projects: import('@shared/projects').ProjectsApi;
   projectFiles: import('@shared/project-files').ProjectFiles;
   ssh: {
     terminal: import('@shared/ssh-terminal').TerminalApi;

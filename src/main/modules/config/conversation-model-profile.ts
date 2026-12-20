@@ -256,10 +256,10 @@ export function bindConversationToProfile(conversationId: string, profileId: str
  * - 由 createConversation 显式写入该值并校验落库行数（changes>0），不依赖列默认值；
  * - 值守「新建对话指令」复用本函数，因此同样按该两级判定得到默认方案（或空串）。
  */
-export function createUnboundConversation(title?: string): ConversationRecord {
+export function createUnboundConversation(title?: string, projectId?: string): ConversationRecord {
   const pendingProfile = resolveNewConversationProfile();
   const modelProfileId = pendingProfile ? pendingProfile.id : '';
-  return createConversation(modelProfileId, title);
+  return createConversation(modelProfileId, title, projectId);
 }
 
 /**
@@ -326,14 +326,14 @@ export function inspectNewConversationDefault(): NewConversationCreatePrecheck {
  * 2) 以该方案 ID 作为 conversations.model_profile_id 创建对话（createConversation 校验落库行数）；
  * 3) 不写任何进程内存变量：绑定身份只落在 conversations.model_profile_id 这一处。
  */
-export function createConversationWithSelectedProfile(profileId: string): ConversationRecord {
+export function createConversationWithSelectedProfile(profileId: string, projectId?: string): ConversationRecord {
   const profileExists = configManager
     .getSettings()
     .modelProfiles.some((item) => item.id === profileId);
   if (!profileExists) {
     throw new Error(`所选方案不存在或已被删除，无法创建对话：profileId=${profileId}`);
   }
-  return createConversation(profileId);
+  return createConversation(profileId, undefined, projectId);
 }
 
 /**
