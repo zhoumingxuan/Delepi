@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
-import { Alert, App, Button, Flex, Input, Select, Tooltip, type InputRef } from 'antd';
-import { ArrowDownOutlined, ArrowUpOutlined, EditOutlined, InfoCircleOutlined, LockOutlined, SaveOutlined, SearchOutlined } from '@ant-design/icons';
+import { Alert, App, Button, Flex, Input, Select, type InputRef } from 'antd';
+import { ArrowDownOutlined, ArrowUpOutlined, EditOutlined, LockOutlined, SaveOutlined, SearchOutlined } from '@ant-design/icons';
 import { composeFontConfiguration } from '@docx-editor.dev/core';
 import { DocxEditor, LocaleProvider, useChromeTranslate, useDocxEditor, useDocumentSearch, useEditorState, useFontFamily } from '@docx-editor.dev/react';
 import zhCN from '@docx-editor.dev/i18n/zh-CN';
@@ -26,27 +26,19 @@ const systemFont = 'system-ui';
 const fonts = composeFontConfiguration({ defaultFont: { family: systemFont, sizeHalfPoints: 22 } });
 
 // 组件按字宽检测字体，可能误报本机已安装的中文字体。只复核它标为缺失的字体。
-function WordFontNotice({ missing, onChange }: { missing: string[]; onChange: (names: string[]) => void }) {
+function useMissingFonts() {
   const candidates = useEditorState(state => state.fontSubstitutions);
+  const [missing, setMissing] = useState<string[]>([]);
   useEffect(() => {
     let active = true;
     const names = candidates?.filter(name => name !== systemFont) ?? [];
     const checks = names.map(name => new FontFace('WordFontCheck', `local("${CSS.escape(name)}")`).load());
     void Promise.allSettled(checks).then(results => {
-      if (active) onChange(names.filter((_, i) => results[i].status === 'rejected'));
+      if (active) setMissing(names.filter((_, i) => results[i].status === 'rejected'));
     });
     return () => { active = false; };
-  }, [candidates, onChange]);
-
-  if (!missing.length) return null;
-  return <>
-    <style>{missing.map(name =>
-      `@font-face { font-family: "${CSS.escape(name)}"; src: local("${systemFont}"); }`
-    ).join('\n')}</style>
-    <Tooltip title={`本机缺少${missing.join('、')}，已用系统字体显示。文档中的字体设置保持不变。`}>
-      <Button type="text" size="small" className="word-font-note" aria-label="查看字体替代信息" icon={<InfoCircleOutlined />} />
-    </Tooltip>
-  </>;
+  }, [candidates]);
+  return missing;
 }
 
 function WordSearch({ input }: { input: RefObject<InputRef | null> }) {
@@ -104,11 +96,12 @@ function WordFontPicker({ missing, showDefault, onChoose }: {
     }} />;
 }
 
-function WordPages({ editing, saving, missing, children }: {
-  editing: boolean; saving: boolean; missing: string[]; children: ReactNode;
+function WordPages({ editing, saving, children }: {
+  editing: boolean; saving: boolean; children: ReactNode;
 }) {
   const t = useChromeTranslate();
   const editor = useDocxEditor();
+  const missing = useMissingFonts();
   // 组件会为无字体声明的文档自动补入字体，也会把初始光标放在首段标题中。
   const unstyled = useEditorState(state => !state.isLoading && editor?.getDocumentFonts().length === 0);
   const [positioned, setPositioned] = useState(false);
@@ -117,6 +110,9 @@ function WordPages({ editing, saving, missing, children }: {
   };
   return <div className="word-pages docx-editor" data-system-font={unstyled} inert={saving}
     onPointerDownCapture={locate} onKeyDownCapture={locate}>
+    {missing.length > 0 && <style>{missing.map(name =>
+      `@font-face { font-family: "${CSS.escape(name)}"; src: local("${systemFont}"); }`
+    ).join('\n')}</style>}
     {editing && <DocxEditor.Toolbar t={t}>
       <DocxEditor.Toolbar.FontFamily>
         <WordFontPicker missing={missing} showDefault={unstyled || !positioned} onChoose={() => setPositioned(true)} />
@@ -135,7 +131,6 @@ export default function WordPreview({ data, mode, onMode, onSave, remote, editor
   const input = useRef<InputRef>(null);
   const [revision, setRevision] = useState(0);
   const [editor, setEditor] = useState<WordEditor>();
-  const [missingFonts, setMissingFonts] = useState<string[]>([]);
   const [actual, setActual] = useState(false);
   const [error, setError] = useState('');
   const reason = useMemo(() => wordReadOnlyReason(new Uint8Array(data)), [data]);
@@ -215,7 +210,6 @@ export default function WordPreview({ data, mode, onMode, onSave, remote, editor
               {mode === 'dirty' && <small>未保存</small>}
             </> : onSave && <Button aria-label="编辑文档" icon={<EditOutlined />} disabled={!editor}
               onClick={() => onMode('editing')}>编辑文档</Button>}
-            <WordFontNotice missing={missingFonts} onChange={setMissingFonts} />
             <Button className="word-zoom" type="text" onClick={() => setActual(v => !v)}>
               {actual ? '适应宽度' : '实际大小'}
             </Button>
@@ -223,7 +217,7 @@ export default function WordPreview({ data, mode, onMode, onSave, remote, editor
           <WordSearch input={input} />
         </div>
         {error && <Alert type="error" title={error} />}
-        <WordPages editing={editing} saving={saving} missing={missingFonts}>
+        <WordPages editing={editing} saving={saving}>
           <DocxEditor.RefusalNotice />
           <DocxEditor.Viewport className="word-scroll">
             <DocxEditor.Content />
