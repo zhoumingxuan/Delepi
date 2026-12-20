@@ -1,0 +1,90 @@
+Unicode true
+RequestExecutionLevel user
+Name "Delepi ${VERSION}"
+OutFile "${OUTPUT}"
+Icon "${ICON}"
+SetCompressor /SOLID lzma
+ShowInstDetails show
+!include "MUI2.nsh"
+!include "LogicLib.nsh"
+!define MUI_ICON "${ICON}"
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "SimpChinese"
+
+; electron-builder 对 com.delepi.app 生成的安装键，旧版与当前版本共用。
+!define APP_GUID "092ed41b-b978-55aa-a051-65c56f96ba88"
+Var work
+Var installed
+Var reason
+
+Function .onInit
+  SetRegView 64
+  SetShellVarContext current
+  ReadRegStr $INSTDIR HKCU "Software\${APP_GUID}" "InstallLocation"
+  ${If} $INSTDIR == ""
+    SetShellVarContext all
+    ReadRegStr $INSTDIR HKLM "Software\${APP_GUID}" "InstallLocation"
+  ${EndIf}
+  ${If} $INSTDIR == ""
+  ${OrIfNot} ${FileExists} "$INSTDIR\Delepi.exe"
+  ${OrIfNot} ${FileExists} "$INSTDIR\resources\app.asar"
+    MessageBox MB_ICONSTOP "未找到已安装的 Delepi。请使用完整安装包。"
+    Abort
+  ${EndIf}
+  ClearErrors
+  GetDLLVersion "$INSTDIR\Delepi.exe" $0 $1
+  IfErrors 0 +3
+    MessageBox MB_ICONSTOP "无法读取 Delepi 的版本。请使用完整安装包。"
+    Abort
+  IntOp $2 $0 >> 16
+  IntOp $3 $0 & 0xFFFF
+  IntOp $4 $1 >> 16
+  StrCpy $installed "$2.$3.$4"
+FunctionEnd
+
+Section
+  ; 暂存和回滚都在安装盘。独立运行时避免占用即将替换的 Delepi.exe 和 DLL。
+  StrCpy $reason "无法准备更新文件。请检查安装目录的写入权限和可用空间。"
+  ClearErrors
+  GetTempFileName $work "$INSTDIR"
+  IfErrors failed
+  Delete "$work"
+  CreateDirectory "$work"
+  IfErrors failed
+  SetOutPath "$work"
+  File /r "${PAYLOAD}\*.*"
+  IfErrors cleanup
+  SetOutPath "$work\runtime"
+  CopyFiles /SILENT "$INSTDIR\Delepi.exe" "$OUTDIR"
+  CopyFiles /SILENT "$INSTDIR\*.dll" "$OUTDIR"
+  CopyFiles /SILENT "$INSTDIR\icudtl.dat" "$OUTDIR"
+  CopyFiles /SILENT "$INSTDIR\*.bin" "$OUTDIR"
+  IfErrors cleanup
+  DetailPrint "正在校验并更新 Delepi $installed → ${VERSION}"
+  System::Call 'kernel32::SetEnvironmentVariableW(w "ELECTRON_RUN_AS_NODE", w "1") i.r0'
+  StrCmp $0 0 cleanup
+  StrCpy $reason "更新未完成。请退出 Delepi 后重试。"
+  ClearErrors
+  ExecWait '"$OUTDIR\Delepi.exe" "$work\worker.cjs" "$INSTDIR" "$EXEDIR" "$installed"' $0
+  IfErrors cleanup
+  ${If} $0 == 0
+    WriteRegStr SHELL_CONTEXT "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_GUID}" "DisplayVersion" "${VERSION}"
+    StrCpy $reason ""
+  ${ElseIf} ${FileExists} "$work\failure.txt"
+    FileOpen $1 "$work\failure.txt" r
+    FileReadUTF16LE $1 $reason
+    FileClose $1
+  ${EndIf}
+cleanup:
+  SetOutPath "$INSTDIR"
+  ; 回滚未完成时保留日志和旧文件。
+  ${IfNot} ${FileExists} "$work\pending.json"
+    RMDir /r "$work"
+  ${EndIf}
+  StrCmp $reason "" done
+failed:
+  MessageBox MB_ICONSTOP "$reason"
+  SetErrorLevel 1
+  Abort
+done:
+SectionEnd
