@@ -47,7 +47,14 @@ export function createAssistantContext(history: AssistantHistory, systemMessage:
       if (!summary || result.toolCalls?.length || result.finishReason === 'length' || result.finishReason === 'content_filter') {
         throw Error('摘要不完整');
       }
-      background = ['# 背景信息', '压缩时间：' + formatCurrentDateTime(), summary.replace(/\r\n?/g, '\n').replace(/^/gm, '> ')].join('\n');
+      background = `
+# 背景信息（** 触发【上下文压缩指令】会引发更新 **）
+\`\`\`
+最近一次更新时间：${formatCurrentDateTime()}
+内容(实际背景信息内容）：
+${summary}
+\`\`\`
+`;
       messages.splice(1, messages.length - 1, withBackground(user, background));
       previous = [];
       counted = messages.length;
