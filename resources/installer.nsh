@@ -1,7 +1,7 @@
 ﻿; ============================================================================
 ; resources/installer.nsh - electron-builder 自定义 NSIS include（本项目 buildResources=resources）
 ;
-; 本文件仅定义一个宏：customCheckAppRunning。当 electron-builder 26.15.3 模板
+; 当 electron-builder 26.15.3 模板
 ; include\allowOnlyOneInstallerInstance.nsh 的 CHECK_APP_RUNNING（L32-43）展开时，
 ; L37-38 检测到 customCheckAppRunning 已定义，即展开本宏以【替换】默认检测链
 ; （默认链 IS_POWERSHELL_AVAILABLE + _CHECK_APP_RUNNING，同文件 L40-41），达到治本效果：
@@ -118,4 +118,87 @@ car_timeout:
   ;   2) 自动结束后成功退出（阶段 3 放行）。
   ; ============================================================
 car_no_app:
+!macroend
+
+; 仅在“打开方式”中列出 Delepi，保留每种文件的默认应用。
+!macro customInstall
+  !define DelepiAppKey "Software\Classes\Applications\${APP_EXECUTABLE_FILENAME}"
+  WriteRegStr SHELL_CONTEXT "${DelepiAppKey}" "FriendlyAppName" "Delepi"
+  WriteRegStr SHELL_CONTEXT "${DelepiAppKey}\shell\open\command" "" '"$appExe" "%1"'
+  !define DelepiType 'WriteRegStr SHELL_CONTEXT "${DelepiAppKey}\SupportedTypes"'
+  ${DelepiType} ".txt" ""
+  ${DelepiType} ".log" ""
+  ${DelepiType} ".md" ""
+  ${DelepiType} ".markdown" ""
+  ${DelepiType} ".csv" ""
+  ${DelepiType} ".tsv" ""
+  ${DelepiType} ".diff" ""
+  ${DelepiType} ".patch" ""
+  ${DelepiType} ".html" ""
+  ${DelepiType} ".htm" ""
+  ${DelepiType} ".css" ""
+  ${DelepiType} ".scss" ""
+  ${DelepiType} ".vue" ""
+  ${DelepiType} ".xml" ""
+  ${DelepiType} ".xsd" ""
+  ${DelepiType} ".svg" ""
+  ${DelepiType} ".json" ""
+  ${DelepiType} ".jsonc" ""
+  ${DelepiType} ".toml" ""
+  ${DelepiType} ".yaml" ""
+  ${DelepiType} ".yml" ""
+  ${DelepiType} ".js" ""
+  ${DelepiType} ".jsx" ""
+  ${DelepiType} ".cjs" ""
+  ${DelepiType} ".cjsx" ""
+  ${DelepiType} ".mjs" ""
+  ${DelepiType} ".mjsx" ""
+  ${DelepiType} ".ts" ""
+  ${DelepiType} ".tsx" ""
+  ${DelepiType} ".cts" ""
+  ${DelepiType} ".ctsx" ""
+  ${DelepiType} ".mts" ""
+  ${DelepiType} ".mtsx" ""
+  ${DelepiType} ".c" ""
+  ${DelepiType} ".cc" ""
+  ${DelepiType} ".cpp" ""
+  ${DelepiType} ".cxx" ""
+  ${DelepiType} ".cs" ""
+  ${DelepiType} ".h" ""
+  ${DelepiType} ".hpp" ""
+  ${DelepiType} ".go" ""
+  ${DelepiType} ".java" ""
+  ${DelepiType} ".kt" ""
+  ${DelepiType} ".php" ""
+  ${DelepiType} ".py" ""
+  ${DelepiType} ".rb" ""
+  ${DelepiType} ".rs" ""
+  ${DelepiType} ".swift" ""
+  ${DelepiType} ".sh" ""
+  ${DelepiType} ".bash" ""
+  ${DelepiType} ".zsh" ""
+  ${DelepiType} ".ps1" ""
+  ${DelepiType} ".sql" ""
+  ${DelepiType} ".docx" ""
+  ${DelepiType} ".xlsx" ""
+  ${DelepiType} ".pdf" ""
+  ${DelepiType} ".png" ""
+  ${DelepiType} ".jpg" ""
+  ${DelepiType} ".jpeg" ""
+  ${DelepiType} ".gif" ""
+  ${DelepiType} ".bmp" ""
+  ${DelepiType} ".webp" ""
+  ${DelepiType} ".avif" ""
+  ${DelepiType} ".mp4" ""
+  ${DelepiType} ".webm" ""
+  ${DelepiType} ".m4v" ""
+  ${DelepiType} ".mov" ""
+  ${DelepiType} ".ogv" ""
+  !undef DelepiType
+  !undef DelepiAppKey
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+!macroend
+
+!macro customUnInstall
+  DeleteRegKey SHELL_CONTEXT "Software\Classes\Applications\${APP_EXECUTABLE_FILENAME}"
 !macroend

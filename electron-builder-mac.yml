@@ -28,3 +28,19 @@ extraResources:
 mac:
   target: dmg
   icon: resources/icon.png
+  fileAssociations:
+    - name: 文本与代码
+      role: Editor
+      rank: Alternate
+      ext: [txt, log, md, markdown, csv, tsv, diff, patch,
+            html, htm, css, scss, vue, xml, xsd, svg, json, jsonc, toml, yaml, yml,
+            js, jsx, cjs, cjsx, mjs, mjsx, ts, tsx, cts, ctsx, mts, mtsx,
+            c, cc, cpp, cxx, cs, h, hpp, go, java, kt, php, py, rb, rs, swift, sh, bash, zsh, ps1, sql]
+    - name: Office 文档
+      role: Editor
+      rank: Alternate
+      ext: [docx, xlsx]
+    - name: PDF 和媒体文件
+      role: Viewer
+      rank: Alternate
+      ext: [pdf, png, jpg, jpeg, gif, bmp, webp, avif, mp4, webm, m4v, mov, ogv]
