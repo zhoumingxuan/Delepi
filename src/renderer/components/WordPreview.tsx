@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type ComponentProps, type RefObject } from 'react';
-import { Alert, App, Button, Flex, Input, type InputRef } from 'antd';
-import { ArrowDownOutlined, ArrowUpOutlined, EditOutlined, LockOutlined, SaveOutlined, SearchOutlined } from '@ant-design/icons';
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
+import { Alert, App, Button, Flex, Input, Select, Tooltip, type InputRef } from 'antd';
+import { ArrowDownOutlined, ArrowUpOutlined, EditOutlined, InfoCircleOutlined, LockOutlined, SaveOutlined, SearchOutlined } from '@ant-design/icons';
 import { composeFontConfiguration } from '@docx-editor.dev/core';
-import { DocxEditor, LocaleProvider, useChromeTranslate, useDocumentSearch } from '@docx-editor.dev/react';
+import { DocxEditor, LocaleProvider, useChromeTranslate, useDocxEditor, useDocumentSearch, useEditorState, useFontFamily } from '@docx-editor.dev/react';
 import zhCN from '@docx-editor.dev/i18n/zh-CN';
 import '@docx-editor.dev/core/styles/editor.css';
 import { wordReadOnlyReason } from '@shared/word-document';
@@ -22,26 +22,35 @@ type WordProps = {
 
 const fit = { type: 'fit', fit: 'pageWidth', maxZoom: 1 } as const;
 const actualSize = { type: 'fixed' } as const;
-const fonts = composeFontConfiguration({ defaultFont: { family: 'SimSun', sizeHalfPoints: 22 } });
-const song = new FontFace('DelepiSong', 'local("SimSun"), local("宋体")');
+const systemFont = 'system-ui';
+const fonts = composeFontConfiguration({ defaultFont: { family: systemFont, sizeHalfPoints: 22 } });
 
-// 只为组件确认缺失的字体提供本机字形，不修改 DOCX 中的字体和主题。
-function MissingFonts({ names }: { names: readonly string[] }) {
-  // Windows 上同一字体可能只以英文名 SimSun 被浏览器识别。
-  const [hasSong, setHasSong] = useState(song.status === 'loaded');
-  useEffect(() => { void song.load().then(() => setHasSong(true), () => setHasSong(false)); }, []);
-  const missing = names.filter(name => !hasSong || !/^(宋体|SimSun)$/i.test(name));
+// 组件按字宽检测字体，可能误报本机已安装的中文字体。只复核它标为缺失的字体。
+function WordFontNotice({ missing, onChange }: { missing: string[]; onChange: (names: string[]) => void }) {
+  const candidates = useEditorState(state => state.fontSubstitutions);
+  useEffect(() => {
+    let active = true;
+    const names = candidates?.filter(name => name !== systemFont) ?? [];
+    const checks = names.map(name => new FontFace('WordFontCheck', `local("${CSS.escape(name)}")`).load());
+    void Promise.allSettled(checks).then(results => {
+      if (active) onChange(names.filter((_, i) => results[i].status === 'rejected'));
+    });
+    return () => { active = false; };
+  }, [candidates, onChange]);
+
+  if (!missing.length) return null;
   return <>
-    <style>{names.map(name =>
-      '@font-face { font-family: "' + CSS.escape(name) + '"; src: local("SimSun"), local("宋体"), local("Songti SC"), local("STSong"); }'
+    <style>{missing.map(name =>
+      `@font-face { font-family: "${CSS.escape(name)}"; src: local("${systemFont}"); }`
     ).join('\n')}</style>
-    {missing.length > 0 && <span className="word-font-note" role="note" title={'缺少字体：' + missing.join('、')}>
-      {hasSong ? '部分字体已用宋体显示' : '部分字体已用系统字体显示'}
-    </span>}
+    <Tooltip title={`本机缺少${missing.join('、')}，已用系统字体显示。文档中的字体设置保持不变。`}>
+      <Button type="text" size="small" className="word-font-note" aria-label="查看字体替代信息" icon={<InfoCircleOutlined />} />
+    </Tooltip>
   </>;
 }
 
 function WordSearch({ input }: { input: RefObject<InputRef | null> }) {
+  const editor = useDocxEditor();
   const { query: term, setQuery: change, matches, truncated: more, activeIndex: current,
     isPending, goTo, previous, next } = useDocumentSearch();
   const count = matches.length;
@@ -57,7 +66,12 @@ function WordSearch({ input }: { input: RefObject<InputRef | null> }) {
           e.preventDefault();
           if (e.shiftKey) previous(); else next();
         }
-        if (e.key === 'Escape' && term) { e.preventDefault(); e.stopPropagation(); change(''); }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          change('');
+          editor?.focus();
+        }
       }} />
     {term.trim() && <>
       <output aria-live="polite" data-empty={!count}>{count ? (current + 1) + ' / ' + count + (more ? '+' : '') : '未找到'}</output>
@@ -69,13 +83,50 @@ function WordSearch({ input }: { input: RefObject<InputRef | null> }) {
   </div>;
 }
 
-function FormatToolbar() {
+function WordFontPicker({ missing, showDefault, onChoose }: {
+  missing: string[]; showDefault: boolean; onChoose: () => void;
+}) {
+  const editor = useDocxEditor();
+  const { value, options, isEnabled, setValue } = useFontFamily();
+  const collapsed = useEditorState(state => state.selectionCollapsed);
+  const automatic = (collapsed && (showDefault || !value)) || value === systemFont || (value && missing.includes(value));
+  const choices = useMemo(() => options.filter(name => name !== systemFont && !missing.includes(name))
+    .map(name => ({ value: name, label: name })), [options, missing]);
+  return <Select aria-label="选择字体" className="word-font-picker" placeholder="混合字体" disabled={!isEnabled}
+    showSearch={{ optionFilterProp: 'label' }} popupMatchSelectWidth={false}
+    value={automatic ? systemFont : value} options={automatic ? [{ value: systemFont, label: '系统字体' }, ...choices] : choices}
+    optionRender={option => <span style={{ fontFamily: String(option.value) }}>{option.label}</span>}
+    onChange={family => {
+      if (!family || family === systemFont) return;
+      onChoose();
+      setValue(family);
+      editor?.focus();
+    }} />;
+}
+
+function WordPages({ editing, saving, missing, children }: {
+  editing: boolean; saving: boolean; missing: string[]; children: ReactNode;
+}) {
   const t = useChromeTranslate();
-  return <DocxEditor.Toolbar t={t}>
-    <DocxEditor.Toolbar.EditingMode hidden />
-    <DocxEditor.Toolbar.AddComment hidden />
-    <DocxEditor.Toolbar.Comments hidden />
-  </DocxEditor.Toolbar>;
+  const editor = useDocxEditor();
+  // 组件会为无字体声明的文档自动补入字体，也会把初始光标放在首段标题中。
+  const unstyled = useEditorState(state => !state.isLoading && editor?.getDocumentFonts().length === 0);
+  const [positioned, setPositioned] = useState(false);
+  const locate = positioned ? undefined : (e: React.SyntheticEvent) => {
+    if ((e.target as Element).closest('.docx-pages')) setPositioned(true);
+  };
+  return <div className="word-pages docx-editor" data-system-font={unstyled} inert={saving}
+    onPointerDownCapture={locate} onKeyDownCapture={locate}>
+    {editing && <DocxEditor.Toolbar t={t}>
+      <DocxEditor.Toolbar.FontFamily>
+        <WordFontPicker missing={missing} showDefault={unstyled || !positioned} onChoose={() => setPositioned(true)} />
+      </DocxEditor.Toolbar.FontFamily>
+      <DocxEditor.Toolbar.EditingMode hidden />
+      <DocxEditor.Toolbar.AddComment hidden />
+      <DocxEditor.Toolbar.Comments hidden />
+    </DocxEditor.Toolbar>}
+    {children}
+  </div>;
 }
 
 export default function WordPreview({ data, mode, onMode, onSave, remote, editorRef, onSelection }: WordProps) {
@@ -84,6 +135,7 @@ export default function WordPreview({ data, mode, onMode, onSave, remote, editor
   const input = useRef<InputRef>(null);
   const [revision, setRevision] = useState(0);
   const [editor, setEditor] = useState<WordEditor>();
+  const [missingFonts, setMissingFonts] = useState<string[]>([]);
   const [actual, setActual] = useState(false);
   const [error, setError] = useState('');
   const reason = useMemo(() => wordReadOnlyReason(new Uint8Array(data)), [data]);
@@ -163,7 +215,7 @@ export default function WordPreview({ data, mode, onMode, onSave, remote, editor
               {mode === 'dirty' && <small>未保存</small>}
             </> : onSave && <Button aria-label="编辑文档" icon={<EditOutlined />} disabled={!editor}
               onClick={() => onMode('editing')}>编辑文档</Button>}
-            <DocxEditor.FontNotice>{({ fonts }) => <MissingFonts names={fonts} />}</DocxEditor.FontNotice>
+            <WordFontNotice missing={missingFonts} onChange={setMissingFonts} />
             <Button className="word-zoom" type="text" onClick={() => setActual(v => !v)}>
               {actual ? '适应宽度' : '实际大小'}
             </Button>
@@ -171,8 +223,7 @@ export default function WordPreview({ data, mode, onMode, onSave, remote, editor
           <WordSearch input={input} />
         </div>
         {error && <Alert type="error" title={error} />}
-        <div className="word-pages docx-editor" inert={saving}>
-          {editing && <FormatToolbar />}
+        <WordPages editing={editing} saving={saving} missing={missingFonts}>
           <DocxEditor.RefusalNotice />
           <DocxEditor.Viewport className="word-scroll">
             <DocxEditor.Content />
@@ -181,7 +232,7 @@ export default function WordPreview({ data, mode, onMode, onSave, remote, editor
             {editing && <DocxEditor.ContextMenu />}
           </DocxEditor.Viewport>
           <DocxEditor.PageNumber />
-        </div>
+        </WordPages>
       </DocxEditor.Root>
     </div>
   </LocaleProvider>;

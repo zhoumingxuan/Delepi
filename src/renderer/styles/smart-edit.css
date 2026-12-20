@@ -148,7 +148,9 @@
   background: #eef1f5; scrollbar-color: #8998ad #e4e9f0; scrollbar-width: auto;
 }
 .word-tools [role=note] { font-size: .94em; }
-.word-font-note { color: #64758e; cursor: help; }
+.word-tools .word-font-note { color: #64758e; }
+.word-pages[data-system-font="true"] .docx-pages .layout-run-text { font-family: system-ui !important; }
+.word-pages .word-font-picker { width: 10.5em; }
 .office-viewer .sheet-preview { flex: 1; min-height: 0; grid-template-rows: auto auto minmax(0, 1fr); gap: .55em; }
 .office-viewer .sheet-scroll { max-height: none; min-height: 0; }
 .office-viewer .sheet-bar { flex-wrap: wrap; }
