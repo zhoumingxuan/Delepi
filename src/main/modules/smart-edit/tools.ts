@@ -1,11 +1,13 @@
 import path from 'node:path';
 import type { EditorProject } from '../../../shared/smart-edit';
 import { fsSearch } from '../../tools/fs-search';
+import { InspectMedia } from '../../tools/inspect-media';
 import { executeQueryMemories } from '../../tools/memory-tools';
 import { readFileTool } from '../../tools/read-file';
 import type { ToolResult } from '../../tools/result';
 import { runWithPython } from '../../tools/run-with-python';
 import type { RunShellWithSsh } from '../../tools/run-shell-with-ssh';
+import type { ModelConfig } from '../llm/openai-client';
 import { loginCredentials } from '../ssh/credentials';
 import type { EditMcp } from './mcp';
 import { withScratch } from './temporary';
@@ -17,6 +19,7 @@ export type AssistantToolContext = {
   askUser: (question: string, options: string[]) => Promise<string>;
   preparePython: () => Promise<void>;
   sshShell: RunShellWithSsh;
+  visionModelConfig?: ModelConfig;
   mcp?: EditMcp;
 };
 
@@ -24,11 +27,12 @@ type Arguments = Record<string, unknown>;
 type Handler = (args: Arguments) => ToolResult | Promise<ToolResult>;
 
 // 每次问答独立绑定项目、取消信号和 MCP 连接。工具声明和执行入口在同一处配对。
-export function createAssistantTools({ project, signal, askUser, preparePython, sshShell, mcp }: AssistantToolContext) {
+export function createAssistantTools({ project, signal, askUser, preparePython, sshShell, visionModelConfig, mcp }: AssistantToolContext) {
   const handlers = new Map<string, Handler>();
   const tools: EditMcp['tools'] = [];
   function register(name: keyof typeof toolPrompts, parameters: object, run: Handler) {
-    const { description } = toolPrompts[name];
+    const prompt = toolPrompts[name].description;
+    const description = typeof prompt === 'function' ? prompt(project.kind === 'ssh') : prompt;
     tools.push({ type: 'function', function: {
       name, description, parameters: { type: 'object', additionalProperties: false, ...parameters },
     } });
@@ -61,14 +65,13 @@ export function createAssistantTools({ project, signal, askUser, preparePython, 
     oneOf: [{ required: ['ids'] }, { required: ['start_time', 'end_time'] }],
   }, args => executeQueryMemories(args, project.conversationId));
 
-  if (project.kind === 'local') {
-    const { projectDirectory } = project;
-    const files = { executionTarget: project, signal };
-    function resolveFile(value: unknown) {
-      if (!projectDirectory || typeof value !== 'string' || !value.trim()) return value;
-      return path.resolve(projectDirectory, value);
-    }
+  function resolveFile(value: unknown) {
+    if (project.kind !== 'local' || !project.projectDirectory || typeof value !== 'string' || !value.trim()) return value;
+    return path.resolve(project.projectDirectory, value);
+  }
 
+  if (project.kind === 'local') {
+    const files = { executionTarget: project, signal };
     register('read_file', {
       properties: {
         path: { type: 'string', description: toolPrompts.read_file.path },
@@ -127,6 +130,18 @@ export function createAssistantTools({ project, signal, askUser, preparePython, 
     }, args => sshShell.run(args, async () => ({
       ...project.ssh, credentials: await loginCredentials(project.ssh),
     }), signal));
+  }
+
+  if (visionModelConfig) {
+    const prompts = toolPrompts.inspect_media;
+    register('inspect_media', {
+      properties: {
+        file_path: { type: 'string', description: prompts.file_path },
+        type: { type: 'string', enum: ['image', 'video'], description: prompts.type, default: 'image' },
+        query_target: { type: 'string', description: prompts.query_target },
+      },
+      required: ['file_path', 'query_target'],
+    }, args => InspectMedia({ ...args, file_path: resolveFile(args.file_path) }, { visionModelConfig, signal }));
   }
 
   async function execute(name: string, raw: string) {

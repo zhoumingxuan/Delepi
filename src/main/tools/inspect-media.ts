@@ -333,6 +333,7 @@ export async function InspectMedia(
     const completion = await completeImageInspection({
       messages: visionMessages,
       modelConfig: visionModelConfig,
+      signal: context.signal,
     });
 
     return buildToolResult({

@@ -93,11 +93,12 @@ export class SmartEditAssistant {
         this.mcp = mcp;
       }
       const systemMessage = buildSmartEditSystemPrompt(project, actions.activeMemoryItems(project));
+      const api = { baseUrl, model, apiKey: apiKey || 'no-key' };
       const { tools, execute } = createAssistantTools({
         project, signal, sshShell, mcp: this.mcp, preparePython: actions.preparePython,
+        visionModelConfig: multimodal ? api : undefined,
         askUser: (question, options) => this.askUser(requestId, signal, emit, question, options),
       });
-      const api = { baseUrl, model, apiKey: apiKey || 'no-key' };
       const setup = await initAdapterWithFallback({
         api,
         systemMessage, thinkingLevel, tools, parallelToolCalls: true,
