@@ -764,8 +764,11 @@ const scheduleProjection = useCallback(() => {
   const createConversation = useCallback(async (
     profileId?: string,
     onCreated?: (id: string, stillHere: () => boolean) => Promise<boolean>,
-    projectId?: string,
+    scope = historyScope.current,
   ) => {
+    // 选择模型期间可能切换项目，即使当前对话未变也不能沿用旧范围。
+    if (scope !== historyScope.current) return null;
+    const projectId = scope === 'none' ? undefined : scope || undefined;
     if (creatingConversationRef.current) return null; // 在途去重（同步 ref，拦 await 前的连击）
     creatingConversationRef.current = true;
 // await 前同步捕获"发起创建时的基准位置"（发起那一刻的活跃会话身份）

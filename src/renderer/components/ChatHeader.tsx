@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ResumeEditor } from './EditorWorkspace';
-import { Button, Dropdown, Empty, Input, Modal } from 'antd';
+import { Button, Empty, Input, Modal } from 'antd';
 import {
   ApartmentOutlined, CodeOutlined, DownOutlined, MenuFoldOutlined,
   MenuUnfoldOutlined, PlusOutlined, SearchOutlined, SettingOutlined,
@@ -22,7 +22,6 @@ interface HeaderProps {
   onSettingsClick: () => void;
   onSearch: () => void;
   onNewChat: () => void;
-  onLocalChat?: () => void;
   onPanel: (panel: Panel) => void;
 }
 
@@ -33,11 +32,7 @@ export function ChatHeader(props: HeaderProps) {
     <Button type="text" icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
       aria-label={toggle} title={toggle + ' (Ctrl+B)'} onClick={props.onMenuClick} />
     {collapsed && <>
-      {props.onLocalChat ? <Dropdown trigger={['click']} menu={{ items: [
-        { key: 'remote', label: '远端新建对话', onClick: props.onNewChat },
-        { key: 'local', label: '本机新建对话', onClick: props.onLocalChat },
-      ] }}><Button type="text" icon={<PlusOutlined />} title="新建对话" aria-label="新建对话" /></Dropdown>
-        : <Button type="text" icon={<PlusOutlined />} title="新建对话" aria-label="新建对话" onClick={props.onNewChat} />}
+      <Button type="text" icon={<PlusOutlined />} title="新建对话" aria-label="新建对话" onClick={props.onNewChat} />
       <Button type="text" icon={<SearchOutlined />} title="快速查找" aria-label="快速查找" onClick={props.onSearch} />
     </>}
     <div className="workspace-title" title={[project, title].filter(Boolean).join(' / ')}>

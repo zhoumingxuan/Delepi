@@ -2,11 +2,18 @@ import { dialog, type BrowserWindow } from 'electron';
 import { lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { IPC_PROJECT_FILES } from '@shared/ipc-channels';
-import type { ProjectUpload, UploadResult, UploadSource } from '@shared/project-files';
+import type { ProjectUpload, UploadCheck, UploadResult, UploadSource } from '@shared/project-files';
 import type { ProjectSsh } from '@shared/project-ssh';
 import { getProjectById } from '../db';
 import { sameProjectSsh } from '../modules/ssh/client';
-import { uploadProjectFile } from '../modules/project-files/upload';
+import { checkProjectUploads, uploadProjectFile } from '../modules/project-files/upload';
+
+const changed = { error: '远端项目已变更，请重新选择上传目录' };
+
+function projectTarget({ projectId, target }: Pick<UploadCheck, 'projectId' | 'target'>) {
+  const project = getProjectById(projectId);
+  if (target && project?.ssh && !project.isLocal && sameProjectSsh(project.ssh, target)) return project.ssh;
+}
 
 export function createProjectUploads(window: BrowserWindow) {
   const owner = window.webContents;
@@ -34,17 +41,22 @@ export function createProjectUploads(window: BrowserWindow) {
     return files;
   }
 
+  async function check(request: UploadCheck) {
+    if (closing) return { error: '窗口正在关闭，无法上传文件' };
+    const target = projectTarget(request);
+    if (!target) return changed;
+    return checkProjectUploads({ target, relative: request.relative, names: request.names });
+  }
+
   async function upload(request: ProjectUpload): Promise<UploadResult> {
     if (closing) return { cancelled: true };
-    const { id, projectId, target } = request;
+    const { id } = request;
     if (!id || active.has(id)) return { error: '上传请求重复' };
-    const project = getProjectById(projectId);
-    if (!target || !project?.ssh || project.isLocal || !sameProjectSsh(project.ssh, target)) {
-      return { error: '远端项目已变更，请重新选择上传目录' };
-    }
+    const target = projectTarget(request);
+    if (!target) return changed;
     const controller = new AbortController();
     let last = 0;
-    const done = uploadProjectFile({ ...request, target: project.ssh }, controller.signal, (sent, total) => {
+    const done = uploadProjectFile({ ...request, target }, controller.signal, (sent, total) => {
       const now = Date.now();
       if (sent && sent < total && now - last < 150) return;
       last = now;
@@ -69,7 +81,7 @@ export function createProjectUploads(window: BrowserWindow) {
   }
 
   return {
-    select, upload, stop, busy: () => active.size > 0,
+    select, check, upload, stop, busy: () => active.size > 0,
     setClosing: (value: boolean) => { closing = value; },
     cancel: async (id: string) => { active.get(id)?.controller.abort(); },
   };

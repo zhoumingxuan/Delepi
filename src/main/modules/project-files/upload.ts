@@ -2,12 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { lstat, open, type FileHandle } from 'node:fs/promises';
 import path, { posix } from 'node:path';
 import { promisify } from 'node:util';
-import type { SFTPWrapper } from 'ssh2';
-import type { ProjectUpload, UploadResult } from '../../../shared/project-files';
+import type { SFTPWrapper, Stats } from 'ssh2';
+import type { FileError, ProjectUpload, UploadCheck, UploadConflict, UploadFileVersion, UploadResult } from '../../../shared/project-files';
 import { trackUpload, withProjectPath } from '../ssh/directory';
 import { commitFile, ProjectFileError, validateRelative } from './common';
 
-type Upload = Pick<ProjectUpload, 'target' | 'relative' | 'path' | 'keepBoth'>;
+type Upload = Pick<ProjectUpload, 'target' | 'relative' | 'path' | 'keepBoth' | 'overwrite'>;
 type Progress = (sent: number, total: number) => void;
 const changed = '上传期间本机文件已更改，请重新上传';
 
@@ -33,19 +33,75 @@ function errorMessage(error: unknown) {
   if (error instanceof ProjectFileError) return error.message;
   switch ((error as { code?: string | number })?.code) {
     case 'ENOENT': return '找不到本机文件，请重新选择';
-    case 'EACCES': case 'EPERM': return '无法读取本机文件，请检查访问权限';
+    case 'EACCES': case 'EPERM': return '请检查本机文件的读取权限';
     case 2: return '找不到远端目录，请刷新后重试';
-    case 3: return '没有写入远端目录的权限';
-    case 4: return '无法写入远端目录，请检查权限和可用空间';
-    default: return '上传失败，请检查文件和远端连接';
+    case 3: return '没有远端目录的写入权限';
+    case 4: return '无法写入远端目录，请检查写入权限和剩余空间';
+    default: return '请检查本机文件和远端连接后重试';
   }
 }
 
-async function exists(sftp: SFTPWrapper, file: string) {
-  try { await promisify(sftp.lstat.bind(sftp))(file); return true; }
+async function lookup(sftp: SFTPWrapper, file: string) {
+  try { return await promisify(sftp.lstat.bind(sftp))(file); }
   catch (error) {
-    if ((error as { code?: number }).code === 2) return false;
+    if ((error as { code?: number }).code === 2) return;
     throw error;
+  }
+}
+
+// 确认仅对当时看到的普通文件生效，排队或传输期间目标变化时重新选择。
+function checkDestination(file?: Stats, expected?: UploadFileVersion): UploadResult | undefined {
+  if (!file) return expected ? { error: '远端文件已移除，请重新上传' } : undefined;
+  if (!file.isFile()) return { conflict: true };
+  const { size, mtime, mode, uid, gid } = file;
+  if (!expected || expected.size !== size || expected.mtime !== mtime || expected.mode !== mode ||
+      expected.uid !== uid || expected.gid !== gid) {
+    return { conflict: true, existing: { size, mtime, mode, uid, gid } };
+  }
+}
+
+export async function checkProjectUploads(request: Omit<UploadCheck, 'projectId'>): Promise<UploadConflict[] | FileError> {
+  const { target, relative, names } = request;
+  if (!Array.isArray(names)) return { error: '请选择本机文件' };
+  const unique = [...new Set(names)];
+  try {
+    if (relative !== '') validateRelative(relative);
+    for (const name of unique) {
+      validateRelative(name);
+      if (name.includes('/')) return { error: '文件名无效' };
+    }
+  } catch { return { error: '文件名或远端目录无效' }; }
+  if (!unique.length) return [];
+  return withProjectPath(target, relative, '无法检查同名文件，请检查远端连接和目录权限', async (sftp, directory) => {
+    if (!(await promisify(sftp.lstat.bind(sftp))(directory)).isDirectory()) throw new ProjectFileError('请选择远端文件夹');
+    const conflicts: UploadConflict[] = [];
+    // 同一通道只核对选中的文件名。等本组请求全部返回后再释放通道。
+    const batchSize = 16;
+    for (let i = 0; i < unique.length; i += batchSize) {
+      const batch = unique.slice(i, i + batchSize);
+      const results = await Promise.allSettled(batch.map(name => lookup(sftp, posix.join(directory, name))));
+      for (const [index, result] of results.entries()) {
+        if (result.status === 'rejected') throw result.reason;
+        const conflict = checkDestination(result.value);
+        if (conflict && 'conflict' in conflict) {
+          const name = batch[index];
+          conflicts.push(conflict.existing ? { name, existing: conflict.existing } : { name });
+        }
+      }
+    }
+    return conflicts;
+  });
+}
+
+// 只允许同目录直接替换。若服务器拒绝覆盖，不先删除已有文件。
+async function replaceUpload(sftp: SFTPWrapper, temp: string, destination: string, signal: AbortSignal) {
+  signal.throwIfAborted();
+  try {
+    await promisify(sftp.ext_openssh_rename.bind(sftp))(temp, destination);
+  } catch (error) {
+    if (!(error instanceof Error) || error.message !== 'Server does not support this extended request') throw error;
+    signal.throwIfAborted();
+    await promisify(sftp.rename.bind(sftp))(temp, destination);
   }
 }
 
@@ -73,9 +129,9 @@ async function transfer(source: FileHandle, size: number, sftp: SFTPWrapper, han
     if (failed) throw failed.reason;
   }
   signal.throwIfAborted();
-  if ((await promisify(sftp.fstat.bind(sftp))(handle)).size !== size) {
-    throw new ProjectFileError('远端文件大小不符，请重新上传');
-  }
+  const written = await promisify(sftp.fstat.bind(sftp))(handle);
+  if (written.size !== size) throw new ProjectFileError('远端文件大小不符，请重新上传');
+  return written;
 }
 
 async function upload(sftp: SFTPWrapper, directory: string, request: Upload, signal: AbortSignal, progress: Progress): Promise<UploadResult> {
@@ -83,7 +139,11 @@ async function upload(sftp: SFTPWrapper, directory: string, request: Upload, sig
   const name = path.basename(request.path);
   const destination = posix.join(directory, name);
   if (!(await promisify(sftp.lstat.bind(sftp))(directory)).isDirectory()) throw new ProjectFileError('请选择远端文件夹');
-  if (!request.keepBoth && await exists(sftp, destination)) return { conflict: true };
+  const overwrite = request.overwrite;
+  if (!request.keepBoth || overwrite) {
+    const conflict = checkDestination(await lookup(sftp, destination), overwrite);
+    if (conflict) return conflict;
+  }
   const original = await lstat(request.path);
   if (!original.isFile()) throw new ProjectFileError('请选择本机普通文件');
   progress(0, original.size);
@@ -106,8 +166,17 @@ async function upload(sftp: SFTPWrapper, directory: string, request: Upload, sig
   try {
     try {
       const source = await open(request.path, 'r');
-      try { await transfer(source, original.size, sftp, handle, signal, progress); }
-      finally { await source.close(); }
+      try {
+        const written = await transfer(source, original.size, sftp, handle, signal, progress);
+        if (overwrite) {
+          if (written.uid !== overwrite.uid || written.gid !== overwrite.gid || (overwrite.mode & 0o7000)) {
+            throw new ProjectFileError('无法保留远端文件的所有者或权限，未覆盖原文件');
+          }
+          if ((written.mode & 0o777) !== (overwrite.mode & 0o777)) {
+            await promisify(sftp.fchmod.bind(sftp))(handle, overwrite.mode & 0o777);
+          }
+        }
+      } finally { await source.close(); }
     } finally { await promisify(sftp.close.bind(sftp))(handle); }
     const current = await lstat(request.path);
     if (original.size !== current.size || original.ino !== current.ino || original.dev !== current.dev ||
@@ -118,13 +187,27 @@ async function upload(sftp: SFTPWrapper, directory: string, request: Upload, sig
       if (await promisify(sftp.realpath.bind(sftp))(directory) !== directory) {
         throw new ProjectFileError('远端目录已变化，请刷新后重试');
       }
+      if (overwrite) {
+        const conflict = checkDestination(await lookup(sftp, destination), overwrite);
+        if (conflict) return conflict;
+        try {
+          await replaceUpload(sftp, temp, destination, signal);
+        } catch (error) {
+          if ((error as { code?: number }).code !== 4) throw error;
+          throw new ProjectFileError('远端无法直接替换文件，请选择保留两份');
+        }
+        committed = true;
+        await clearInterrupted(sftp, owner);
+        return { name };
+      }
       // 仅在提交时确定副本名。普通 SFTP rename 不替换已有文件，保留同名竞态中的先写入者。
       const parts = posix.parse(name);
       for (let index = 0; ; index++) {
         signal.throwIfAborted();
         const candidate = index ? `${parts.name} (${index})${parts.ext}` : name;
         const file = posix.join(directory, candidate);
-        if (!await exists(sftp, file)) {
+        let current = await lookup(sftp, file);
+        if (!current) {
           signal.throwIfAborted();
           try {
             await promisify(sftp.rename.bind(sftp))(temp, file);
@@ -132,10 +215,11 @@ async function upload(sftp: SFTPWrapper, directory: string, request: Upload, sig
             await clearInterrupted(sftp, owner);
             return { name: candidate };
           } catch (error) {
-            if (!await exists(sftp, file)) throw error;
+            current = await lookup(sftp, file);
+            if (!current) throw error;
           }
         }
-        if (!request.keepBoth) return { conflict: true };
+        if (!request.keepBoth) return checkDestination(current)!;
       }
     });
   } finally {

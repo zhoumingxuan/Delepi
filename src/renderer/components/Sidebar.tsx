@@ -34,7 +34,6 @@ interface SidebarProps {
   activeMode?: 'local' | 'ssh';
   onInsert?: (path: string) => void;
   onNewChat: () => void;
-  onLocalChat?: () => void;
   onSwitchConversation: (id: string) => void;
   onRemoveConversation: (id: string) => void;
   onRename: (id: string, title: string) => Promise<boolean>;

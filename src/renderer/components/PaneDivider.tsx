@@ -26,7 +26,7 @@ export function PaneDivider({ pane, side: override }: { pane: keyof typeof panes
   useLayoutEffect(() => {
     const node = divider.current!;
     const panel = pane === 'sidebar' ? node.previousElementSibling
-      : pane === 'uploads' ? node.parentElement?.querySelector('.project-uploads') : node.nextElementSibling;
+      : node.nextElementSibling;
     if (!panel) return;
     try {
       const width = Number(localStorage.getItem(key));
@@ -42,7 +42,9 @@ export function PaneDivider({ pane, side: override }: { pane: keyof typeof panes
 
   function apply(width?: number, persist = false) {
     const root = document.documentElement.style;
-    const rect = divider.current!.parentElement!.getBoundingClientRect();
+    const node = divider.current!;
+    const frame = pane === 'uploads' ? node.closest('.upload-layout') : node.parentElement;
+    const rect = frame!.getBoundingClientRect();
     const limit = Math.min(max, vertical ? (pane === 'editor' ? rect.height - 340 : rect.height * .5) :
       pane === 'editor' ? rect.width - 500 : pane === 'sidebar' ? innerWidth * .3 : rect.width * .5);
     const value = Math.round(Math.max(min, Math.min(limit, width ?? 0)));

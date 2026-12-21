@@ -267,9 +267,11 @@ const electronAPI = {
     saveAs: file => ipcRenderer.invoke(IPC_PROJECT_FILES.SAVE_AS, file),
     pathsForUpload: files => files.map(file => webUtils.getPathForFile(file)).filter(Boolean),
     selectUploadFiles: paths => ipcRenderer.invoke(IPC_PROJECT_FILES.SELECT_UPLOAD, paths),
+    checkUploads: request => ipcRenderer.invoke(IPC_PROJECT_FILES.CHECK_UPLOADS, request),
     pasteFiles: () => ipcRenderer.send(IPC_PROJECT_FILES.PASTE_FILES),
     upload: request => ipcRenderer.invoke(IPC_PROJECT_FILES.UPLOAD, request),
     cancelUpload: id => ipcRenderer.invoke(IPC_PROJECT_FILES.CANCEL_UPLOAD, id),
+    uploadHistory: change => ipcRenderer.invoke(IPC_PROJECT_FILES.UPLOAD_HISTORY, change),
     onUploadProgress: listener => {
       const receive = (_event: Electron.IpcRendererEvent, data: import('@shared/project-files').UploadProgress) => listener(data);
       ipcRenderer.on(IPC_PROJECT_FILES.UPLOAD_PROGRESS, receive);

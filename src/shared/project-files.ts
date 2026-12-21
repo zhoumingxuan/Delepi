@@ -38,11 +38,32 @@ export type OfficeCopy = { id: string; path: string; readOnly?: boolean };
 
 export type VersionSource = { target: string | ProjectSsh; relative: string };
 export type UploadSource = { path: string; name: string; size: number };
+export type UploadFileVersion = { size: number; mtime: number; mode: number; uid: number; gid: number };
+export type UploadCheck = { projectId: string; target: ProjectSsh; relative: string; names: string[] };
+export type UploadConflict = { name: string; existing?: UploadFileVersion };
 export type ProjectUpload = {
   id: string; projectId: string; target: ProjectSsh; relative: string; path: string; keepBoth?: boolean;
+  overwrite?: UploadFileVersion;
 };
 export type UploadProgress = { id: string; sent: number; total: number };
-export type UploadResult = { name: string } | { conflict: true } | { cancelled: true } | FileError;
+export type UploadResult = { name: string } | { conflict: true; existing?: UploadFileVersion } | { cancelled: true } | FileError;
+export const uploadHistoryStates = ['done', 'failed', 'cancelled', 'skipped'] as const;
+export type UploadHistoryEntry = UploadSource & {
+  id: string; projectId: string; projectName: string; directory: string;
+  state: typeof uploadHistoryStates[number]; error?: string; finishedAt: number;
+};
+export type UploadHistoryChange = { put?: UploadHistoryEntry[]; remove?: string[]; clear?: boolean };
+
+// 结束时间相同时保留写入顺序。超出 500 条的部分，最新一条也满三天才整批清理。
+export function orderUploadHistory(rows: UploadHistoryEntry[]) {
+  rows.sort((a, b) => b.finishedAt - a.finishedAt);
+  const keep = 500;
+  if (rows.length > keep && rows[keep].finishedAt <= Date.now() - 3 * 24 * 60 * 60 * 1000) {
+    rows.length = keep;
+  }
+  return rows;
+}
+
 export type TreeAction = 'newFile' | 'newFolder' | 'rename' | 'delete';
 export type TreeRequest = VersionSource & {
   action: TreeAction;
@@ -97,9 +118,11 @@ export interface ProjectFiles {
   saveAs: (file: VersionSource) => Promise<{ path: string } | FileError | null>;
   pathsForUpload(files: File[]): string[];
   selectUploadFiles(paths?: string[]): Promise<UploadSource[] | FileError>;
+  checkUploads(request: UploadCheck): Promise<UploadConflict[] | FileError>;
   pasteFiles(): void;
   upload(request: ProjectUpload): Promise<UploadResult>;
   cancelUpload(id: string): Promise<void>;
+  uploadHistory(change?: UploadHistoryChange): Promise<UploadHistoryEntry[]>;
   onUploadProgress(listener: (progress: UploadProgress) => void): () => void;
   changes: (target: VersionSource['target']) => Promise<ChangeList | (FileError & { uninitialized?: true })>;
   versions: (request: VersionRequest) => Promise<VersionView | FileError | null>;

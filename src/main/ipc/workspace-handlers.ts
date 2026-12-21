@@ -7,6 +7,7 @@ import {
   assignProject, getProjectById, ProjectConfigError,
 } from '../db';
 import type { Project } from '@shared/projects';
+import type { UploadHistoryChange } from '@shared/project-files';
 import { showWindow } from './workspace-windows';
 import { treeChange } from '@shared/project-location';
 import { registerScreenLock } from '../modules/screen-lock';
@@ -20,6 +21,7 @@ import { changes, versions } from '../modules/project-files/versions';
 import { projectGit } from '../modules/project-files/git';
 import { modify } from '../modules/project-files/tree';
 import { saveAs } from '../modules/project-files/save-as';
+import { uploadHistory } from '../modules/project-files/upload-history';
 import { checkRoot } from '../modules/project-files/root';
 import { officeCopies, preview, saveWord } from '../modules/project-files/office';
 import { pythonManager } from '../modules/python';
@@ -139,8 +141,13 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () 
   handleFile(IPC_PROJECT_FILES.LIST, list);
   handleFile(IPC_PROJECT_FILES.REFRESH_REMOTE, refreshRemote);
   handleFile(IPC_PROJECT_FILES.SELECT_UPLOAD, uploads.select);
+  handleFile(IPC_PROJECT_FILES.CHECK_UPLOADS, uploads.check);
   handleFile(IPC_PROJECT_FILES.UPLOAD, uploads.upload);
   handleFile(IPC_PROJECT_FILES.CANCEL_UPLOAD, uploads.cancel);
+  handleFile(IPC_PROJECT_FILES.UPLOAD_HISTORY, async (change?: UploadHistoryChange) => {
+    const records = await uploadHistory(change);
+    return change === undefined ? records : [];
+  });
   owner.ipc.on(IPC_PROJECT_FILES.PASTE_FILES, event => {
     if (event.senderFrame === owner.mainFrame) owner.paste();
   });

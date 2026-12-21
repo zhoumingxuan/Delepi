@@ -40,7 +40,7 @@ import { Sidebar, type SettingsTab } from './Sidebar';
 import { SenderBox, type DraftActions } from './SenderBox';
 import { useExecutionTarget } from '../hooks/useExecutionTarget';
 import { IPC_CHAT } from '@shared/ipc-channels';
-import { isAbsoluteDirectory, localTarget, sshStatus, type ExecutionTarget, type ProjectSsh, type ProjectSshEvent } from '@shared/project-ssh';
+import { isAbsoluteDirectory, sshStatus, type ExecutionTarget, type ProjectSsh, type ProjectSshEvent } from '@shared/project-ssh';
 import { useChat } from '../hooks/useChat';
 import {
   useExecutorTaskRecords,
@@ -191,21 +191,14 @@ export function ChatShell() {
   const carryDraftTo = useRef<string | null>(null);
   const currentDraft = useRef(draftKey);
   currentDraft.current = draftKey;
-  const createConversation = useCallback(async (profileId?: string, fromDraft = true, local = false) => {
+  const createConversation = useCallback(async (profileId?: string, fromDraft = true) => {
     if (currentDraft.current !== draftKey) return null;
-    if (!local && browsingRemote && !browsingSsh) {
+    if (browsingRemote && !browsingSsh) {
       messageApi.warning('请先设置项目的远端连接');
       return null;
     }
-    const standalone = local && (!browsing || !isAbsoluteDirectory(browsing.path));
     return createChat(profileId, async (id, stillHere) => {
       const activate = stillHere() && currentDraft.current === draftKey;
-      if (local) {
-        // 仅有 SSH 目录的项目没有本机工作区。保留原项目和草稿，在全部项目下打开本机对话。
-        select(localTarget, id);
-        if (standalone && activate && !await selectHistory('')) return false;
-        return activate;
-      }
       // 从已有对话新建时按选中的项目确定环境，直发和添加附件保留草稿中的手动选择。
       if (browsing && browsingSsh) {
         const next = fromDraft && !conversationId && target ? target : { kind: 'ssh' as const, projectId: browsing.id, ssh: browsingSsh };
@@ -220,8 +213,8 @@ export function ChatShell() {
         }
       }
       return activate;
-    }, standalone ? undefined : browsing?.id);
-  }, [createChat, selectHistory, conversationId, browsing, browsingRemote, browsingSsh, messageApi, target, select, draftKey]);
+    }, filter);
+  }, [createChat, filter, conversationId, browsing, browsingRemote, browsingSsh, messageApi, target, select, draftKey]);
 
   // 当前会话错误统一提示一次。
   const shownErrorRef = useRef<string | null>(null);
@@ -704,7 +697,7 @@ const { check } = useConfigReadiness();
 
   // 新建对话入口：与无会话直发共用同一套方案决策（默认解析 → 需要时弹框 → 无任何方案打开右侧配置面板）
   const newChatPrecheckInFlightRef = useRef(false);
-  const startNewChat = useCallback(async (local: boolean) => {
+  const handleNewChat = useCallback(async () => {
     if (newChatPrecheckInFlightRef.current) {
       return; // 决策在途去重（防连击重复弹框/重复创建）
     }
@@ -714,7 +707,7 @@ const { check } = useConfigReadiness();
       if (!choice) {
         return;
       }
-      const created = await createConversation(choice.kind === 'profile' ? choice.profileId : undefined, false, local);
+      const created = await createConversation(choice.kind === 'profile' ? choice.profileId : undefined, false);
       if (created) {
         setDirectory(null);
         requestAnimationFrame(() => draftActions.current?.focus());
@@ -723,8 +716,6 @@ const { check } = useConfigReadiness();
       newChatPrecheckInFlightRef.current = false;
     }
   }, [createConversation, resolveNewConversationProfileChoice]);
-  const handleNewChat = useCallback(() => startNewChat(false), [startNewChat]);
-  const handleLocalChat = useCallback(() => startNewChat(true), [startNewChat]);
 
   // 弹框确认：把所选方案交给发起决策的一侧（无会话直发 / 新建会话），由其按既有通道创建对话
   //   （主进程校验方案存在 → 创建绑定该方案的对话 → 写入「最近选择的配置方案 ID」）
@@ -933,7 +924,7 @@ const { check } = useConfigReadiness();
           onBrowse={browseProject} onHistory={showHistory} directory={directory} access={access}
           onInsert={filter === project?.id && target?.kind === directory ? insertPath : undefined}
           activeMode={target?.kind} conversations={conversations} workspace={workspace} activeConversationId={conversationId}
-          onNewChat={handleNewChat} onLocalChat={browsingRemote ? handleLocalChat : undefined} onSearch={openSearch} onSettings={handleGoToConfig}
+          onNewChat={handleNewChat} onSearch={openSearch} onSettings={handleGoToConfig}
           onSwitchConversation={handleSwitchConversation} onRemoveConversation={handleRemoveConversation}
           onRename={renameConversation} onCleanupClick={openCleanup} />
       </div>
@@ -948,7 +939,7 @@ const { check } = useConfigReadiness();
           onProject={() => project && browseProject(project.id, !project.isLocal && target?.kind !== 'local')}
           isRunning={showCancel} collapsed={collapsed} panel={recordOpen ? 'tasks' : panel}
           model={conversationReadiness?.profileName || (conversationModelReady && configConfigured ? '模型方案' : '配置模型')}
-          onMenuClick={toggleSidebar} onPanel={togglePanel} onSearch={openSearch} onNewChat={handleNewChat} onLocalChat={browsingRemote ? handleLocalChat : undefined}
+          onMenuClick={toggleSidebar} onPanel={togglePanel} onSearch={openSearch} onNewChat={handleNewChat}
           onSettingsClick={() => handleGoToConfig('model')} />
         {!welcome && <ChatArea key={conversationId} messages={messages}
           executorTaskMessages={EXECUTOR_RECORD_PANEL_ENABLED ? executorRecords.executorTaskMessages : undefined}
@@ -976,8 +967,7 @@ const { check } = useConfigReadiness();
       {quick && <QuickOpen conversations={quick}
         onSelect={reveal} onClose={() => setQuick(null)}
         commands={[
-          { label: browsingRemote ? '远端新建对话' : '新建对话', run: handleNewChat },
-          ...(browsingRemote ? [{ label: '本机新建对话', run: handleLocalChat }] : []),
+          { label: '新建对话', run: handleNewChat },
           ...(openTerminal ? [{ label: '打开终端窗口', run: openTerminal }] : []),
           ...(browsingRemote || projectUploads.snapshot().length ? [{ label: '打开上传队列', run: projectUploads.show }] : []),
           ...(project?.path ? [{ label: '浏览本机目录', run: () => browseProject(project.id, false) }] : []),

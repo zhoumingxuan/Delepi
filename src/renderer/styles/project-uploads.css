@@ -2,12 +2,7 @@
 .workspace-frame > div:has(> .background-uploads) {
   display: flex; flex-direction: row-reverse; min-width: 0; background: #f5f7fb;
 }
-.workspace-frame .background-uploads {
-  display: flex; gap: .45em; align-items: center; flex: none; max-width: 55%; padding: 0 1em;
-  font: inherit; font-size: .8rem; line-height: 2; color: #235d9e; background: none; cursor: pointer;
-  border: 0; border-top: 1px solid var(--line); white-space: nowrap;
-}
-.background-uploads:hover { background: var(--row-hover); }
+.workspace-frame .background-uploads { flex: none; max-width: 55%; align-self: center; }
 .background-uploads ~ .project-connection, .project-connection:has(+ .background-uploads) { min-width: 0; flex: 1; }
 .upload-layout[data-uploads=bottom] { flex-direction: column; }
 .upload-layout[data-uploads=top] { flex-direction: column-reverse; }
@@ -25,13 +20,14 @@
 }
 .project-uploads {
   flex: none; display: flex; flex-direction: column; min-height: 0; min-width: 0;
-  width: min(50%, var(--uploads-width, 40%)); color: #32435e; background: white;
+  width: min(50%, var(--uploads-width, 40%)); background: white;
   container: transfers / inline-size; font-size: .8125rem; line-height: 1.5;
 }
 .upload-layout[data-uploads=left] .project-uploads { border-right: 1px solid var(--line); }
 .upload-layout[data-uploads=right] .project-uploads { border-left: 1px solid var(--line); }
 .upload-layout:is([data-uploads=top],[data-uploads=bottom]) .project-uploads {
-  width: 100%; height: var(--uploads-height, auto); max-height: min(46%, var(--uploads-height, 30%));
+  width: 100%; height: var(--uploads-height, auto);
+  max-height: min(var(--uploads-height, 30%), clamp(25%, 100% - 24.5rem, 46%));
 }
 .upload-layout[data-uploads=bottom] .project-uploads { border-top: 1px solid var(--line); }
 .upload-layout[data-uploads=top] .project-uploads { border-bottom: 1px solid var(--line); }
@@ -39,42 +35,49 @@
 .panel-window .project-uploads { width: 100%; height: 100%; }
 .upload-heading { display: flex; flex: none; align-items: center; gap: .35em; padding: .45em .85em; background: #f6f8fb; }
 .upload-heading strong { flex: none; font-weight: 600; color: #1c3150; }
-.upload-heading .ant-btn, .upload-actions .ant-btn-text { flex: none; color: #566b86; }
-.upload-heading .ant-btn:disabled { color: #abb6c6; }
 .upload-summary { flex: 1; min-width: 0; padding-inline: .45em; color: #5b6f89; font-size: .94em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.upload-body { min-height: 0; overflow: auto; overscroll-behavior: contain; flex: 1 1 auto; }
-.upload-body ul { list-style: none; margin: 0; padding: 0; }
+.project-uploads .upload-body {
+  min-height: 0; overflow: hidden auto; overscroll-behavior: contain; flex: 1 1 auto;
+  font-variant-numeric: tabular-nums;
+}
+.project-uploads > .upload-body {
+  scrollbar-gutter: stable; scrollbar-width: auto;
+}
+.upload-viewport { flex: 1 1 auto; height: 100vh; min-height: 0; overflow: hidden; }
+.upload-viewport .upload-body { overflow: hidden; }
+.upload-viewport .ant-listy-scrollbar-vertical { visibility: visible !important; }
 .upload-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) 6em 9em;
-  padding: .65em 1.15em; align-items: center; gap: .4em 1em;
+  display: grid; align-items: center; column-gap: .7em;
+  grid-template-columns: auto 1fr auto max-content;
+  grid-template-rows: 1fr 1fr;
+  grid-template-areas: "icon name state actions" ". size detail actions";
 }
-.upload-row + .upload-row { border-top: 1px solid #eef1f6; }
-.upload-row:hover { background: #f8faff; }
-.upload-file { display: grid; grid-template-columns: auto minmax(0,1fr); column-gap: .7em; align-items: center; }
-.upload-file > .anticon { font-size: 1.25em; color: #6a83a6; grid-row: span 2; }
-.upload-file > span:not(.anticon), .upload-file small, .upload-detail > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.upload-file > span:not(.anticon) { color: #22334a; font-weight: 500; }
-.upload-file small { color: #61728a; font-size: .925em; }
-.upload-detail { min-width: 0; display: grid; align-content: center; color: #5d708b; font-size: .95em; }
-.upload-metrics { display: flex; justify-content: space-between; flex-wrap: wrap; column-gap: .5em; font-variant-numeric: tabular-nums; }
-.upload-detail .ant-progress { line-height: 1; margin: 0; }
-.upload-state { text-align: right; font-variant-numeric: tabular-nums; color: #62738b; }
-.upload-row[data-state=done] :is(.upload-state,.upload-file > .anticon) { color: #087b60; }
-.upload-row[data-state=failed] :is(.upload-state,.upload-detail,.upload-file > .anticon) { color: #b53633; }
-.upload-row[data-state=conflict] :is(.upload-state,.upload-file > .anticon) { color: #985b08; }
-.upload-row[data-state=sending] .upload-state { color: var(--blue); }
-.upload-actions { display: flex; gap: .2em; justify-content: end; }
-.uploads-empty { height: 100%; min-height: 5em; display: flex; align-items: center; justify-content: center; gap: .6em; color: #687991; }
-.uploads-empty .anticon { font-size: 1.4em; }
-@container transfers (width < 48rem) {
-  .upload-row { grid-template-columns: minmax(0,1fr) auto auto; gap: .3em .6em; }
-  .upload-detail { grid-column: 1 / -1; grid-row: 2; }
-  .upload-row:not([data-state=sending],[data-state=failed]) .upload-detail { display: none; }
+.upload-file { display: contents; }
+.upload-file > .anticon { grid-area: icon; font-size: 1.15em; color: var(--muted); }
+/* 保持文件名在同一行内，复制时不会在扩展名前插入换行。 */
+.upload-file .upload-name { --suffix: min(40%, 5em); grid-area: name; min-width: 0; white-space: nowrap; }
+.upload-name > span { display: inline-block; vertical-align: middle; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.upload-name > :first-child:not(:only-child) { max-width: calc(100% - var(--suffix)); }
+.upload-name > :nth-child(2) { max-width: var(--suffix); }
+.upload-size { grid-area: size; white-space: nowrap; }
+.upload-size time { color: var(--muted); }
+.upload-transfer, .upload-result { grid-area: state; justify-self: end; white-space: nowrap; }
+.upload-transfer .upload-bar { width: min(9rem, 27cqi); }
+.upload-row .upload-detail {
+  grid-area: detail; justify-self: end; width: 100%; max-width: min(44cqi, 28em);
+  min-width: 0; text-align: end; white-space: nowrap;
 }
+.upload-actions {
+  grid-area: actions; display: grid; grid-template-rows: subgrid;
+  align-self: stretch; align-items: center; justify-items: end;
+}
+@media (hover: hover) {
+  .ant-listy-item:not(:hover):not(:focus-within) .upload-delete { opacity: 0; }
+}
+.upload-confirm { overflow-wrap: anywhere; }
+.project-uploads .uploads-empty { margin: auto; padding: 1em; overflow: auto; }
 @container transfers (width < 25rem) {
-  .upload-heading { gap: 0; padding-inline: .35em; }
-  .upload-row { padding-inline: .75em; grid-template-columns: minmax(0,1fr) auto; }
-  .upload-file { grid-column: 1 / -1; }
-  .upload-state { text-align: left; }
-  .upload-detail > span { white-space: normal; overflow-wrap: anywhere; }
+  .upload-heading { gap: 0; padding-inline: .35em; flex-wrap: wrap; }
+  .upload-heading strong { margin-right: auto; }
+  .upload-heading .upload-summary { order: 1; flex-basis: 100%; padding-inline: .6em; }
 }
