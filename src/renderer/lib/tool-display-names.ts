@@ -26,6 +26,7 @@ export const BUILTIN_TOOL_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   fs_search: '文件系统搜索',
   fs_list: '目录列表',
   fs_stat: '路径详情',
+  fs_edit_text: '文本编辑',
   fs_append_text: '文本追加',
   git: 'Git 版本管理',
   mcp: 'MCP 工具查询和调用',

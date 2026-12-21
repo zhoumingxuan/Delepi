@@ -58,6 +58,7 @@ export const EXECUTOR_TOOL_PROGRESS_NAMES: Record<string, string> = {
   fs_search: '文件系统搜索',
   fs_list: '目录列表',
   fs_stat: '路径详情',
+  fs_edit_text: '文本编辑',
   fs_append_text: '文本追加',
   query_skill: '技能查询',
   authoritative_brief_write: '权威简报写入',

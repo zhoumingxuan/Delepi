@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import type { Stats } from 'node:fs';
 import { lstat, open, readdir, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { DirectoryListing } from '../../../shared/project-files';
-import { commitFile, compareEntries, digest, ProjectFileError, requireVersion, textLimit, type ReadRange } from './common';
+import { commitFile, compareEntries, digest, ProjectFileError, requireVersion, textLimit, type ReadRange, type WriteReplacement } from './common';
 import { diffFileLimit, diffSizeError, openFileLimit, openSizeError } from '../../../shared/project-files';
 
 function absolute(input: unknown) {
@@ -48,27 +49,39 @@ export async function readLocal(input: unknown, limit: number, range?: ReadRange
   }
 }
 
-export async function replaceLocal(original: Awaited<ReturnType<typeof readLocal>>, bytes: Buffer, limit = textLimit) {
+export async function replaceLocal(original: Awaited<ReturnType<typeof readLocal>>, bytes: Buffer, limit = textLimit, signal?: AbortSignal) {
   const { file, stat, version } = original;
+  await writeLocalReplacement(file, stat, write => write(bytes), async () => {
+    const current = await readLocal(file, limit);
+    requireVersion(current, version);
+    return current.stat;
+  }, signal);
+  return { version: digest(bytes) };
+}
+
+export async function writeLocalReplacement<T>(
+  file: string, stat: Stats, produce: WriteReplacement<T>, verify: () => Promise<Stats>, signal?: AbortSignal,
+) {
   const tmp = path.join(path.dirname(file), '.delepi-' + randomUUID() + '.tmp');
   const handle = await open(tmp, 'wx', 0o600);
   try {
+    let result: T;
     try {
       const owner = await handle.stat();
       if (stat.uid !== owner.uid || stat.gid !== owner.gid) throw new ProjectFileError('无法保留文件的所有者和分组，未覆盖原文件');
-      await handle.writeFile(bytes);
+      result = await produce(chunk => handle.writeFile(chunk));
       await handle.chmod(stat.mode & 0o777);
       await handle.sync();
     } finally {
       await handle.close();
     }
     return await commitFile(process.platform === 'win32' ? file.toLowerCase() : file, async () => {
-      const current = await readLocal(file, limit);
-      requireVersion(current, version);
-      if (current.stat.ino !== stat.ino || current.stat.mode !== stat.mode ||
-          current.stat.uid !== stat.uid || current.stat.gid !== stat.gid) throw new ProjectFileError('文件属性已变化，未覆盖原件');
+      const current = await verify();
+      if (current.ino !== stat.ino || current.mode !== stat.mode || current.nlink !== stat.nlink ||
+          current.uid !== stat.uid || current.gid !== stat.gid) throw new ProjectFileError('文件属性已变化，未覆盖原件');
+      signal?.throwIfAborted();
       await rename(tmp, file);
-      return { version: digest(bytes) };
+      return result;
     });
   } catch (error) {
     await unlink(tmp).catch(() => {});

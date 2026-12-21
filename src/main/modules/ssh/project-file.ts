@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 import { promisify } from 'node:util';
-import type { SFTPWrapper } from 'ssh2';
-import { commitFile, digest, ProjectFileError, requireVersion, textLimit, type ReadRange } from '../project-files/common';
+import type { SFTPWrapper, Stats } from 'ssh2';
+import { commitFile, digest, ProjectFileError, requireVersion, textLimit, type ReadRange, type WriteReplacement } from '../project-files/common';
 import { diffFileLimit, diffSizeError, openFileLimit, openSizeError } from '../../../shared/project-files';
 
 export async function readSnapshot(sftp: SFTPWrapper, path: string, limit: number, range?: ReadRange) {
@@ -22,37 +22,56 @@ export async function readSnapshot(sftp: SFTPWrapper, path: string, limit: numbe
 
 // 只写独占创建的同目录临时文件。服务端不能直接替换时，不删除或截断原文件。
 export async function replaceSnapshot(
-  sftp: SFTPWrapper, path: string, original: Awaited<ReturnType<typeof readSnapshot>>, bytes: Buffer, limit: number,
+  sftp: SFTPWrapper, path: string, original: Awaited<ReturnType<typeof readSnapshot>>, bytes: Buffer, limit: number, signal?: AbortSignal,
 ) {
   if (bytes.length > limit) throw new ProjectFileError(`修改后超过 ${limit / textLimit} MB，无法保存`);
   if (original.bytes.equals(bytes)) return { version: original.version };
+  await writeRemoteReplacement(sftp, path, original.stat, write => write(bytes), async () => {
+    const current = await readSnapshot(sftp, path, limit);
+    requireVersion(current, original.version);
+    return current.stat;
+  }, signal);
+  return { version: digest(bytes) };
+}
+
+export async function writeRemoteReplacement<T>(
+  sftp: SFTPWrapper, path: string, stat: Stats, produce: WriteReplacement<T>,
+  verify: () => Promise<Stats>, signal?: AbortSignal,
+) {
   const tmp = posix.join(posix.dirname(path), '.delepi-' + randomUUID() + '.tmp');
   const handle = await new Promise<Buffer>((resolve, reject) => {
     sftp.open(tmp, 'wx', 0o600, (err, value) => err ? reject(err) : resolve(value));
   });
   try {
-    const { uid, gid, mode } = original.stat;
+    const { uid, gid, mode } = stat;
+    let result: T;
     try {
       const owner = await promisify(sftp.fstat.bind(sftp))(handle);
       if (owner.uid !== uid || owner.gid !== gid) throw new ProjectFileError('无法保留文件的所有者和分组，未覆盖原文件');
-      if (bytes.length) await promisify(sftp.write.bind(sftp))(handle, bytes, 0, bytes.length, 0);
+      let offset = 0;
+      const write = promisify(sftp.write.bind(sftp));
+      result = await produce(async chunk => {
+        if (chunk.length) await write(handle, chunk, 0, chunk.length, offset);
+        offset += chunk.length;
+      });
       await promisify(sftp.fchmod.bind(sftp))(handle, mode & 0o777);
     } finally {
       await promisify(sftp.close.bind(sftp))(handle);
     }
     return await commitFile('ssh:' + path, async () => {
-      const current = await readSnapshot(sftp, path, limit);
-      requireVersion(current, original.version);
-      if (current.stat.mode !== mode || current.stat.uid !== uid || current.stat.gid !== gid) {
+      const current = await verify();
+      if (current.mode !== mode || current.uid !== uid || current.gid !== gid) {
         throw new ProjectFileError('文件属性已变化，未覆盖原件');
       }
+      signal?.throwIfAborted();
       try {
         await promisify(sftp.ext_openssh_rename.bind(sftp))(tmp, path);
       } catch (error) {
         if (!(error instanceof Error) || error.message !== 'Server does not support this extended request') throw error;
+        signal?.throwIfAborted();
         await promisify(sftp.rename.bind(sftp))(tmp, path);
       }
-      return { version: digest(bytes) };
+      return result;
     });
   } catch (error) {
     await promisify(sftp.unlink.bind(sftp))(tmp).catch(() => {});

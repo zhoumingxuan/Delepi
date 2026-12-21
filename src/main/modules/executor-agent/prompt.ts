@@ -7,6 +7,7 @@ import { InspectMedia } from '@/main/tools/inspect-media';
 import { fsSearch } from '@/main/tools/fs-search';
 import { fsList } from '@/main/tools/fs-list';
 import { fsStat } from '@/main/tools/fs-stat';
+import { fsEditText } from '../../tools/fs-edit-text';
 import { fsAppendText } from '@/main/tools/fs-append-text';
 import { executorSkillQuery } from '@/main/tools/skill-query';
 import { readSkillMaintenanceRules } from '../../tools/role-skill-tool';
@@ -113,11 +114,21 @@ function buildFsStatDescription(): string {
     `;
 }
 
+function buildFsEditTextDescription(remote: boolean): string {
+    return `
+    - 【高优先级】
+    - 按行编辑【${remote ? '目标环境' : '本机环境'}】中已有的【纯文本文件】。
+    - 指定起止行时，提供新内容则替换选定行，否则删除选定行。
+    - 只指定起始行并提供新内容时，在该行前插入，保留原行。
+    - 同一文件的多处编辑须依次执行。按原行号从后往前处理，或按编辑后的行号重新定位。
+    - 依据 data.diff 核验变更。data.diff_truncated 为 true 时仅显示差异节选。
+    `;
+}
+
 function buildFsAppendTextDescription(): string {
     return `
     - 【高优先级】
     - 将文本追加到【本机环境】中单个【纯文本文件】的末尾。
-    - **仅适用于纯文本 UTF-8 文件；目标文件不是纯文本或不是 UTF-8（如 PDF、Word、Excel、图片等）时会被拒绝，不会自动转码，也不写入任何内容。**
     - 返回主要为四个字段：lines_before（追加前的行数）、lines_added（本次实际新增的行数）、lines_after（追加后的行数）、file_path（目标文件绝对路径）。
     **必须注意**
     - a.lines_added 为 0 表示新增内容并入了末尾已有的一行，不代表追加失败。
@@ -405,6 +416,25 @@ export const EXECUTOR_TOOLS = {
             additionalProperties: false,
         },
         execute: readFileTool,
+    },
+    fs_edit_text: {
+        config: {
+            name: 'fs_edit_text',
+            displayName: '文本编辑',
+            buildDescription: buildFsEditTextDescription,
+        },
+        parameters: {
+            type: 'object',
+            properties: {
+                path: { type: 'string', description: '待编辑文件的绝对路径。' },
+                start_line: { type: 'integer', minimum: 1, description: '起始行号，从 1 开始。末尾插入时填总行数加 1。' },
+                end_line: { type: 'integer', minimum: 1, description: '结束行号（含该行），不得小于起始行号。' },
+                new_content: { type: 'string', description: '插入或替换的纯文本，保留缩进，沿用原文件换行符。插入时不能为空。' },
+            },
+            required: ['path', 'start_line'],
+            additionalProperties: false,
+        },
+        execute: fsEditText,
     },
     fs_append_text: {
         config: {
