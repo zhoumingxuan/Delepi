@@ -5,11 +5,20 @@ import path from 'node:path';
 import { setupEnvironment } from 'dugite/build/lib/git-environment';
 import { app } from '../task-server/desktop';
 import { projectSsh, targetKey } from '../../../shared/project-ssh';
-import type { VersionSource } from '../../../shared/project-files';
+import { diffFileLimit, type VersionSource } from '../../../shared/project-files';
 import { resolveClientBinDir } from '../../utils/storage-paths';
 import { digest, ProjectFileError } from './common';
 
 export type ProjectRoot = VersionSource['target'];
+
+// 每个字节最多产生一行，此上下文可覆盖上限内的整个文件。
+export const fullDiffContext = '--unified=' + diffFileLimit;
+
+// 每侧至多 4 MiB，最坏情况下每个字节都是换行，补丁还需行前缀和文件头。
+export function gitOutputLimit(args: string[]) {
+  return args[0] === 'diff' && (args[1] === fullDiffContext || args[2] === fullDiffContext)
+    ? 4 * diffFileLimit + 64 * 1024 : 8 * 1024 * 1024;
+}
 
 export class MissingRepository extends ProjectFileError {
   constructor(remote: boolean) {
@@ -60,7 +69,7 @@ export function gitAt(cwd: string, signal?: AbortSignal) {
       '-c', 'core.fsmonitor=false', '-c', 'color.ui=false', ...args], {
       cwd, env: index ? { ...env, GIT_INDEX_FILE: index } : env,
       signal, windowsHide: true,
-      timeout: ['fetch', 'pull', 'push'].includes(args[0]) ? 90000 : 20000, maxBuffer: 8 * 1024 * 1024, encoding: 'buffer',
+      timeout: ['fetch', 'pull', 'push'].includes(args[0]) ? 90000 : 20000, maxBuffer: gitOutputLimit(args), encoding: 'buffer',
     }, (error, stdout, stderr) => {
       if (!error || (error.code === 1 && args[0] === 'diff' && args[1] === '--no-index')) return resolve(stdout);
       const reason = stderr.toString().trim();
@@ -108,13 +117,15 @@ export async function openStore(target: ProjectRoot, create = false, signal?: Ab
       return { id, time: Number(time) * 1000, message: message.join(' ') };
     }) : [];
   };
-  async function read(file: string, oid: string) {
+  async function read(file: string, oid: string, limit?: number) {
     if (!oid) return;
-    const row = await text('ls-tree', '-z', oid, '--', file);
+    const row = await text('ls-tree', '-lz', oid, '--', file);
     if (!row) return;
-    const match = /^100(644|755) blob ([a-f0-9]+)\t/.exec(row);
+    const match = /^100(?:644|755) blob ([a-f0-9]+) +(\d+)\t/.exec(row);
     if (!match) throw new ProjectFileError('仅支持对比普通文件');
-    return git(['cat-file', 'blob', match[2]]);
+    // undefined 表示该版本没有文件，null 表示文件存在但超过对比上限。
+    if (limit !== undefined && Number(match[2]) > limit) return null;
+    return git(['cat-file', 'blob', match[1]]);
   }
 
   // 用独立的临时索引生成提交，只包含用户确认的文件。更新分支时同时核对原 HEAD。

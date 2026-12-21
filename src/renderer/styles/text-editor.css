@@ -2,7 +2,7 @@
 .editor-heading .editor-save { margin-inline: .5em .3em; }
 .editor-bar { display: flex; align-items: center; color: #536785; font-size: 13px; margin-block-end: .5em; gap: .3em; }
 .editor-bar .ant-btn { flex: none; }
-.editor-bar > span { margin-right: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor-bar > span:first-child { margin-right: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .editor-bar .ant-btn { color: inherit; }
 .editor-bar .ant-btn:disabled { opacity: .45; }
 .editor-body { position: relative; min-height: 0; flex: 1; overflow: hidden; }
@@ -13,7 +13,15 @@
 }
 .editor-tab .editor-preview-toggle { color: inherit; margin-left: 5px; }
 .text-editor .editor-preview-toggle:is(:hover, :focus-visible) { color: #1258bc; background: #1769de16; }
-.editor-body .ant-spin { position: absolute; inset: 45% 0 auto; }
+.editor-bar .ant-upload-wrapper { display: inline-flex; width: auto; flex: none; }
+.file-open-error { height: 100%; padding: 1em; display: flex; flex-direction: column; justify-content: center;
+  align-items: center; gap: .85em; font-size: .925rem; color: #536785; text-align: center; }
+@container editor (width < 30em) {
+  .text-editor .editor-bar { flex-wrap: wrap; gap: .15em; }
+  .text-editor .editor-bar > span:first-child { flex-basis: 100%; }
+  .text-editor .editor-heading { flex-wrap: wrap; gap: .25em; }
+  .text-editor .editor-heading .editor-language { max-width: 10em; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+}
 .editor-error { padding: 8px 12px; background: #fff4ea; border-radius: 6px; margin-bottom: 10px; color: #943f19; }
 .editor-mount, .editor-mount .cm-editor { height: 100%; }
 .editor-mount .cm-editor.cm-focused { outline: none; }

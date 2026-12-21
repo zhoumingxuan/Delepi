@@ -1,3 +1,4 @@
+import { officeLimit } from './project-files';
 import { DOMParser } from '@xmldom/xmldom';
 import { unzipSync } from 'fflate';
 
@@ -18,6 +19,7 @@ const invalid = '文档结构异常，仅支持预览';
 
 // 预览和写回使用同一规则。批注可能只剩锚点，修订也可能只在页眉、脚注或表格属性中。
 export function wordReadOnlyReason(data: Uint8Array): string | undefined {
+  if (data.byteLength > officeLimit) return '文档超过 32 MB，仅支持预览';
   let total = 0;
   let count = 0;
   let types = false;

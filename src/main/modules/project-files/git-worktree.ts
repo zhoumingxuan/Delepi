@@ -4,7 +4,7 @@ import type { Client } from 'ssh2';
 import { projectSsh } from '../../../shared/project-ssh';
 import { withProjectClient } from '../ssh/client';
 import { ProjectFileError, validateRelative } from './common';
-import { checkMissingLocalRepo, gitAt, isMissingRepository, type ProjectRoot } from './version-store';
+import { checkMissingLocalRepo, gitAt, gitOutputLimit, isMissingRepository, type ProjectRoot } from './version-store';
 import { checkRoot } from './root';
 
 export type Git = (args: string[], input?: Buffer) => Promise<Buffer>;
@@ -32,6 +32,7 @@ function remoteCommand(client: Client, directory: string, folder: string) {
         : new ProjectFileError('远端 Git 连接失败，请重试'));
       if (expired) return channel.close();
       const output: Buffer[] = [];
+      const maxBuffer = gitOutputLimit(args);
       let size = 0, reason = '';
       const timer = setTimeout(() => {
         reject(new ProjectFileError('远端 Git 操作超时，请刷新后核对'));
@@ -39,7 +40,7 @@ function remoteCommand(client: Client, directory: string, folder: string) {
       }, 90000);
       channel.stderr.on('data', chunk => { if (reason.length < 1024) reason += chunk.toString(); });
       channel.on('data', (chunk: Buffer) => {
-        if ((size += chunk.length) <= 8 * 1024 * 1024) output.push(chunk);
+        if ((size += chunk.length) <= maxBuffer) output.push(chunk);
         else { reject(new ProjectFileError('Git 输出过大，请缩小范围')); channel.close(); }
       });
       channel.once('error', reject);
@@ -47,7 +48,7 @@ function remoteCommand(client: Client, directory: string, folder: string) {
         clearTimeout(timer);
         if (code === 127 || (args[0] === 'rev-parse' && /This service allows sftp connections only/i.test(reason + output[0]?.toString()))) {
           reject(new GitUnavailable('远端不支持 Git 命令'));
-        } else if (code === 0) resolve(Buffer.concat(output));
+        } else if (code === 0 || (code === 1 && args[0] === 'diff' && args[1] === '--no-index')) resolve(Buffer.concat(output));
         else reject(new ProjectFileError(reason.trim().replace(/(https?:\/\/)[^\s/]+@/gi, '$1').slice(0, 420) || '远端 Git 命令失败'));
       });
       channel.end(input);

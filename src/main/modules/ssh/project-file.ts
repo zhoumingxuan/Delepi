@@ -2,18 +2,22 @@ import { randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 import { promisify } from 'node:util';
 import type { SFTPWrapper } from 'ssh2';
-import { commitFile, digest, ProjectFileError, requireVersion, textLimit } from '../project-files/common';
+import { commitFile, digest, ProjectFileError, requireVersion, textLimit, type ReadRange } from '../project-files/common';
+import { diffFileLimit, diffSizeError, openFileLimit, openSizeError } from '../../../shared/project-files';
 
-export async function readSnapshot(sftp: SFTPWrapper, path: string, limit: number) {
+export async function readSnapshot(sftp: SFTPWrapper, path: string, limit: number, range?: ReadRange) {
   const stat = await promisify(sftp.lstat.bind(sftp))(path);
   if (!stat.isFile()) throw new ProjectFileError('仅支持打开普通文件');
-  if (stat.size > limit) throw new ProjectFileError(`文件过大，最多可打开 ${limit / textLimit} MB 的文件`);
+  if (stat.size > limit) throw new ProjectFileError(limit === openFileLimit ? openSizeError : limit === diffFileLimit ? diffSizeError : `文件过大，最多可打开 ${limit / textLimit} MB 的文件`);
+  const { start, end } = range?.(stat.size) ?? { start: 0, end: stat.size };
   const chunks: Buffer[] = [];
-  for await (const chunk of sftp.createReadStream(path, { start: 0, end: limit })) chunks.push(chunk);
+  if (end > start || !range) {
+    for await (const chunk of sftp.createReadStream(path, { start, end: range ? end - 1 : limit })) chunks.push(chunk);
+  }
   const bytes = Buffer.concat(chunks);
-  if (bytes.length !== stat.size) throw new ProjectFileError('读取时文件发生变化，请重新打开');
+  if (bytes.length !== end - start) throw new ProjectFileError('读取时文件发生变化，请重新打开');
   const readOnly = (stat.mode & 0o7000) || !(stat.mode & 0o200) ? '只读文件' : undefined;
-  return { bytes, version: digest(bytes), stat, readOnly };
+  return { bytes, version: range ? '' : digest(bytes), stat, readOnly };
 }
 
 // 只写独占创建的同目录临时文件。服务端不能直接替换时，不删除或截断原文件。

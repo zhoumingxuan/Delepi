@@ -1,14 +1,37 @@
 import type { ProjectSsh } from './project-ssh';
 
+export const officeLimit = 32 * 1024 * 1024;
+export const openFileLimit = 1024 ** 3;
+export const openSizeError = '文件超过 1 GB，无法打开';
+export const diffFileLimit = 4 * 1024 * 1024;
+export const diffSizeError = '文件超过 4 MB，无法对比';
+
 export type DirectoryEntry = { name: string; type: 'directory' | 'file' | 'link' };
 export type DirectoryListing = { directory: string; entries: DirectoryEntry[]; mtime?: number } | FileError;
 export type DirectoryProbe = { relative: string; mtime?: number };
 
 export type RemotePath = { kind: 'ssh'; target: ProjectSsh; relative: string };
 export type ProjectPath = RemotePath | { kind: 'local'; path: string };
+export type ReadPath = ProjectPath | { kind: 'upload'; conversationId: string; storageKey: string };
+export type TextEncoding = 'utf-8' | 'utf-16le' | 'utf-16be' | 'gb18030';
 export type TextDraft = { text: string; version: string };
 export type WordDraft = { version: string; data: ArrayBuffer };
-export type TextDocument = TextDraft & { readOnly?: string };
+export type TextFormat = { encoding: TextEncoding; bom: string; lineBreak: string };
+
+// 未保存内容按实际写入格式计算字节数，包括 BOM 与换行符。
+export function exceedsDiffLimit(text: string, format?: TextFormat) {
+  if (text.length > diffFileLimit) return true;
+  const { encoding = 'utf-8', lineBreak = '\n', bom = '' } = format ?? {};
+  const raw = bom + (lineBreak === '\n' ? text : text.replaceAll('\n', lineBreak));
+  return (encoding.startsWith('utf-16') ? raw.length * 2 : new TextEncoder().encode(raw).byteLength) > diffFileLimit;
+}
+export type TextDocument = TextDraft & {
+  format?: TextFormat;
+  readOnly?: string;
+  size: number;
+  encoding: TextEncoding;
+  page?: { index: number; count: number };
+};
 export type FileError = { error: string };
 export type SaveResult = { version: string } | FileError;
 export type OfficeCopy = { id: string; path: string; readOnly?: boolean };
@@ -69,9 +92,9 @@ export interface ProjectFiles {
   changes: (target: VersionSource['target']) => Promise<ChangeList | (FileError & { uninitialized?: true })>;
   versions: (request: VersionRequest) => Promise<VersionView | FileError | null>;
   list: (file: ProjectPath) => Promise<DirectoryListing>;
-  readText: (file: ProjectPath) => Promise<TextDocument | FileError>;
-  saveText: (file: ProjectPath, draft: TextDraft) => Promise<SaveResult>;
-  preview: (file: RemotePath) => Promise<{ data: ArrayBuffer } | FileError>;
+  readText: (file: ReadPath, page?: number | 'compare', encoding?: TextEncoding) => Promise<TextDocument | FileError>;
+  saveText: (file: ProjectPath, draft: TextDraft) => Promise<{ version: string; size: number; format: TextFormat } | FileError>;
+  preview: (file: ReadPath, offset?: number | 'size') => Promise<{ data: ArrayBuffer; size: number; modified: number } | FileError>;
   createCopy: (file: RemotePath) => Promise<OfficeCopy | FileError | null>;
   saveWord: (file: ProjectPath, draft: WordDraft) => Promise<{ data: ArrayBuffer } | FileError>;
   saveCopy: (id: string) => Promise<SaveResult>;

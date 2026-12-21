@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Alert, App, Button, Modal } from 'antd';
 import { WarningOutlined } from '@ant-design/icons';
-import type { ProjectPath } from '@shared/project-files';
+import { diffFileLimit, diffSizeError, exceedsDiffLimit, type ProjectPath } from '@shared/project-files';
 import { usePanelDocument } from './PanelWindow';
 import { DiffView } from './DiffView';
 
@@ -25,11 +25,14 @@ export function FileConflict({ action, file, content, copy, reload, replace }: P
     setBusy(true);
     setError('');
     try {
-      const [disk, diff] = await Promise.all([window.electronAPI.projectFiles.readText(file), import('diff')]);
+      const disk = await window.electronAPI.projectFiles.readText(file, 'compare');
       if ('error' in disk) return setError(disk.error);
+      if (disk.size > diffFileLimit) return setError(diffSizeError);
       const text = content();
+      if (exceedsDiffLimit(text, disk.format)) return setError(diffSizeError);
+      const diff = await import('diff');
       const result = diff.structuredPatch('已保存版本', '当前编辑内容', disk.text, text, '', '', {
-        context: 4, timeout: 500, maxEditLength: 4000,
+        context: diffFileLimit, timeout: 500,
       });
       if (!result) return setError('差异过多，建议先复制当前内容。');
       setComparison({ text, patch: result.hunks.length ? diff.formatPatch(result) : '', version: disk.version, readOnly: disk.readOnly });
@@ -48,7 +51,7 @@ export function FileConflict({ action, file, content, copy, reload, replace }: P
       </div>
       {error && <span>{error}</span>}
     </div>
-    {comparison && <Modal open centered title="比较已保存版本和我的修改" width="min(88vw, 64rem)"
+    {comparison && <Modal open centered title="比较已保存版本和我的修改" width="max(88vw, min(64rem, 100vw))"
       getContainer={panel.body} onCancel={close} footer={<div className="conflict-actions">
         <Button onClick={close}>继续编辑</Button>
         <Button onClick={() => { close(); reload(); }}>重新载入</Button>
@@ -58,7 +61,7 @@ export function FileConflict({ action, file, content, copy, reload, replace }: P
             okButtonProps: { danger: true }, onOk: () => { close(); replace(comparison.version, comparison.text); } });
         }}>保存我的版本</Button>}
       </div>}>
-      <div className="conflict-diff">{comparison.patch ? <DiffView patch={comparison.patch} />
+      <div className="conflict-diff">{comparison.patch ? <DiffView patch={comparison.patch} full leftLabel="已保存版本" rightLabel="我的修改" />
         : <Alert type="info" title="两个版本内容相同" />}</div>
     </Modal>}
   </>;

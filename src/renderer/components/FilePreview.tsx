@@ -1,64 +1,55 @@
 import { useFileChanges } from '../hooks/useFileChanges';
 import { lazy, Suspense, useEffect, useState, useRef } from 'react';
-import { Alert, Button, Spin, Upload } from 'antd';
+import { Alert, Button } from 'antd';
 import { CodeHighlighter } from '@ant-design/x';
 import { copyText, fileKind, localUrl, type WorkspaceFile } from '../lib/workspace-files';
 import type { WordMode, WordEditor } from './WordPreview';
 import { notifyFileSaved, EditorAssistant } from './SmartEdit';
 import { DiffView } from './DiffView';
+import { CompareFile } from './CompareFile';
+import { FileLoading, FilePages } from './FileControls';
+import { openBinary } from '../lib/open-binary';
+import { diffFileLimit, diffSizeError, type ReadPath, type TextDocument, type TextEncoding } from '@shared/project-files';
 import { PreviewImage } from './PreviewImage';
 
 const WordPreview = lazy(() => import('./WordPreview'));
 const SheetPreview = lazy(() => import('./SheetPreview'));
 const PdfPages = lazy(() => import('./PdfPages'));
-const maxBytes = 32 * 1024 * 1024;
 const failure = '预览不可用，请打开原文件查看';
 
-function readLocal(url: string, signal: AbortSignal) {
-  return new Promise<ArrayBuffer>((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('GET', url);
-    xhr.responseType = 'arraybuffer';
-    xhr.onprogress = e => { if (e.loaded > maxBytes || e.total > maxBytes) xhr.abort(); };
-    xhr.onload = () => xhr.response?.byteLength && xhr.response.byteLength <= maxBytes ? resolve(xhr.response) : reject();
-    xhr.onerror = xhr.onabort = () => reject();
-    signal.addEventListener('abort', () => xhr.abort(), { once: true });
-    xhr.send();
-  });
-}
-
-function SourceFile({ data, name }: { data: ArrayBuffer; name: string }) {
-  const [patch, setPatch] = useState<string | null>(null);
-  const [warning, setWarning] = useState('');
+function SourceFile({ location, name }: { location: ReadPath; name: string }) {
+  const [doc, setDoc] = useState<TextDocument>();
+  const [position, setPosition] = useState<{ index: number; encoding?: TextEncoding }>({ index: 0 });
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let live = true;
+    setLoading(true);
+    setError('');
+    window.electronAPI.projectFiles.readText(location, position.index, position.encoding).then(result => {
+      if (!live) return;
+      if ('error' in result) setError(result.error);
+      else setDoc(result);
+    }).catch(() => { if (live) setError('无法读取文件，请重试'); })
+      .finally(() => { if (live) setLoading(false); });
+    return () => { live = false; };
+  }, [location, position]);
   const lang = name.split('.').pop()?.toLowerCase();
-  if (data.byteLength > 512 * 1024) return <Alert type="info" title="文件超过 512 KB，请用编辑器打开" />;
-  const source = new TextDecoder().decode(data);
-  if (lang === 'diff' || lang === 'patch') return <div data-quotable><DiffView patch={source} /></div>;
+  const patch = lang === 'diff' || lang === 'patch';
+  if (loading) return <FileLoading />;
+  if (!doc || error) return <Alert type="warning" title={error || failure}
+    action={<Button size="small" onClick={() => setPosition({ index: 0 })}>重试</Button>} />;
+  if (patch && doc.size <= diffFileLimit) return <div data-quotable><DiffView patch={doc.text} /></div>;
   return <>
+    {patch && <Alert type="info" title={diffSizeError + '，已显示原文'} />}
     <div className="preview-actions">
-      <Button onClick={() => copyText(source)}>复制原文</Button>
-      <Upload showUploadList={false} beforeUpload={async file => {
-        try {
-          if (file.size > 512 * 1024) throw Error();
-          const { structuredPatch, formatPatch } = await import('diff');
-          const result = structuredPatch(name, file.name, source, await file.text(), '', '', {
-            context: 4, timeout: 500, maxEditLength: 4000,
-          });
-          if (!result) throw Error();
-          setPatch(result.hunks.length ? formatPatch(result) : '');
-          setWarning('');
-        } catch {
-          setPatch(null);
-          setWarning('文件过大或差异过多，请使用外部编辑器比较');
-        }
-        return Upload.LIST_IGNORE;
-      }}><Button>与本机文件对比</Button></Upload>
-      {patch !== null && <Button onClick={() => setPatch(null)}>查看原文</Button>}
+      <Button size="small" onClick={() => copyText(doc.text)}>{doc.page ? '复制本段' : '复制原文'}</Button>
+      <CompareFile size={doc.size} name={name} source={() => doc.text} />
     </div>
-    {warning && <Alert type="warning" title={warning} />}
-    <div data-quotable>{patch === '' ? '两份文件内容一致' : patch !== null ? <DiffView patch={patch} />
-      : source.length > 60000 ? <pre>{source}</pre> :
-        <CodeHighlighter lang={lang} prismLightMode={false}>{source}</CodeHighlighter>}</div>
+    <div data-quotable className="source-content">{doc.text.length > 60000 || !doc.text
+      ? <pre>{doc.text}</pre> : <CodeHighlighter lang={lang} prismLightMode={false}>{doc.text}</CodeHighlighter>}</div>
+    {doc.page && <FilePages page={doc.page} size={doc.size} disabled={loading}
+      onChange={index => setPosition({ index, encoding: doc.encoding })} />}
   </>;
 }
 
@@ -74,7 +65,8 @@ export default function FilePreview({ file, conversationId, onQuote, editor, wor
   file: WorkspaceFile; conversationId: string | null; onQuote?: (excerpt: string) => void;
 }) {
   const kind = fileKind(file.name);
-  const [content, setContent] = useState<React.ReactNode>(<Spin />);
+  const [content, setContent] = useState<React.ReactNode>();
+  const [progress, setProgress] = useState<number>();
   const [failed, setFailed] = useState('');
   const [external, setExternal] = useState<'save' | 'rename' | 'delete'>();
   const [officeData, setOfficeData] = useState<ArrayBuffer>();
@@ -97,7 +89,7 @@ export default function FilePreview({ file, conversationId, onQuote, editor, wor
   useEffect(() => {
     if (wordMode === 'view' && external === 'save') {
       setExternal(undefined);
-      setContent(<Spin />);
+      setContent(undefined);
       setRevision(n => n + 1);
     }
   }, [external, wordMode]);
@@ -107,55 +99,58 @@ export default function FilePreview({ file, conversationId, onQuote, editor, wor
     let blob = '';
     const controller = new AbortController();
     const { signal } = controller;
+    setProgress(undefined);
+    setContent(undefined);
     async function load() {
-      let url = file.remote ? undefined : localUrl(file.target);
-      const media = kind === 'video' || kind === 'image';
-      let data: ArrayBuffer | undefined;
-      if (!url) {
-        if (!file.remote && (!conversationId || !file.uploaded)) throw Error();
-        const result = file.remote ? await window.electronAPI.projectFiles.preview(file.remote)
-          : await window.electronAPI.file.read({ conversationId: conversationId!, storageKey: file.target });
-        if ('error' in result) {
-          if (!signal.aborted) setFailed(String(result.error));
-          return;
-        }
-        if (signal.aborted || result.data.byteLength > maxBytes) throw Error();
-        data = result.data;
-        if (media && !signal.aborted) {
-          const fallback = file.name.toLowerCase().endsWith('.webm') ? 'video/webm' : '';
-          const type = 'contentType' in result && typeof result.contentType === 'string' && result.contentType && result.contentType !== 'application/octet-stream' ? result.contentType : fallback;
-          url = blob = URL.createObjectURL(new Blob([data], { type }));
-        }
-      }
-      if (signal.aborted) return;
-      if (media) {
-        if (!url) throw Error();
-        setContent(kind === 'video' ? <video controls preload="metadata" src={url} onError={() => setFailed(file.remote ? '此文件暂时无法预览' : failure)} />
-          : <PreviewImage src={url} alt={file.name} />);
+      const location: ReadPath = file.remote ?? (file.uploaded && conversationId
+        ? { kind: 'upload', conversationId, storageKey: file.target }
+        : { kind: 'local', path: file.target });
+      if (kind === 'code' || kind === 'other') {
+        setContent(<SourceFile name={file.name} location={location} />);
         return;
       }
-      data ??= await readLocal(url!, signal);
+      const media = kind === 'video' || kind === 'image';
+      let url = media && location.kind === 'local' ? localUrl(location.path) : undefined;
+      if (url) {
+        const metadata = await window.electronAPI.projectFiles.preview(location, 'size');
+        if ('error' in metadata) throw Error(metadata.error);
+      } else {
+        const source = await openBinary(location, signal);
+        if (signal.aborted) return;
+        if (kind === 'pdf') {
+          setContent(<Suspense fallback={<FileLoading />}><PdfPages source={source} onQuote={onQuote} /></Suspense>);
+          return;
+        }
+        if (kind === 'word' || kind === 'sheet') {
+          const data = await source.read(0, source.size, setProgress);
+          if (signal.aborted) return;
+          if (kind === 'word') return setOfficeData(data);
+          setContent(<Suspense fallback={<FileLoading />}><SheetPreview data={data} onQuote={onQuote} /></Suspense>);
+          return;
+        }
+        const type = /\.webm$/i.test(file.name) ? 'video/webm' : '';
+        const mediaData = await source.mediaBlob(type, setProgress);
+        if (signal.aborted) return;
+        url = blob = URL.createObjectURL(mediaData);
+      }
       if (signal.aborted) return;
-      if (kind === 'word') {
-        setOfficeData(data);
-        setContent(<Spin />);
-      } else if (kind === 'sheet') {
-        setOfficeData(data);
-        setContent(<Suspense fallback={<Spin />}><SheetPreview data={data} onQuote={onQuote} /></Suspense>);
-      } else if (kind === 'pdf') {
-        setContent(<Suspense fallback={<Spin />}><PdfPages data={data} onQuote={onQuote} /></Suspense>);
-      } else setContent(<SourceFile name={file.name} data={data} />);
+      setContent(kind === 'video'
+        ? <video controls preload="metadata" src={url} onError={() => setFailed(failure)} />
+        : <PreviewImage src={url} alt={file.name} />);
     }
-    void load().catch(() => { if (!signal.aborted) setFailed(file.remote ? '此文件暂时无法预览' : failure); });
+    void load().catch(error => {
+      if (!signal.aborted) setFailed(error instanceof Error && !error.message.includes('IPC') ? error.message : failure);
+    });
     return () => { controller.abort(); if (blob) URL.revokeObjectURL(blob); };
   }, [kind, file, conversationId, onQuote, revision]);
   const view = <div className="file-preview">
     {external && <Alert type="warning" title={external === 'save' ? '文件已在其他窗口更改。请先复制要保留的修改，退出编辑后将刷新预览。'
       : external === 'rename' ? '文件或上级目录已改名，请从新位置打开。' : '文件已删除，当前显示的是此前的预览。'} />}
-    {failed ? <Alert type="warning" title={failed} /> : kind === 'word' && officeData ?
-      <Suspense fallback={<Spin />}><WordPreview editorRef={word} onSelection={onWordSelection}
+    {failed ? <Alert type="warning" title={failed}
+      action={<Button size="small" onClick={() => setRevision(n => n + 1)}>重试</Button>} /> : kind === 'word' && officeData ?
+      <Suspense fallback={<FileLoading />}><WordPreview editorRef={word} onSelection={onWordSelection}
         data={officeData} mode={wordMode} onMode={onWordMode} remote={!!file.remote}
-        onSave={file.uploaded || copyOpen || external ? undefined : saveWord} /></Suspense> : content}
+        onSave={file.uploaded || copyOpen || external ? undefined : saveWord} /></Suspense> : content ?? <FileLoading progress={progress} />}
   </div>;
   return editor ? <div className="editor-surface">{view}<EditorAssistant file={file} capture={kind === 'word' ? captureWord : undefined} /></div> : view;
 }

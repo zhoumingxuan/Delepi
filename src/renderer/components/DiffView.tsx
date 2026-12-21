@@ -1,54 +1,140 @@
-import { useMemo, useState } from 'react';
-import { Button, Pagination } from 'antd';
-import { CopyOutlined } from '@ant-design/icons';
+import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { Button } from 'antd';
+import { ArrowDownOutlined, ArrowUpOutlined, CopyOutlined } from '@ant-design/icons';
 import { copyText } from '../lib/workspace-files';
+import { diffLines } from '../lib/diff-lines';
+import '../styles/diff-view.css';
 
-const pageSize = 400;
+type Props = {
+  patch: string;
+  full?: boolean;
+  leftLabel?: string;
+  rightLabel?: string;
+};
 
-function parseLines(patch: string) {
-  let left = 1, right = 1, additions = 0, removals = 0;
-  let oldRemaining = 0, newRemaining = 0;
-  const rows = patch.replace(/\r?\n$/, '').split(/\r?\n/).map(line => {
-    const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
-    if (hunk) {
-      left = Number(hunk[1]);
-      right = Number(hunk[3]);
-      oldRemaining = Number(hunk[2] ?? 1);
-      newRemaining = Number(hunk[4] ?? 1);
+// Chromium 有单个滚动区域的高度上限。空行很多时，按比例映射滚动位置，仍可到达末行。
+const maxHeight = 16_000_000;
+const overscan = 10;
+
+export const DiffView = memo(function DiffView({ patch, full = false, leftLabel = '原版本', rightLabel = '当前版本' }: Props) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const leftPane = useRef<HTMLDivElement>(null);
+  const rightPane = useRef<HTMLDivElement>(null);
+  const previous = useRef(patch);
+  const synced = useRef<HTMLDivElement | null>(null);
+  const [size, setSize] = useState({ height: 0, line: 22, narrow: false, gutter: 0 });
+  const [top, setTop] = useState(0);
+  const [current, setCurrent] = useState(0);
+  const split = full && !size.narrow;
+  const model = useMemo(() => diffLines(patch, full, split), [patch, full, split]);
+  const { lines, left, right, before, after, count, additions, removals, changes } = model;
+  // Windows 非覆盖式滚动条会占用正文高度，末行需要留出对应的空间。
+  const height = Math.min(maxHeight, count * size.line + size.gutter);
+  const available = Math.max(0, size.height - size.gutter);
+  const scale = height === maxHeight ? (count * size.line - available) / (height - size.height) : 1;
+  const start = Math.max(0, Math.floor(top / size.line) - overscan);
+  const stop = Math.min(count, Math.ceil((top + size.height) / size.line) + overscan);
+  const position = (index: number) => Math.max(0, (changes[index] ?? 0) - Math.floor(available / size.line / 3)) * size.line / scale;
+
+  useLayoutEffect(() => {
+    const node = scroller.current!;
+    const measure = () => {
+      const css = getComputedStyle(node);
+      const line = parseFloat(css.lineHeight);
+      const narrow = node.clientWidth < 42 * parseFloat(css.fontSize);
+      const height = node.clientHeight;
+      const gutter = Math.max(node.offsetWidth - node.clientWidth, ...panes.map(pane => pane.offsetHeight - pane.clientHeight));
+      setSize(old => old.height === height && old.narrow === narrow && old.line === line && old.gutter === gutter
+        ? old : { height, narrow, line, gutter });
+    };
+    const panes = [...node.querySelectorAll<HTMLElement>('.diff-pane')];
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    for (const pane of panes) observer.observe(pane);
+    return () => observer.disconnect();
+  }, [split]);
+
+  useLayoutEffect(() => {
+    if (!size.height) return;
+    const node = scroller.current!;
+    // 窗口宽度变化时仍停留在同一处更改，文件内容变化时重新定位。
+    const index = previous.current === patch ? current : 0;
+    previous.current = patch;
+    setCurrent(index);
+    node.scrollTop = full ? position(index) : 0;
+    setTop(node.scrollTop * scale);
+    if (leftPane.current) leftPane.current.scrollLeft = 0;
+    if (rightPane.current) rightPane.current.scrollLeft = 0;
+  }, [model, !!size.height, size.line]);
+
+  function jump(direction: number) {
+    const index = (current + changes.length + direction) % changes.length;
+    setCurrent(index);
+    scroller.current!.scrollTop = position(index);
+  }
+
+  function pane(side: 'left' | 'right' | 'both') {
+    const first = side !== 'right';
+    const rows = [];
+    for (let i = start; i < stop; i++) {
+      const meta = !left[i] && !right[i];
+      const number = first ? left[i] : right[i];
+      const source = meta || (first && left[i]) ? before[i] : after[i];
+      const line = lines[source];
+      const empty = split && !meta && !number;
+      const kind = meta ? 'diff-meta' : empty ? 'diff-gap' : line[0] === '+' ? 'diff-add' : line[0] === '-' ? 'diff-remove' : '';
+      const active = changes[current] === i;
+      rows.push(<div key={i} className={'diff-line ' + kind} data-current={active || undefined}>
+        <span className="diff-gutter" aria-hidden="true">
+          {first && <span>{left[i] || ''}</span>}
+          {side !== 'left' && <span>{right[i] || ''}</span>}
+        </span>
+        {!empty && (split && !meta ? line.slice(1) : line)}
+        {full && !empty && !meta && lines[source + 1]?.startsWith('\\ ') &&
+          <small className="diff-eof">末尾无换行</small>}
+      </div>);
     }
-    // 块内的 "--- " 和 "+++ " 可以是实际改动，只有块外才是文件头。
-    const inside = oldRemaining > 0 || newRemaining > 0;
-    const meta = !!hunk || /^(?:diff |index |\\ |===)/.test(line)
-      || (!inside && /^(?:--- |\+\+\+ |new file |deleted file |rename |similarity )/.test(line));
-    const add = !meta && line.startsWith('+');
-    const remove = !meta && line.startsWith('-');
-    if (add) additions++;
-    if (remove) removals++;
-    if (inside && !meta) {
-      if (!add) oldRemaining--;
-      if (!remove) newRemaining--;
-    }
-    return { line, old: !meta && !add ? left++ : '', next: !meta && !remove ? right++ : '',
-      kind: meta ? 'diff-meta' : add ? 'diff-add' : remove ? 'diff-remove' : '' };
-  });
-  return { rows, additions, removals };
-}
+    return <div className="diff-pane" key={side} ref={first ? leftPane : rightPane}
+      onScroll={event => {
+        // 两侧最长行可能不同，较短一侧滚到尽头后不能反过来把另一侧拉回。
+        if (synced.current === event.currentTarget) { synced.current = null; return; }
+        const other = first ? rightPane.current : leftPane.current;
+        if (other) {
+          const x = Math.min(event.currentTarget.scrollLeft, other.scrollWidth - other.clientWidth);
+          if (other.scrollLeft !== x) {
+            synced.current = other;
+            other.scrollLeft = x;
+          }
+        }
+      }}>
+      <div className="diff-lines" style={{ top: start * size.line - top }}>{rows}</div>
+    </div>;
+  }
 
-export function DiffView({ patch, compact = false }: { patch: string; compact?: boolean }) {
-  const { rows, additions, removals } = useMemo(() => parseLines(patch), [patch]);
-  const [page, setPage] = useState(1);
-  const current = Math.min(page, Math.ceil(rows.length / pageSize));
-  const firstHunk = compact ? rows.findIndex(row => row.line.startsWith('@@ ')) : -1;
-  return <section className="diff-view">
-    <div className="preview-actions"><strong>代码差异</strong><span>+{additions}　−{removals}</span>
-      <Button type="text" size="small" icon={<CopyOutlined />} onClick={() => copyText(patch)}>复制补丁</Button>
+  return <section className="diff-view" data-full={full} data-split={split} aria-label="文件差异"
+    style={{ '--diff-digits': Math.max(2, model.digits) + 'ch', '--diff-height': height + 'px',
+      '--diff-gutter': size.gutter + 'px' } as CSSProperties}>
+    <div className="diff-toolbar">
+      <strong>{full ? '文件对比' : '代码差异'}</strong>
+      <span className="diff-counts"><b title="新增行数">+{additions}</b><b title="删除行数">−{removals}</b></span>
+      {!!changes.length && <div className="diff-nav">
+        <span aria-live="polite" aria-label={'第 ' + (current + 1) + ' 处，共 ' + changes.length + ' 处更改'}>
+          {current + 1} / {changes.length}
+        </span>
+        <Button size="small" type="text" title="上一处更改" aria-label="上一处更改" icon={<ArrowUpOutlined />} onClick={() => jump(-1)} />
+        <Button size="small" type="text" title="下一处更改" aria-label="下一处更改" icon={<ArrowDownOutlined />} onClick={() => jump(1)} />
+      </div>}
+      <Button size="small" type="text" title="复制补丁" aria-label="复制补丁" icon={<CopyOutlined />}
+        onClick={() => copyText(patch)}><span className="diff-copy">复制补丁</span></Button>
     </div>
-    <pre key={current}>{rows.slice((current - 1) * pageSize, current * pageSize).map((row, i) =>
-      compact && row.kind === 'diff-meta' && /^(--- |\+\+\+ |===|Index:|@@ )/.test(row.line) ?
-      (row.line.startsWith('@@ ') && (current - 1) * pageSize + i > firstHunk ? <div key={i} className="diff-meta">…</div> : null) :
-      <div key={i} className={row.kind}><span>{row.old}</span><span>{row.next}</span>{row.line}</div>
-    )}</pre>
-    {rows.length > pageSize && <Pagination size="small" simple current={current} pageSize={pageSize}
-      onChange={setPage} total={rows.length} showSizeChanger={false} />}
+    {full && <div className="diff-labels">
+      <span title={leftLabel}>{leftLabel}</span><span title={rightLabel}>{rightLabel}</span>
+    </div>}
+    <div className="diff-scroll" ref={scroller} tabIndex={0} aria-label="文件差异内容"
+      onScroll={event => setTop(event.currentTarget.scrollTop * scale)}>
+      <div className="diff-window">{split ? [pane('left'), pane('right')] : pane('both')}</div>
+      <div className="diff-rest" />
+    </div>
   </section>;
-}
+});

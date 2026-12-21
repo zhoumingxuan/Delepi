@@ -302,7 +302,7 @@ function ProjectVersions({ source, close, afterSave }: { source: VersionSource; 
   }, []);
   const saving = pending === 'save';
   return <Drawer open className="project-versions" placement={sidebar === 'right' ? 'left' : 'right'}
-    size={afterSave ? 'calc(100vw - min(30vw, var(--sidebar-width, clamp(228px, 18vw, 276px))))' : 'min(980px, 100vw)'}
+    size={afterSave ? 'calc(100vw - min(30vw, var(--sidebar-width, clamp(228px, 18vw, 276px))))' : 'max(85vw, min(64rem, 100vw))'}
     mask={!afterSave}
     title={<div className="version-heading"><BranchesOutlined />版本记录<span title={source.relative}>{source.relative}</span></div>}
     closable={!saving} keyboard={!saving} onClose={close}
@@ -322,13 +322,12 @@ function ProjectVersions({ source, close, afterSave }: { source: VersionSource; 
           value: item.id, label: new Date(item.time).toLocaleString() + ' · ' + item.message + ' · ' + item.id.slice(0, 7),
         }))} /></>}
       <Button type="text" icon={<ReloadOutlined />} aria-label="刷新版本" title="刷新版本"
-        disabled={!!pending} onClick={() => refresh()} />
+        disabled={!!pending} loading={pending === 'compare'} onClick={() => refresh()} />
     </div>
-    {error ? <Alert type="warning" title={error} /> : <Spin spinning={!!pending}>
-      <div className="version-comparison">
-        {view?.patch ? <DiffView key={view.ref} patch={view.patch} /> :
-          <div role="status">{view?.notice}</div>}
-      </div>
-    </Spin>}
+    {error ? <Alert type="warning" title={error} /> : <div className="version-comparison" aria-busy={!!pending}>
+      {view?.patch ? <DiffView key={view.ref} patch={view.patch} full
+        leftLabel={view.ref ? '所选版本 · ' + view.ref.slice(0, 7) : '原版本'} rightLabel={remote ? '远端文件' : '本机文件'} />
+        : <div role="status">{view ? view.notice : <Spin aria-label="正在读取版本" />}</div>}
+    </div>}
   </Drawer>;
 }

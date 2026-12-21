@@ -1,37 +1,115 @@
-import type { ProjectFiles, TextDraft } from '../../../shared/project-files';
+import { diffFileLimit, type ProjectFiles, type TextDraft, type TextEncoding } from '../../../shared/project-files';
 import { listProjectDirectory, withProjectPath } from '../ssh/directory';
 import { readSnapshot, replaceSnapshot } from '../ssh/project-file';
-import { fileOperation, ProjectFileError, requireVersion, textLimit } from './common';
+import { digest, editableTextLimit, fileOperation, ProjectFileError, requireVersion } from './common';
 import { listLocal, readLocal, replaceLocal } from './local';
+import { readPart } from './open';
 
-export function decode(bytes: Buffer) {
+const partSize = 256 * 1024;
+const lookAhead = 4096;
+const invalidText = '无法识别文本编码，或文件含有二进制内容';
+
+function encodingOf(bytes: Buffer): TextEncoding {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return 'utf-16le';
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return 'utf-16be';
+  return 'utf-8';
+}
+
+function decodeBytes(bytes: Buffer, encoding: TextEncoding, first = true) {
+  const text = new TextDecoder(encoding, { fatal: true, ignoreBOM: !first }).decode(bytes);
+  if (text.includes('\0')) throw new ProjectFileError(invalidText);
+  return text;
+}
+
+export function decode(bytes: Buffer, encoding = encodingOf(bytes), first = true) {
   let text: string;
   try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    if (text.includes('\0')) throw new Error();
-  } catch {
-    throw new ProjectFileError('无法作为文本打开。请选择 UTF-8 文本文件。');
+    text = decodeBytes(bytes, encoding, first);
+  } catch (error) {
+    if (error instanceof ProjectFileError) throw error;
+    if (encoding !== 'utf-8') throw new ProjectFileError(invalidText);
+    // 旧版中文日志可能为 GBK。只读展示，避免保存时隐式转换原文件编码。
+    encoding = 'gb18030';
+    try { text = decodeBytes(bytes, encoding, first); }
+    catch { throw new ProjectFileError(invalidText); }
   }
   const lineBreak = text.match(/\r\n?|\n/)?.[0] ?? '\n';
-  const mixed = /[\r\n]/.test(text.replaceAll(lineBreak, ''));
-  const bom = bytes.subarray(0, 3).equals(Buffer.from('\uFEFF')) ? '\uFEFF' : '';
-  return { text: text.replace(/\r\n?/g, '\n'), lineBreak, bom, mixed };
+  const mixed = lineBreak === '\n' ? text.includes('\r') : lineBreak === '\r'
+    ? text.includes('\n') : /\r(?!\n)|(?<!\r)\n/.test(text);
+  const bom = encoding.startsWith('utf-16') || bytes.subarray(0, 3).equals(Buffer.from('\uFEFF')) ? '\uFEFF' : '';
+  return { text: lineBreak === '\n' && !mixed ? text : text.replace(/\r\n?/g, '\n'), lineBreak, bom, mixed, encoding };
 }
 
 type Snapshot = { bytes: Buffer; version: string; readOnly?: string };
 
-function document(file: Snapshot) {
-  const { text, mixed } = decode(file.bytes);
-  return { text, version: file.version, readOnly: mixed ? '换行格式不一致，仅供查看' : file.readOnly };
+// 相邻两段从相同的字节边界向后找换行，超长单行则对齐字符。可直接跳到末段，无需扫描前文。
+function boundary(bytes: Buffer, offset: number, encoding: TextEncoding) {
+  if (offset <= 0 || offset >= bytes.length) return Math.min(offset, bytes.length);
+  const wide = encoding === 'utf-16le' || encoding === 'utf-16be';
+  const unit = wide ? 2 : 1;
+  const read = (i: number) => !wide ? bytes[i] : encoding === 'utf-16le' ? bytes.readUInt16LE(i) : bytes.readUInt16BE(i);
+  if (bytes.length - offset >= lookAhead) {
+    for (let i = offset; i < offset + lookAhead; i += unit) {
+      if (read(i) === 10) return i + unit;
+    }
+  }
+  if (offset + unit > bytes.length) return offset;
+  // 文件尾剩余不足一个窗口时，仍不拆分 CRLF 和最后一个多字节字符。
+  if (read(offset) === 10 && read(offset - unit) === 13) return offset - unit;
+  if (wide) {
+    if (read(offset) >= 0xdc00 && read(offset) <= 0xdfff) return offset - unit;
+  } else if (encoding === 'utf-8') {
+    while (offset > 0 && (bytes[offset] & 0xc0) === 0x80) offset--;
+  } else {
+    // GB18030 的尾字节可能看似首字节，从前一个明确的 ASCII 分隔符开始定位。
+    let i = offset;
+    while (i > 0 && bytes[i - 1] >= 0x30) i--;
+    while (i < offset) {
+      const width = bytes[i] < 0x81 ? 1 : bytes[i + 1] >= 0x30 && bytes[i + 1] <= 0x39 ? 4 : 2;
+      if (i + width > offset) return i;
+      i += width;
+    }
+  }
+  return offset;
 }
+
+export const readText: ProjectFiles['readText'] = async (file, page = 0, previousEncoding) => {
+  const index = page === 'compare' ? 0 : page;
+  let start = 0;
+  const result = await readPart(file, size => {
+    if (!Number.isInteger(index) || index < 0 || (index && index * partSize >= size)) {
+      throw new ProjectFileError('文件大小已变化，请重新载入');
+    }
+    if (size <= editableTextLimit) return { start: 0, end: size };
+    start = Math.max(0, index * partSize - lookAhead);
+    return { start, end: Math.min(size, (index + 1) * partSize + lookAhead) };
+  }, page === 'compare' ? diffFileLimit : undefined);
+  if ('error' in result) return result;
+  const { bytes, size } = result;
+  return fileOperation(invalidText, async () => {
+    if (size > editableTextLimit) {
+      const encoding = index ? previousEncoding ?? 'utf-8' : encodingOf(bytes);
+      const from = index * partSize - start;
+      const slice = (enc: TextEncoding) => bytes.subarray(boundary(bytes, from, enc), boundary(bytes, from + partSize, enc));
+      let part = decode(slice(encoding), encoding, !index);
+      if (part.encoding !== encoding) part = decode(slice(part.encoding), part.encoding, !index);
+      return { text: part.text, size, encoding: part.encoding, version: '', readOnly: '分段只读',
+        page: { index, count: Math.ceil(size / partSize) } };
+    }
+    const { text, mixed, encoding, lineBreak, bom } = decode(bytes);
+    const readOnly = encoding === 'gb18030' ? 'GB18030 · 只读' : mixed ? '换行格式不一致，仅供查看' : result.readOnly;
+    return { text, size, encoding, format: { encoding, lineBreak, bom }, version: digest(bytes), readOnly };
+  });
+};
 
 function encode(file: Snapshot, { text, version }: TextDraft) {
   requireVersion(file, version);
-  const { lineBreak, bom, mixed } = decode(file.bytes);
-  if (mixed) throw new ProjectFileError('换行格式不一致，仅供查看');
-  const bytes = Buffer.from(bom + text.replaceAll('\n', lineBreak));
-  if (bytes.length > textLimit) throw new ProjectFileError('修改后超过 1 MB，无法保存');
-  return bytes;
+  const { lineBreak, bom, mixed, encoding } = decode(file.bytes);
+  if (mixed || encoding === 'gb18030') throw new ProjectFileError('当前文件仅供查看');
+  const bytes = Buffer.from(bom + text.replaceAll('\n', lineBreak), encoding === 'utf-8' ? 'utf8' : 'utf16le');
+  if (encoding === 'utf-16be') bytes.swap16();
+  if (bytes.length > editableTextLimit) throw new ProjectFileError('修改后超过 16 MB，无法保存');
+  return { bytes, format: { encoding, lineBreak, bom } };
 }
 
 export const list: ProjectFiles['list'] = location => {
@@ -39,26 +117,23 @@ export const list: ProjectFiles['list'] = location => {
   return fileOperation('无法读取目录，请检查路径或权限', () => listLocal(location?.kind === 'local' && location.path));
 };
 
-export const readText: ProjectFiles['readText'] = location => {
-  const error = '无法打开文件，请检查位置和读取权限';
-  if (location?.kind === 'ssh') return withProjectPath(location.target, location.relative, error,
-    async (sftp, path) => document(await readSnapshot(sftp, path, textLimit)));
-  return fileOperation(error, async () => document(await readLocal(location?.kind === 'local' && location.path, textLimit)));
-};
-
 export const saveText: ProjectFiles['saveText'] = async (location, draft) => {
   const { text, version } = draft ?? {};
   if (typeof text !== 'string' || /[\0\r]/.test(text) || typeof version !== 'string' || !/^[a-f0-9]{64}$/.test(version)) {
     return { error: '无法保存，请检查文件内容或重新打开' };
   }
-  if (Buffer.byteLength(text) > textLimit) return { error: '修改后超过 1 MB，无法保存' };
+  if (text.length > editableTextLimit) return { error: '修改后超过 16 MB，无法保存' };
   const error = '保存失败，请检查文件位置和写入权限';
   if (location?.kind === 'ssh') return withProjectPath(location.target, location.relative, error, async (sftp, path) => {
-    const file = await readSnapshot(sftp, path, textLimit);
-    return replaceSnapshot(sftp, path, file, encode(file, draft), textLimit);
+    const file = await readSnapshot(sftp, path, editableTextLimit);
+    const { bytes, format } = encode(file, draft);
+    const saved = await replaceSnapshot(sftp, path, file, bytes, editableTextLimit);
+    return { ...saved, size: bytes.length, format };
   });
   return fileOperation(error, async () => {
-    const file = await readLocal(location?.kind === 'local' && location.path, textLimit);
-    return replaceLocal(file, encode(file, draft));
+    const file = await readLocal(location?.kind === 'local' && location.path, editableTextLimit);
+    const { bytes, format } = encode(file, draft);
+    const saved = await replaceLocal(file, bytes, editableTextLimit);
+    return { ...saved, size: bytes.length, format };
   });
 };

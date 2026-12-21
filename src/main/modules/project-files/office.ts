@@ -9,13 +9,7 @@ import { fileOperation, officeLimit, ProjectFileError, requireVersion } from './
 import { wordReadOnlyReason } from '../../../shared/word-document';
 import { readLocal, replaceLocal } from './local';
 
-export const preview: ProjectFiles['preview'] = async file => {
-  if (file?.kind !== 'ssh') return { error: '文件位置无效' };
-  return withProjectPath(file.target, file.relative, '无法打开文件', async (sftp, name) => {
-    const { bytes } = await readSnapshot(sftp, name, officeLimit);
-    return { data: Uint8Array.from(bytes).buffer };
-  });
-};
+export { preview } from './open';
 
 function requireEditableWord(bytes: Buffer) {
   const reason = wordReadOnlyReason(bytes);

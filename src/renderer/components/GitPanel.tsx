@@ -19,22 +19,27 @@ const same = (a: GitItem | undefined, b: GitItem) => a?.relative === b.relative 
 function GitDiff({ target, folder, state, file, close }: Repo & { file: GitItem; close: () => void }) {
   const sidebar = usePaneSide('sidebar');
   const [detail, setDetail] = useState<{ patch?: string; notice?: string }>();
+  const [loading, setLoading] = useState(false);
   useEffect(() => {
     let active = true;
-    setDetail(undefined);
+    // 同一文件轮询时保留当前位置，切换文件由 key 重置整个对比。
+    setLoading(true);
     window.electronAPI.projectFiles.git({ action: 'diff', file, target, folder, root: state.root }).then(result => {
       if (active) setDetail('patch' in result || 'notice' in result ? result :
         { notice: 'error' in result ? result.error : '无法读取差异' });
-    }, () => { if (active) setDetail({ notice: '无法读取差异' }); });
+    }, () => { if (active) setDetail({ notice: '无法读取差异' }); })
+      .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [target, folder, state, file]);
+  const labels = detail?.notice?.split(' → ') ?? (file.staged ? ['上次提交', '暂存区'] : ['暂存区', '工作区']);
   return <Drawer open className="project-versions" mask={false} placement={sidebar === 'right' ? 'left' : 'right'}
     size="calc(100vw - min(30vw, var(--sidebar-width, clamp(228px, 18vw, 276px))))"
     title={<div className="version-heading"><BranchesOutlined />{file.staged ? '已暂存' : '未暂存'}
+      {loading && detail && <Spin size="small" delay={200} />}
       <span title={file.relative}>{file.relative}</span></div>} onClose={close}>
-    <div className="version-toolbar">{file.staged ? '上次提交 → 暂存区' : '暂存区 → 工作区'}</div>
-    <div className="version-comparison">{!detail ? <Spin /> : detail.patch
-      ? <DiffView patch={detail.patch} /> : <div role="status">{detail.notice}</div>}</div>
+    <div className="version-comparison" aria-busy={loading}>{detail?.patch
+      ? <DiffView patch={detail.patch} full leftLabel={labels[0]} rightLabel={labels[1]} />
+      : <div role="status">{detail ? detail.notice : <Spin aria-label="正在读取差异" />}</div>}</div>
   </Drawer>;
 }
 
@@ -184,6 +189,7 @@ export function GitPanel({ target, folder, state, busy, setBusy, loading, histor
       placeholder="筛选文件" value={filter} onChange={e => setFilter(e.target.value)} />}
     {group(true)}{group(false)}
     {!visible && <div className="history-empty">{filter ? '无匹配文件' : '没有未提交的更改'}</div>}
-    {diff && !historyOpen && <GitDiff state={state} folder={folder} target={target} file={diff} close={() => select(undefined)} />}
+    {diff && !historyOpen && <GitDiff key={diff.relative + ':' + diff.staged} state={state} folder={folder} target={target}
+      file={diff} close={() => select(undefined)} />}
   </div>;
 }

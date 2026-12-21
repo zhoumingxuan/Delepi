@@ -8,7 +8,7 @@ import { usePanelDocument } from './PanelWindow';
 import '../styles/workspace.css';
 import { PaneDivider } from './PaneDivider';
 import { DockLayout } from './DockLayout';
-import type { OfficeCopy } from '@shared/project-files';
+import { openFileLimit, openSizeError, type OfficeCopy } from '@shared/project-files';
 
 import { EditingFiles } from '../lib/editing-files';
 import { EditorWorkspace, ReturnToEditor, useEditorWorkspace } from './EditorWorkspace';
@@ -121,11 +121,8 @@ export function FileViewer({ children, initialPath }: { children: ReactNode; ini
     setActive(null);
   }, [active]);
   const open = useCallback((file: OpenFile) => {
-    if (!file.edit && !file.remote && fileKind(file.name) === 'other') return void openLocal(file.target);
-    if (!file.remote && file.size && file.size > 32 * 1024 * 1024) {
-      message.info('文件较大，将使用系统应用打开');
-      return void openLocal(file.target);
-    }
+    if (file.size && file.size > openFileLimit) return void message.warning(openSizeError);
+    if (!file.edit && !file.remote && !file.uploaded && fileKind(file.name) === 'other') return void openLocal(file.target);
     if (!file.uploaded && (file.edit || (file.versionSource && ['word', 'sheet', 'pdf', 'image', 'video'].includes(fileKind(file.name))))) {
       file.leaveOrigin?.();
       setActive(null);

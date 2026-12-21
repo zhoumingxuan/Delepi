@@ -1,9 +1,9 @@
-import { canDiscard, type GitRequest, type GitResult, type GitState, type ProjectFiles } from '../../../shared/project-files';
+import { canDiscard, diffFileLimit, diffSizeError, type GitRequest, type GitResult, type GitState, type ProjectFiles } from '../../../shared/project-files';
 import { digest, fileOperation, ProjectFileError, validateRelative } from './common';
 import { location, probeRepository, subrepositories, withWorktree, type Git } from './git-worktree';
 import { modify } from './tree';
-import { hasCache } from './version-store';
-import { compare, currentFile, exclusive } from './versions';
+import { fullDiffContext, hasCache } from './version-store';
+import { currentFile, exclusive } from './versions';
 
 const changed = '仓库或暂存内容已变化，请刷新后重新核对';
 const fail = (message: string): never => { throw new ProjectFileError(message); };
@@ -74,21 +74,52 @@ async function status(git: Git, { root, prefix }: Pick<GitState, 'root' | 'prefi
   return state;
 }
 
+// 只批量查询对象大小，不从 Git 下载正文。新增和删除时允许一侧不存在。
+async function objectSizes(git: Git, name: string, refs: string[]) {
+  const input = Buffer.from(refs.map(ref => ref + name + '\n').join(''));
+  const result = await git(['cat-file', '--batch-check=%(objectsize)'], input);
+  const sizes = result.toString().trimEnd().split(/\r?\n/);
+  if (sizes.length !== refs.length) fail(changed);
+  return sizes.map((value, i) => {
+    if (value === refs[i] + name + ' missing') return undefined;
+    if (!/^\d+$/.test(value)) fail(changed);
+    return Number(value);
+  });
+}
+
 async function diff(git: Git, request: Extract<GitRequest, { action: 'diff' }>) {
   const { folder, target, file, root } = request;
-  if ((await location(git, folder)).root !== root) fail(changed);
+  const repo = await location(git, folder);
+  if (repo.root !== root) fail(changed);
   validateRelative(file.relative);
-  if (file.status === 'U') {
-    const relative = folder ? folder + '/' + file.relative : file.relative;
-    return compare(file.relative, undefined, await currentFile({ target, relative }));
+  const source = { target, relative: folder ? folder + '/' + file.relative : file.relative };
+  const name = repo.prefix + file.relative;
+  const untracked = file.status === 'U';
+  let side: string[] = [];
+  let notice: string | undefined;
+  if (file.status === 'C') {
+    // 冲突的默认联合差异有三个版本。指定一个仍存在的索引版本，生成双栏统一差异。
+    const [local, incoming] = await objectSizes(git, name, [':2:', ':3:']);
+    const size = local ?? incoming;
+    if (size === undefined) return fail(changed);
+    if (size > diffFileLimit) return { notice: diffSizeError };
+    const ours = local !== undefined;
+    side = [ours ? '--ours' : '--theirs'];
+    notice = ours ? '本方版本 → 工作区' : '对方版本 → 工作区';
+  } else if (!untracked) {
+    const sizes = await objectSizes(git, name, file.staged ? ['HEAD:', ':'] : [':']);
+    if (sizes.some(size => size !== undefined && size > diffFileLimit)) return { notice: diffSizeError };
+    if (file.staged) side = ['--cached'];
   }
-  const bytes = await git(['diff', ...(file.staged ? ['--cached'] : []), '--relative', '--no-color',
-    '--no-ext-diff', '--no-textconv', '--no-renames', '--', file.relative]);
-  const patch = bytes.toString();
+  if (!file.staged || untracked || file.status === 'C') await currentFile(source, 'stat');
+  // 未跟踪文件直接在仓库所在机器与空文件比较，无需下载文件再拆成逐行数组。
+  const bytes = await git(['diff', ...(untracked ? ['--no-index'] : []), fullDiffContext, ...side,
+    '--relative', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--',
+    ...(untracked ? ['/dev/null'] : []), file.relative]);
+  const patch = bytes.toString().replace(/^\* Unmerged path .*\r?\n/, '');
   if (!patch) return { notice: '未发现差异，请刷新更改列表' };
   if (/^Binary files /m.test(patch)) return { notice: '二进制文件已更改，暂不支持逐行比较' };
-  if (bytes.length > 1024 * 1024) return { notice: '差异较大，无法显示完整对比' };
-  return { patch };
+  return notice ? { patch, notice } : { patch };
 }
 
 type Mutation = Extract<GitRequest, { expected: unknown }>;

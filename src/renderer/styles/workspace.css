@@ -218,14 +218,6 @@
 .file-preview article td { vertical-align: top; }
 .file-preview table:not(.word-pages *) { border-collapse: collapse; }
 .file-preview td:not(.word-pages *) { border: 1px solid #d3daea; padding: 5px 10px; }
-.diff-view { border: 1px solid #dee5f0; border-radius: 8px; margin: 10px 0; overflow: hidden; }
-.diff-view .preview-actions { justify-content: flex-start; }
-.diff-view .preview-actions button { margin-left: auto; }
-.diff-view pre { display: grid; overflow: auto; max-height: 56vh; line-height: 1.7; margin: 0; white-space: pre; background: #fff; color: #203350; }
-.diff-view pre > div > span { display: inline-block; width: 4.5em; user-select: none; text-align: right; padding-right: 12px; opacity: .72; border-right: 1px solid #23456615; }
-.diff-add { background: #e2f9ed; color: #075438; }
-.diff-remove { background: #ffe9e8; color: #8a2024; }
-.diff-meta { color: #495e7a; background: #edf3fc; }
 @container stage (width < 740px) {
   .workspace .sidebar-slot:not([hidden]) { position: absolute; inset: 0 auto 0 0; z-index: 6; box-shadow: 6px 0 24px #1c31511c; }
   .workspace .sidebar-slot + .pane-divider { display: none; }

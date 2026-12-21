@@ -9,7 +9,6 @@ import { PaperClipOutlined, CloseOutlined, FileOutlined, ArrowUpOutlined, Folder
   DownOutlined, CodeOutlined, CoffeeOutlined, FileWordOutlined, BarChartOutlined } from '@ant-design/icons';
 import { targetKey, targetLabel } from '@shared/project-ssh';
 import type { useExecutionTarget } from '../hooks/useExecutionTarget';
-import { fileKind } from '../lib/workspace-files';
 import { useFileViewer } from './FileViewer';
 import { LocalPathInput } from './LocalPathInput';
 import { PreviewImage } from './PreviewImage';
@@ -237,7 +236,7 @@ export const SenderBox = memo(function SenderBox({
           {!!pendingFiles.length && <div className="pending-files">
             {pendingFiles.map(f => <div key={f.localKey} className="file-chip" title={f.uploadError || f.file.name}>
               {f.isImage && f.previewUrl ? <PreviewImage src={f.previewUrl} alt={f.file.name} size={40} /> : <FileOutlined />}
-              <div>{f.uploadedFile && f.uploadStatus === 'ready' && !f.isImage && fileKind(f.file.name) !== 'other'
+              <div>{f.uploadedFile && f.uploadStatus === 'ready' && !f.isImage
                 ? <button className="pending-preview" title={'预览 ' + f.file.name}
                     onClick={() => view({ target: f.uploadedFile!.storageKey, name: f.file.name, size: f.file.size, uploaded: true })}>
                     {f.file.name}

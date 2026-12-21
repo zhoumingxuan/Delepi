@@ -19,7 +19,10 @@ export function validateRelative(relative: string) {
 }
 
 export const textLimit = 1024 * 1024;
-export const officeLimit = 32 * textLimit;
+// 版本库扫描保留原预算。编辑器单独按文件的实际字节数决定是否分段读取。
+export const editableTextLimit = 16 * 1024 * 1024;
+export type ReadRange = (size: number) => { start: number; end: number };
+export { officeLimit } from '../../../shared/project-files';
 export const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const conflict = '原文件已更改，未覆盖。请先保留自己的修改，再重新打开。';
 

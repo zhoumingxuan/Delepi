@@ -3,7 +3,8 @@ import { lstat, open, readdir, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { DirectoryListing } from '../../../shared/project-files';
-import { commitFile, compareEntries, digest, ProjectFileError, requireVersion, textLimit } from './common';
+import { commitFile, compareEntries, digest, ProjectFileError, requireVersion, textLimit, type ReadRange } from './common';
+import { diffFileLimit, diffSizeError, openFileLimit, openSizeError } from '../../../shared/project-files';
 
 function absolute(input: unknown) {
   if (typeof input !== 'string') throw new ProjectFileError('文件路径无效');
@@ -22,24 +23,26 @@ export async function listLocal(input: unknown): Promise<DirectoryListing> {
   return { directory, entries };
 }
 
-export async function readLocal(input: unknown, limit: number) {
+export async function readLocal(input: unknown, limit: number, range?: ReadRange) {
   const file = absolute(input);
   if (!(await lstat(file)).isFile()) throw new ProjectFileError('仅支持打开普通文件');
   const handle = await open(file, 'r');
   try {
     const stat = await handle.stat();
-    if (!stat.isFile() || stat.size > limit) throw new ProjectFileError('文件过大或格式不支持');
-    const bytes = Buffer.alloc(stat.size);
+    if (!stat.isFile()) throw new ProjectFileError('仅支持打开普通文件');
+    if (stat.size > limit) throw new ProjectFileError(limit === openFileLimit ? openSizeError : limit === diffFileLimit ? diffSizeError : '文件过大或格式不支持');
+    const { start, end } = range?.(stat.size) ?? { start: 0, end: stat.size };
+    const bytes = Buffer.alloc(end - start);
     let offset = 0;
     while (offset < bytes.length) {
-      const result = await handle.read(bytes, offset, bytes.length - offset, offset);
+      const result = await handle.read(bytes, offset, bytes.length - offset, start + offset);
       if (!result.bytesRead) throw new ProjectFileError('读取时文件发生变化，请重新打开');
       offset += result.bytesRead;
     }
-    const end = await handle.stat();
-    if (end.size !== stat.size || end.mtimeMs !== stat.mtimeMs) throw new ProjectFileError('读取时文件发生变化，请重新打开');
+    const after = await handle.stat();
+    if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs) throw new ProjectFileError('读取时文件发生变化，请重新打开');
     const readOnly = stat.nlink > 1 || !(stat.mode & 0o200) || (stat.mode & 0o7000) ? '只读文件' : undefined;
-    return { file, bytes, version: digest(bytes), readOnly, stat };
+    return { file, bytes, version: range ? '' : digest(bytes), readOnly, stat };
   } finally {
     await handle.close();
   }

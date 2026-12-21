@@ -1,0 +1,26 @@
+.file-loading {
+  display: flex; flex-direction: column; justify-content: center; align-items: center;
+  flex: 1; min-height: min(12em, 32vh); gap: .8em; padding: 1em;
+  font-size: .9rem; color: #536785;
+}
+.file-loading progress { width: min(12rem, 80%); height: .3em; accent-color: #1668dc; }
+.file-loading > * { animation: editor-reveal .15s .12s both; }
+@keyframes editor-reveal { from { opacity: 0 } to { opacity: 1 } }
+.file-pages {
+  display: flex; align-items: center; justify-content: space-between; gap: .25em 1em;
+  flex-wrap: wrap; flex: none; font-size: .8rem; color: #526787;
+  padding: .3em .6em; background: #f6f8fc; border-top: 1px solid #e6ebf2;
+}
+.file-pages > div { margin-inline-start: auto; display: flex; align-items: center; gap: .25em; }
+.file-pages .ant-pagination-simple-pager { font-variant-numeric: tabular-nums; }
+.file-pages .ant-pagination-simple-pager input { width: 5em; }
+.file-pages .ant-btn:not(:disabled) { color: inherit; }
+.file-preview:has(.file-pages) { display: flex; flex-direction: column; min-height: 0; }
+.file-preview .source-content { min-height: 0; overflow: auto; }
+.file-preview .source-content pre { margin-block: .5em; line-height: 1.65; }
+.file-preview .source-content > pre { width: max-content; min-width: 100%; max-width: none; overflow: visible; }
+.file-preview .preview-actions { flex-wrap: wrap; row-gap: .3em; }
+.editor-file .file-loading { position: absolute; inset: 0; z-index: 6; background: #fff; min-height: 0; }
+.comparing-files .ant-modal-body { min-width: 0; overflow: hidden; }
+.comparing-files .diff-view { max-block-size: 74dvh; }
+.comparing-files .comparison-notice { color: #465f80; padding: 2em 1em; text-align: center; }

@@ -56,7 +56,9 @@ export function fileKind(name: string) {
   if (/\.docx$/i.test(name)) return 'word';
   if (/\.xlsx$/i.test(name)) return 'sheet';
   if (/\.pdf$/i.test(name)) return 'pdf';
-  if (/\.(?:[cm]?[jt]sx?|py|rs|c|cc|cpp|cxx|cs|h|hpp|go|rb|java|kt|php|swift|sh|bash|zsh|ps1|sql|css|scss|html?|xml|xsd|svg|jsonc?|toml|vue|ya?ml|diff|patch|txt|log|csv|tsv|md|markdown)$/i.test(name)) return 'code';
+  if (/^(?:Dockerfile|Makefile|README|LICENSE|CHANGELOG)$/i.test(name)
+      || /\.(?:log(?:\.\d+)?|jsonl|ndjson|ini|cfg|conf|properties|env(?:\.\w+)?|gitignore|gitattributes|editorconfig)$/i.test(name)) return 'code';
+  if (/\.(?:[cm]?[jt]sx?|py|rs|c|cc|cpp|cxx|cs|h|hpp|go|rb|java|kt|php|swift|sh|bash|zsh|ps1|sql|css|scss|html?|xml|xsd|svg|jsonc?|toml|vue|ya?ml|diff|patch|txt|csv|tsv|md|markdown)$/i.test(name)) return 'code';
   return 'other';
 }
 
