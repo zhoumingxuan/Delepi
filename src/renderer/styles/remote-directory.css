@@ -17,7 +17,18 @@
   background: #fff6e8; color: #834910; border-radius: 8px; }
 .root-problem > div { color: #66594d; margin: 5px 0 12px; user-select: text; }
 .root-problem .ant-btn + .ant-btn { margin-left: 6px; }
-.workspace .remote-panel header { display: flex; align-items: center; gap: 4px; padding: 10px 14px 0; }
+.workspace .remote-panel header {
+  display: flex; align-items: center; gap: 4px; padding: 10px 14px 0;
+}
+.remote-panel header[data-remote=true] { container: directory-header / inline-size; }
+@container directory-header (width < 15rem) {
+  .remote-address > span { display: none; }
+}
+@container directory-header (width < 13rem) {
+  .remote-panel header .remote-address { display: none; }
+  .remote-panel header > .anticon { margin-right: auto; }
+  .remote-panel header .directory-mode { padding-inline: 0; gap: .25em; }
+}
 .remote-panel .directory-mode { min-width: 0; max-width: 100%; margin-right: auto; }
 .directory-mode > .anticon:last-child { font-size: 10px; }
 .remote-panel header > .anticon { font-size: 18px; color: #2867c1; }
@@ -40,6 +51,12 @@
 .remote-row[hidden] { display: none; }
 .remote-row:not(:hover):not(:focus-within) .remote-name[data-ignored=true] { opacity: .56; }
 .root-actions { display: flex; align-items: center; }
+.remote-panel .root-actions, .remote-panel header > .ant-btn:not(.directory-mode) { flex: none; }
+.remote-panel .directory-mode > .remote-address { margin-left: 0; }
+.directory-tree :is(.remote-root,.remote-folder)[data-drop=true] {
+  background: var(--row-selected); color: var(--blue); outline: 1px dashed currentColor; outline-offset: -1px;
+}
+.directory-tree[tabindex]:focus-visible { outline: 1px solid var(--blue); outline-offset: -1px; }
 .remote-panel .root-actions .ant-btn { color: #40658e; font-size: 14px; }
 .tree-form { padding: 5px 0 5px 8px; }
 .directory-tree > .tree-form { margin: 0 10px; }

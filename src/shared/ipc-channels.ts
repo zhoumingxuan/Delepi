@@ -227,6 +227,7 @@ export const IPC_PROJECT_FILES = {
   MODIFY: 'project-files:modify',
   SAVE_AS: 'project-files:save-as',
   SELECT_UPLOAD: 'project-files:select-upload',
+  PASTE_FILES: 'project-files:paste-files',
   UPLOAD: 'project-files:upload',
   CANCEL_UPLOAD: 'project-files:cancel-upload',
   UPLOAD_PROGRESS: 'project-files:upload-progress',

@@ -95,7 +95,9 @@ export interface ProjectFiles {
   checkRoot: (target: VersionSource['target']) => Promise<FileError | null>;
   modify: (request: TreeRequest) => Promise<{ ok: true } | FileError>;
   saveAs: (file: VersionSource) => Promise<{ path: string } | FileError | null>;
-  selectUploadFiles(): Promise<UploadSource[] | FileError>;
+  pathsForUpload(files: File[]): string[];
+  selectUploadFiles(paths?: string[]): Promise<UploadSource[] | FileError>;
+  pasteFiles(): void;
   upload(request: ProjectUpload): Promise<UploadResult>;
   cancelUpload(id: string): Promise<void>;
   onUploadProgress(listener: (progress: UploadProgress) => void): () => void;
