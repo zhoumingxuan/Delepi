@@ -530,7 +530,7 @@ export function MemoryManagementTab(): ReactElement {
               <Tag bordered={false}>{record.type}</Tag>
             </Flex>
             <p>{summarizeContent(record.content)}</p>
-            {record.applicable_scenes && <div className="memory-scope" title={record.applicable_scenes}>适用于 {record.applicable_scenes}</div>}
+            {record.applicable_scenes && <div className="memory-scope" title={record.applicable_scenes}>{record.applicable_scenes}</div>}
             <Flex align="center" wrap gap={10}>
               <small>#{record.id}</small><small title={record.created_at}>{memoryDate(record.created_at)}</small>
               {!!related.length && <small>关联 {related.length} 条</small>}
