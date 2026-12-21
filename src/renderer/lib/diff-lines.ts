@@ -1,5 +1,72 @@
 const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
+// Git 会把非 ASCII 文件名写成一串 UTF-8 字节的八进制转义。只解码导航标题。
+function patchPath(value: string) {
+  const path = value.split('\t', 1)[0].trim();
+  if (!path.startsWith('"') || !path.endsWith('"')) return path;
+  return path.slice(1, -1).replace(/\\\\|\\"|(?:\\[0-3][0-7]{2})+/g, part => part.length === 2 ? part[1] :
+    new TextDecoder().decode(Uint8Array.from(part.slice(1).split('\\'), byte => parseInt(byte, 8))));
+}
+
+// 按原文偏移索引文件，保留前言、行尾和末尾换行。只在选中文件时切出它的补丁。
+export function patchFiles(patch: string) {
+  const files: { name: string; start: number; end: number }[] = [];
+  let cursor = patch.startsWith('\uFEFF') ? 1 : 0;
+  let old = 0, next = 0;
+  let pending: 'git' | 'index' | undefined;
+  function readLine() {
+    const start = cursor;
+    const lf = patch.indexOf('\n', start);
+    const end = lf < 0 ? patch.length : lf;
+    cursor = end + 1;
+    return patch.slice(start, patch[end - 1] === '\r' ? end - 1 : end);
+  }
+  function begin(start: number, name: string) {
+    if (files.length) files[files.length - 1].end = start;
+    files.push({ name, start: files.length ? start : 0, end: patch.length });
+  }
+  while (cursor < patch.length) {
+    const start = cursor;
+    const line = readLine();
+    // 正文恰好以 --- 和 +++ 相邻时仍属于当前块。无换行标记不占行数。
+    if (old > 0 || next > 0) {
+      if (line[0] === '\\') continue;
+      if (line[0] === '+' || line[0] === '-' || line[0] === ' ') {
+        if (line[0] !== '+') old--;
+        if (line[0] !== '-') next--;
+        continue;
+      }
+      old = next = 0;
+    }
+    const hunk = line.startsWith('@@') && header.exec(line);
+    if (hunk) {
+      old = Number(hunk[2] ?? 1);
+      next = Number(hunk[4] ?? 1);
+      pending = undefined;
+    } else if (line.startsWith('Index: ')) {
+      begin(start, patchPath(line.slice(7)));
+      pending = 'index';
+    } else if (line.startsWith('diff --git ')) {
+      // IDE 导出的补丁可能在同一段同时带有 Index: 和 diff --git。
+      const name = patchPath(line.slice(11).replace(/^.*? (?="?b\/)/, '')).replace(/^b\//, '');
+      if (pending !== 'index' || files.at(-1)?.name !== name) begin(start, name);
+      pending = 'git';
+    } else if (line.startsWith('--- ') && patch.startsWith('+++ ', cursor)) {
+      const from = patchPath(line.slice(4)), to = patchPath(readLine().slice(4));
+      const name = to === '/dev/null' ? from.replace(/^a\//, '') :
+        (from.startsWith('a/') || from === '/dev/null' ? to.replace(/^b\//, '') : to);
+      if (pending) files[files.length - 1].name = name;
+      else begin(start, name);
+      pending = undefined;
+    } else if (pending && /^(?:rename|copy) to /.test(line)) {
+      files[files.length - 1].name = patchPath(line.slice(line.indexOf(' to ') + 4));
+    } else if (pending && /^(?:Binary files |GIT binary patch|Cannot display: )/.test(line)) {
+      pending = undefined;
+    }
+  }
+  return files.length > 1 ? files : [];
+}
+
 // 只索引补丁已有的行。行号 0 表示该侧留空，文本仍引用原行，避免为大文件逐行创建视图对象。
 export function diffLines(patch: string, full: boolean, split: boolean, compact = false) {
   const lines = patch.split(/\r?\n/);

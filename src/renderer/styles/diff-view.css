@@ -28,22 +28,47 @@
 }
 .project-versions .diff-view { block-size: 100%; max-block-size: none; }
 .project-versions .version-comparison > [role=status] { overflow-wrap: anywhere; max-height: 100%; overflow: auto; }
-.git-diff-stack { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
-.git-diff-stack:focus-visible { outline: 2px solid #649cff; outline-offset: -2px; }
-.git-diff-file { box-sizing: border-box; border: 1px solid #e0e6ee; border-radius: .55rem; overflow: clip; }
-.git-diff-file + .git-diff-file { margin-block-start: 1em; }
-.git-diff-title {
-  display: flex; align-items: center; gap: .55em; padding: .58em .85em;
-  position: sticky; top: 0; z-index: 2; background: #f1f5fb; color: #23344e;
-  border-block-end: 1px solid #e0e6ee; font-weight: 600;
+.git-diff .ant-drawer-title { min-inline-size: 0; }
+.git-diff .ant-drawer-header { padding-block: .85em; }
+.git-diff .ant-drawer-body { padding: .8em 1em 1em; }
+.git-diff-file { flex: 1; min-block-size: 0; min-inline-size: 0; }
+.git-diff-notice {
+  display: flex; justify-content: center; gap: .75em; padding: 2em 1em; color: #52657d; overflow-wrap: anywhere;
 }
-.git-diff-title span[title] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
-.git-diff-title small { color: #52657d; font-weight: 400; }
-.git-diff-notice { color: #52657d; padding: 1em; min-height: 4em; }
-.diff-view[data-flow=true] { block-size: auto; border: 0; border-radius: 0; overflow: clip; }
-.diff-view[data-flow=true] .diff-scroll { flex: none; block-size: var(--diff-height); overflow: visible; }
-.diff-view[data-flow=true] .diff-window { block-size: min(100%, var(--diff-viewport)); }
-.diff-view[data-flow=true] .diff-rest { display: none; }
+.diff-file-nav, .diff-file-step, .diff-path {
+  display: flex; align-items: center; gap: .55em; min-inline-size: 0;
+}
+.diff-file-nav { flex: none; font-size: .875rem; font-weight: 400; color: #243650; }
+.diff-view > .diff-file-nav {
+  padding: .5em .8em; background: #f7f9fc; border-block-end: 1px solid var(--diff-border);
+}
+.diff-file-nav .ant-select, .diff-file-nav > .diff-path {
+  flex: 1; min-inline-size: 0; max-inline-size: 26em; margin-inline-end: auto;
+}
+.diff-file-nav .ant-select { background: #f0f4fa; }
+.diff-file-nav .ant-select:hover, .diff-file-nav .ant-select-open { background: #e6eef9; }
+.diff-file-nav .ant-select-focused { box-shadow: 0 0 0 1px var(--blue, #166ade); }
+.diff-path { white-space: nowrap; overflow: hidden; }
+.diff-path > span, .diff-path small { overflow: hidden; text-overflow: ellipsis; }
+.diff-path > span { flex: 0 0 auto; max-inline-size: 100%; font-weight: 600; }
+.diff-path small, .git-diff-scope, .diff-file-step { font-size: .9em; color: #52657d; }
+.diff-file-step { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; gap: .3em; }
+.git-diff-scope, .diff-file-nav .ant-segmented { flex: none; white-space: nowrap; }
+.git-diff .ant-drawer-header-title { container-type: inline-size; }
+@container (width >= 31rem) {
+  .diff-file-step > span::before { content: '文件 '; }
+  .git-diff .diff-nav > span::before, .diff-view:has(.diff-file-nav) .diff-nav > span::before { content: '更改 '; }
+}
+@container (width < 31rem) {
+  .diff-file-nav { gap: .2em; }
+  .diff-file-nav > .anticon, .diff-file-nav .git-diff-scope { display: none; }
+  .diff-file-step { gap: 0; }
+}
+@container (width < 24rem) {
+  .diff-file-nav:has(.ant-segmented) { flex-wrap: wrap; }
+  .diff-file-nav:has(.ant-segmented) .ant-select { flex-basis: 100%; }
+  .diff-file-nav .ant-segmented { margin-inline-end: auto; }
+}
 .diff-toolbar, .diff-nav, .diff-counts, .diff-labels {
   display: flex;
   align-items: center;

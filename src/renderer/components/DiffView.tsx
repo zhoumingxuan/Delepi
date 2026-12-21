@@ -1,8 +1,9 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Button } from 'antd';
 import { ArrowDownOutlined, ArrowUpOutlined, CopyOutlined } from '@ant-design/icons';
 import { copyText } from '../lib/workspace-files';
-import { diffLines } from '../lib/diff-lines';
+import { diffLines, patchFiles } from '../lib/diff-lines';
+import { DiffFileNav } from './DiffFileNav';
 import '../styles/diff-view.css';
 
 type Props = {
@@ -10,8 +11,6 @@ type Props = {
   full?: boolean;
   leftLabel?: string;
   rightLabel?: string;
-  scrollRoot?: HTMLElement;
-  compactRef?: RefObject<boolean>;
 };
 
 // Chromium 有单个滚动区域的高度上限。空行很多时，按比例映射滚动位置，仍可到达末行。
@@ -29,7 +28,22 @@ function changeAt(changes: number[], row: number) {
   return Math.max(0, low - 1);
 }
 
-export const DiffView = memo(function DiffView({ patch, full = false, leftLabel = '原版本', rightLabel = '当前版本', scrollRoot, compactRef }: Props) {
+export const DiffView = memo(function DiffView(props: Props) {
+  // Git 已按单文件读取。独立补丁保留原文，只为当前文件构造行索引。
+  const { patch, full } = props;
+  const files = useMemo(() => full ? [] : patchFiles(patch), [patch, full]);
+  const paths = useMemo(() => files.map(file => file.name), [files]);
+  const [selected, select] = useState(0);
+  if (!files.length) return <DiffContent {...props} />;
+  const index = Math.min(selected, files.length - 1);
+  const file = files[index];
+  return <DiffContent key={index} patch={patch.slice(file.start, file.end)} original={patch}
+    navigation={<DiffFileNav paths={paths} index={index} select={select} />} />;
+});
+
+function DiffContent({ patch, full = false, leftLabel = '原版本', rightLabel = '当前版本', original, navigation }: Props & {
+  original?: string; navigation?: ReactNode;
+}) {
   const scroller = useRef<HTMLDivElement>(null);
   const leftPane = useRef<HTMLDivElement>(null);
   const rightPane = useRef<HTMLDivElement>(null);
@@ -38,7 +52,7 @@ export const DiffView = memo(function DiffView({ patch, full = false, leftLabel 
   const [size, setSize] = useState({ height: 0, line: 22, narrow: false, gutter: 0 });
   const [top, setTop] = useState(0);
   const [current, setCurrent] = useState(0);
-  const [compact, setCompact] = useState(() => compactRef?.current ?? true);
+  const [compact, setCompact] = useState(true);
   const requested = useRef<number | undefined>(undefined);
   const split = full && !size.narrow;
   const model = useMemo(() => diffLines(patch, full, split, compact), [patch, full, split, compact]);
@@ -57,7 +71,7 @@ export const DiffView = memo(function DiffView({ patch, full = false, leftLabel 
       const css = getComputedStyle(node);
       const line = parseFloat(css.lineHeight);
       const narrow = node.clientWidth < 42 * parseFloat(css.fontSize);
-      const height = (scrollRoot ?? node).clientHeight;
+      const height = node.clientHeight;
       const gutter = Math.max(node.offsetWidth - node.clientWidth, ...panes.map(pane => pane.offsetHeight - pane.clientHeight));
       setSize(old => old.height === height && old.narrow === narrow && old.line === line && old.gutter === gutter
         ? old : { height, narrow, line, gutter });
@@ -65,27 +79,23 @@ export const DiffView = memo(function DiffView({ patch, full = false, leftLabel 
     const panes = [...node.querySelectorAll<HTMLElement>('.diff-pane')];
     measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(scrollRoot ?? node);
+    observer.observe(node);
     for (const pane of panes) observer.observe(pane);
     return () => observer.disconnect();
-  }, [split, scrollRoot]);
+  }, [split]);
 
   function moveTo(index: number) {
     const node = scroller.current!;
     setCurrent(index);
-    const root = scrollRoot ?? node;
-    const offset = scrollRoot ? node.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop : 0;
-    root.scrollTop = offset + position(index);
-    requested.current = root.scrollTop;
+    node.scrollTop = position(index);
+    requested.current = node.scrollTop;
   }
 
   useLayoutEffect(() => {
     if (!size.height) return;
-    const node = scroller.current!;
-    const root = scrollRoot ?? node;
+    const root = scroller.current!;
     const update = () => {
-      const offset = scrollRoot ? root.getBoundingClientRect().top - node.getBoundingClientRect().top : root.scrollTop;
-      const y = Math.max(0, Math.min(offset, height - size.height));
+      const y = Math.max(0, Math.min(root.scrollTop, height - size.height));
       setTop(y * scale);
       if (!changes.length || requested.current === root.scrollTop) return;
       requested.current = undefined;
@@ -96,20 +106,17 @@ export const DiffView = memo(function DiffView({ patch, full = false, leftLabel 
     update();
     root.addEventListener('scroll', update, { passive: true });
     return () => root.removeEventListener('scroll', update);
-  }, [model, scrollRoot, size, height, scale]);
+  }, [model, size, height, scale]);
 
   useLayoutEffect(() => {
     if (!size.height) return;
     const changed = previous.current !== patch;
     previous.current = patch;
-    // 列表由外层统一定位。首次加载或轮询单个文件时不能抢走整个列表的滚动位置。
-    if (!scrollRoot) {
-      if (changed || (compact && !current)) {
-        scroller.current!.scrollTop = 0;
-        setCurrent(0);
-        setTop(0);
-      } else moveTo(current);
-    }
+    if (changed || (compact && !current)) {
+      scroller.current!.scrollTop = 0;
+      setCurrent(0);
+      setTop(0);
+    } else moveTo(current);
     if (leftPane.current) leftPane.current.scrollLeft = 0;
     if (rightPane.current) rightPane.current.scrollLeft = 0;
   }, [model, !!size.height, size.line]);
@@ -156,18 +163,16 @@ export const DiffView = memo(function DiffView({ patch, full = false, leftLabel 
     </div>;
   }
 
-  return <section className="diff-view" data-full={full} data-split={split} data-flow={!!scrollRoot} aria-label="文件差异"
+  const copyLabel = original ? '复制完整补丁' : '复制补丁';
+  return <section className="diff-view" data-full={full} data-split={split} aria-label="文件差异"
     style={{ '--diff-digits': Math.max(2, model.digits) + 'ch', '--diff-height': height + 'px',
-      '--diff-gutter': size.gutter + 'px', '--diff-viewport': size.height + 'px' } as CSSProperties}>
+      '--diff-gutter': size.gutter + 'px' } as CSSProperties}>
+    {navigation}
     <div className="diff-toolbar">
-      {!scrollRoot && <strong>{full ? '文件对比' : '代码差异'}</strong>}
-      {model.fileCount > 1 && <span>{model.fileCount} 个文件</span>}
+      {!navigation && <strong>{full ? '文件对比' : '代码差异'}</strong>}
       <span className="diff-counts"><b title="新增行数">+{additions}</b><b title="删除行数">−{removals}</b></span>
-      {model.foldable && <Button size="small" type="text" onClick={() => {
-        if (compactRef) compactRef.current = !compact;
-        setCompact(!compact);
-      }}>
-        {compact ? (full ? '显示全文' : '完整补丁') : '只看差异'}
+      {model.foldable && <Button size="small" type="text" onClick={() => setCompact(!compact)}>
+        {compact ? (full ? '显示全文' : navigation ? '显示原始差异' : '完整补丁') : '只看差异'}
       </Button>}
       {!!changes.length && <div className="diff-nav">
         <span aria-live="polite" aria-label={'第 ' + (current + 1) + ' 处，共 ' + changes.length + ' 处更改'}>
@@ -176,15 +181,15 @@ export const DiffView = memo(function DiffView({ patch, full = false, leftLabel 
         <Button size="small" type="text" title="上一处更改" aria-label="上一处更改" icon={<ArrowUpOutlined />} onClick={() => jump(-1)} />
         <Button size="small" type="text" title="下一处更改" aria-label="下一处更改" icon={<ArrowDownOutlined />} onClick={() => jump(1)} />
       </div>}
-      <Button size="small" type="text" title="复制补丁" aria-label="复制补丁" icon={<CopyOutlined />}
-        onClick={() => copyText(patch)}><span className="diff-copy">复制补丁</span></Button>
+      <Button size="small" type="text" title={copyLabel} aria-label={copyLabel} icon={<CopyOutlined />}
+        onClick={() => copyText(original ?? patch)}><span className="diff-copy">{copyLabel}</span></Button>
     </div>
     {full && <div className="diff-labels">
       <span title={leftLabel}>{leftLabel}</span><span title={rightLabel}>{rightLabel}</span>
     </div>}
-    <div className="diff-scroll" ref={scroller} tabIndex={scrollRoot ? undefined : 0} aria-label="文件差异内容">
+    <div className="diff-scroll" ref={scroller} tabIndex={0} aria-label="文件差异内容">
       <div className="diff-window">{split ? [pane('left'), pane('right')] : pane('both')}</div>
       <div className="diff-rest" />
     </div>
   </section>;
-});
+}
