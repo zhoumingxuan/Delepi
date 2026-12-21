@@ -126,9 +126,6 @@ const AUTHORITATIVE_BRIEF_TASK_TEMP_PREFIX = 'task_temp_';
 const AUTHORITATIVE_BRIEF_REPORT_MD_FILENAME = 'report.md';
 const AUTHORITATIVE_BRIEF_REPORT_ID_FILENAME = 'report.id';
 
-/** 读取工具统一附加的 message 文案 */
-const AUTHORITATIVE_BRIEF_READ_MESSAGE = 'report.md若核验存在问题可直接在文件上修改';
-
 /** 同一任务会话（同一最终输出目录）内 task_temp 目录复用登记：finalOutputDir → task_temp 目录绝对路径 */
 const authoritativeBriefTaskTempDirByFinalOutputDir = new Map<string, string>();
 
@@ -312,12 +309,7 @@ export async function authoritativeBriefWrite(
   });
 }
 
-/**
- * authoritative_brief_read：读取 task_temp_{时间戳到秒} 目录下全部 JSON（按文件名升序）组装 Markdown 章节，
- * 追加写入最终输出目录的 report.md（不存在则新建），生成 GUID 写入 report.id（不存在则新建）；
- * 以两个字段输出（组装后的 Markdown 内容、GUID），并附加 report.md 绝对路径与 message，不做截断等任何其他处理；
- * 完成后删除 task_temp 目录。重复调用（report.md 与 report.id 已存在）时直接读取这两个文件返回，不做其他事。
- */
+/** 首次读取时按写入顺序组装简报并生成 report.id，复读时沿用该 ID。 */
 export async function authoritativeBriefRead(
   _input: unknown,
   context: ToolRuntimeContext,
@@ -335,20 +327,21 @@ export async function authoritativeBriefRead(
   const reportMdPath = path.resolve(finalOutputDir, AUTHORITATIVE_BRIEF_REPORT_MD_FILENAME);
   const reportIdPath = path.resolve(finalOutputDir, AUTHORITATIVE_BRIEF_REPORT_ID_FILENAME);
 
-  // 重复调用：report.md 与 report.id 均已存在 → 直接读取这两个文件输出，不做其他事
-  if ((await pathExists(reportMdPath)) && (await pathExists(reportIdPath))) {
-    const markdownContent = await readFile(reportMdPath, 'utf8');
-    const guid = await readFile(reportIdPath, 'utf8');
+  function readResult(markdownContent: string, reportId: string): ToolResult {
     return buildToolResult({
       success: true,
       code: 'AUTHORITATIVE_BRIEF_READ_SUCCESS',
-      message: AUTHORITATIVE_BRIEF_READ_MESSAGE,
+      message: '如需修正【权威简报】，请直接修改 report.md 后重新读取。',
       data: {
         markdown_content: markdownContent,
-        guid,
+        current_report_id: reportId,
         report_md_path: reportMdPath,
       },
     });
+  }
+
+  if ((await pathExists(reportMdPath)) && (await pathExists(reportIdPath))) {
+    return readResult(await readFile(reportMdPath, 'utf8'), await readFile(reportIdPath, 'utf8'));
   }
 
   const taskTempDir = await resolveAuthoritativeBriefTaskTempDir(finalOutputDir);
@@ -375,22 +368,13 @@ export async function authoritativeBriefRead(
 
   await appendFile(reportMdPath, markdownContent, 'utf8');
 
-  const guid = randomUUID();
-  await writeFile(reportIdPath, guid, 'utf8');
+  const reportId = randomUUID();
+  await writeFile(reportIdPath, reportId, 'utf8');
 
   await rm(taskTempDir, { recursive: true, force: true });
   authoritativeBriefTaskTempDirByFinalOutputDir.delete(finalOutputDir);
 
-  return buildToolResult({
-    success: true,
-    code: 'AUTHORITATIVE_BRIEF_READ_SUCCESS',
-    message: AUTHORITATIVE_BRIEF_READ_MESSAGE,
-    data: {
-      markdown_content: markdownContent,
-      guid,
-      report_md_path: reportMdPath,
-    },
-  });
+  return readResult(markdownContent, reportId);
 }
 
 export { formatParamCurrentValue, AUTHORITATIVE_BRIEF_REPORT_ID_FILENAME };

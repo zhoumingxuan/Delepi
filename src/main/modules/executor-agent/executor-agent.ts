@@ -1305,7 +1305,7 @@ export async function runDelegatedTask(
  * ============================================================ */
 
 /** 兜底系统核验提示文案：最终输出协议 JSON 中的 report_id 与最终输出目录 report.id 文件内容中的 ID 不一致时发送 */
-const FINAL_OUTPUT_REPORT_ID_MISMATCH_SYSTEM_VERIFICATION_MESSAGE = 'ID 不一致，需检查并修复问题之后，重新执行最终输出';
+const FINAL_OUTPUT_REPORT_ID_MISMATCH_SYSTEM_VERIFICATION_MESSAGE = 'report_id 不一致，需检查并修复问题之后，请重新读取后将 data.current_report_id 原样填入 report_id，再提交【最终输出】。';
 
 /**
  * 最终输出 report_id 一致性兜底校验：

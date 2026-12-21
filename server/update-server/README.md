@@ -15,6 +15,21 @@ python release.py --activate 1.0.3 --platform mac --arch arm64
 
 新版 macOS 和 Linux 客户端会在 `/check`、`/download` 传入 `arch`。匹配到已激活的发行版时，`package` 描述完整文件。当前版本适用差分时响应另含 `delta`，客户端通过 `artifactId` 获取对应内容。旧客户端和未迁移的目标仍沿用下文的 `publish.py` 清单。
 
+### Windows 客户端版本分流（/check）
+
+Windows（`win10`）已激活 `releases/current.json` 时，`/check` 按客户端上报的 `version` 分流：
+
+| 客户端 version | 下发内容 |
+| --- | --- |
+| `< 1.0.2`（含无法解析的遗留写法） | 全量安装包 `Delepi-Setup-<latest>.exe` |
+| `>= 1.0.2` 且 `buildId` 命中该版本 `update.sources` | 升级包 `Delepi-Update-<latest>.exe` |
+| `>= 1.0.2` 但缺 `buildId`、`buildId` 不在 `sources` 或升级包对象缺失 | 回退全量安装包 `Delepi-Setup-<latest>.exe` |
+
+- 版本比较与客户端 `update-version.ts` 同口径（1~4 段数字 + 预发布/构建后缀）：`1.0.2-beta` 小于 `1.0.2`，按 `< 1.0.2` 处理；`version` 缺失或字符集非法仍是 404。
+- 只有请求带 `buildId`（1.0.2 及之后客户端会带）时，响应 `package` 才含 `signature` 字段；旧客户端（<= 1.0.1）无 `buildId`、不验签，收到不含 `signature` 的三字段 `package`。
+- `signature` 覆盖的原文为 `channel/version/fileName/size/sha256`（与 `scripts/package-windows.cjs` 的签名 msg 一致），客户端用安装内 `delepi-build.json` 的 `publicKey` 验证。
+- `/download` 不变：带 `artifactId` 按摘要取对象；不带 `artifactId`（旧客户端）固定返回 `setup`。
+
 ## 兼容原有清单的发布流程
 
 基于 Python + FastAPI 的只读更新服务，**只提供两个业务接口**：

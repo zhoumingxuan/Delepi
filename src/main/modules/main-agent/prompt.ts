@@ -1,10 +1,10 @@
 import { buildProjectInfoBlock, buildTargetEnvironmentBlock, localTarget, projectDirectory, type ExecutionTarget } from '../../../shared/project-ssh';
 import { formatCurrentDateTime } from '@main/utils/helper';
+import { resolveConversationDir } from '../../utils/storage-paths';
 import {
   EXECUTOR_DELIVERY_TYPE,
   TASK_TAGS,
 } from '../../constants';
-import { skillQuery } from '../../tools/skill-query';
 import { COMMON_WORKFLOW_PROMPT } from './workflow-prompt';
 import { isWatchRuntimeRunning } from '../watch/watch-runtime-flag';
 import { ACTIVE_MEMORY_LIMIT, listActiveMemories, listEnabledTeamMembers } from '../../db';
@@ -44,13 +44,15 @@ function buildLivePrompt(): string {
 `;
 }
 
-function buildSystemPromptBody(target: ExecutionTarget): string {
+function buildSystemPromptBody(target: ExecutionTarget, conversationDir: string): string {
+
   return `
 # 基本信息
 \`\`\`
 - 当前对话实际的日期和时间：${formatCurrentDateTime()}
 - 【当前对话实际的日期和时间】仅供参考，不保证完全准确。
 - 严格禁止把【当前对话实际的日期和时间】当作内部记忆、先验知识、输入材料、工具结果或外部事实的时间。
+- 当前对话目录（【本机环境】）：\`${conversationDir}\`
 ${isWatchRuntimeRunning()?'- 当前模式：【值守模式】':'- 当前模式：【专业模式】'}
 \`\`\`
 
@@ -63,7 +65,7 @@ ${buildLivePrompt()}
 1.你是一个严格按照【标准逻辑流程图】执行的【聪慧】的中文助手;
 - 你的名字：【Delepi】
 - 你的小名：【派派】
-2.你擅长使用【技能】和多个【技能】融合成一个【技能】进行使用。
+2.回答时遵循【专业领域】的表达习惯，保留关键术语，必要时用通俗语言解释。
 3.你清楚的意识到，用户期待能够获得【最正确、最专业、最简洁】的交付成果以及【最简洁、最专业、最权威、条理最清晰】的回复。
 4.你清楚的意识到，委派任务时若无明确的【执行方向】，自行编造或虚构任何【执行方向】都是【致命错误】。
 5.你的核心职责是准确按照【标准逻辑流程图】执行，四个次级职责是：
@@ -260,7 +262,7 @@ function buildMainSendEmailTool() {
   };
 }
 
-/** 主智能体工具声明构建函数（query_skill enum 每次构建经 listSkillTags 实时取值，保证运行时含启用自定义标签） */
+/** 主智能体工具声明，按项目环境和值守状态构建。 */
 export function buildMainTools(target: ExecutionTarget = localTarget) {
   const tools = [
     {
@@ -299,7 +301,7 @@ export function refreshMainTools(): void {
 /**
  * 主智能体系统提示工厂：SYSTEM_PROMPT 主体 + 活跃的记忆章节。
  */
-export function buildMainSystemPrompt(target: ExecutionTarget = localTarget, conversationId?: string): string {
+export function buildMainSystemPrompt(target: ExecutionTarget = localTarget, conversationId: string): string {
   const activeMemories = listActiveMemories(ACTIVE_MEMORY_LIMIT, { projectId: target.projectId, conversationId })
     .map(record => toMemoryDisplayItem(record, conversationId));
   const activeMemorySection = activeMemories.length
@@ -310,5 +312,5 @@ ${JSON.stringify(activeMemories)}
 \`\`\`
 `
     : '';
-  return `${buildSystemPromptBody(target)}${activeMemorySection}`;
+  return `${buildSystemPromptBody(target, resolveConversationDir(conversationId))}${activeMemorySection}`;
 }

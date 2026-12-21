@@ -110,6 +110,10 @@ def check_update(request: Request) -> Response:
 
     处理顺序严格为：路由匹配（框架层）→ 方法判定 → 授权码判定 → 参数校验 → 磁盘 IO。
     鉴权失败时立即返回 404，不会读取清单文件，也不会对包目录做 stat/open。
+
+    已激活 release.json v2 的 win10 按客户端 version 阈值分流：<1.0.2 只发全量安装包；
+    >=1.0.2 且 buildId 命中 update.sources 时发升级包，升级包不可用回退全量安装包；
+    package.signature 只在请求带 buildId 时返回。未激活的目标沿用下方 v1 清单流程。
     """
     # 1. 方法判定：只接受 GET（Starlette 会自动把 HEAD 也映射到 GET 路由，这里一并拒绝）
     if request.method != "GET":
@@ -132,14 +136,20 @@ def check_update(request: Request) -> Response:
     release = releases.current(SETTINGS, platform, arch) if arch else None
     if release:
         build_id = request.query_params.get("buildId") if platform == "win10" else None
-        package = releases.select(release, build_id)
-        if not releases.resolve(SETTINGS, release, package["sha256"]):
+        chosen = None
+        for candidate in releases.candidates(release, version, build_id):
+            resolved = releases.resolve(SETTINGS, release, candidate["sha256"])
+            if resolved:
+                chosen = resolved[0]
+                break
+        if chosen is None:
             return not_found()
+        # 只有带 buildId 的客户端（>= 1.0.2）才返回 signature；旧客户端不验签，保持三字段 package。
         fields = ("fileName", "size", "sha256", "signature") if build_id else ("fileName", "size", "sha256")
         payload = {
             "schemaVersion": 1, "latestVersion": release["version"],
             "updateNotes": release["notes"], "hasPackage": True,
-            "package": {k: package[k] for k in fields},
+            "package": {k: chosen[k] for k in fields},
         }
         delta = release.get("update")
         if (platform != "win10" and delta and version == delta["baseVersion"]

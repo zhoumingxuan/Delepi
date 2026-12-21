@@ -194,6 +194,35 @@ def check_config_platform_dirs(checker: Checker) -> None:
     )
 
 
+def check_version_split_rules(checker: Checker) -> None:
+    """校验 /check 的版本分流阈值（与客户端 4 段 + 预发布版本口径一致）。"""
+    import release
+
+    cases = (
+        ("0.9.5", False), ("1.0.1", False), ("1.0.2-beta", False), ("1.0.2", True),
+        ("1.0.3", True), ("1.0.10", True), ("2.0.0", True), ("v1.0.2", True),
+        ("1.0.2+build.7", True), ("1.0.2.1", True), ("abc", False), ("", False),
+    )
+    checker.check(
+        all(release.allows_update_package(value) is expected for value, expected in cases),
+        "版本阈值：<1.0.2（含 1.0.2-beta 与不可解析值）走全量包，>=1.0.2 才允许升级包",
+    )
+    parsed = release.parse_client_version("1.0.2")
+    checker.check(
+        parsed is not None and parsed[0] == (1, 0, 2, 0) and parsed[1] == (),
+        "parse_client_version 返回补齐 4 段数字与预发布段",
+    )
+    checker.check(
+        release.parse_client_version("1.0.2-beta") == ((1, 0, 2, 0), ("beta",)),
+        "预发布段被保留（1.0.2-beta 视为小于 1.0.2）",
+    )
+    checker.check(
+        release.parse_client_version("1.0.2.1")[0] == (1, 0, 2, 1)
+        and release.parse_client_version("bad-version") is None,
+        "支持 4 段版本数字，无法解析返 None",
+    )
+
+
 def check_platform_dir_resolution(checker: Checker, app_module: Any) -> None:
     """校验「缺省回退」与「按平台覆盖」的最终目录计算。"""
     import manifest
@@ -496,6 +525,7 @@ def run_pure_checks(checker: Checker, reason: str) -> int:
         check_manifest_resolution(checker, fixture)
         check_path_safety(checker, fixture, temp_root)
         check_config_platform_dirs(checker)
+        check_version_split_rules(checker)
         checker.check(
             tuple(manifest.PLATFORMS) == tuple(update_config.SUPPORTED_PLATFORMS),
             f"manifest.PLATFORMS 与 update_config.SUPPORTED_PLATFORMS 完全一致（{manifest.PLATFORMS}）",
@@ -531,9 +561,10 @@ def run_local_checks() -> int:
     check_routes_and_middleware(checker, app_module)
 
     print("")
-    print("[2/6] platformPackageDirs 解析语义")
+    print("[2/6] platformPackageDirs 解析语义与 /check 版本分流阈值")
     check_config_platform_dirs(checker)
     check_platform_dir_resolution(checker, app_module)
+    check_version_split_rules(checker)
 
     temp_root = Path(tempfile.mkdtemp(prefix="delepi-selfcheck-"))
     original_settings = app_module.SETTINGS

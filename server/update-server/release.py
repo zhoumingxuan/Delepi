@@ -16,6 +16,12 @@ VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 SHA = re.compile(r"[0-9a-f]{64}")
 CHANNELS = ("internet", "intranet")
 
+# /check 的版本分流阈值：客户端上报的 version 低于该值时只下发全量安装包；
+# 达到或超过时优先下发升级包（Delepi-Update-<latest>.exe），升级包不适用再回退全量包。
+UPDATE_PACKAGE_MIN_VERSION = (1, 0, 2)
+# 与客户端 update-version.ts 的 parseUpdateVersion 同语法：1~4 段数字 + 可选预发布/构建后缀。
+_CLIENT_VERSION = re.compile(r"^[vV]?(\d+(?:\.\d+){0,3})(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$")
+
 
 TARGETS = {"win10": ("x64",), "mac": ("x64", "arm64"), "linux": ("x64",)}
 
@@ -97,11 +103,57 @@ def current(settings, platform="win10", arch="x64"):
     return info
 
 
-def select(record, build_id):
+def parse_client_version(text):
+    """解析客户端上报的 version，返回 (4 段数字元组, 预发布段元组)；无法解析返回 None。
+
+    语法与客户端 update-version.ts 的 parseUpdateVersion 一致：1~4 段数字、可选前导 v、
+    可选 -预发布 与 +构建后缀。只用于 /check 的阈值判定，不改变 release.json 的严格版本校验。
+    """
+    if not isinstance(text, str):
+        return None
+    matched = _CLIENT_VERSION.fullmatch(text.strip())
+    if matched is None:
+        return None
+    numbers = tuple(int(part) for part in matched.group(1).split("."))
+    numbers += (0,) * (4 - len(numbers))
+    prerelease = tuple(part for part in (matched.group(2) or "").split(".") if part)
+    return numbers, prerelease
+
+
+def allows_update_package(version):
+    """客户端 version >= 1.0.2 返回 True；不可解析或低于阈值返回 False（按旧客户端只发全量包）。
+
+    数字位与阈值相同（1.0.2）时按语义化版本比较：正式版 1.0.2 命中阈值，1.0.2-beta 等预发布版小于 1.0.2。
+    """
+    parsed = parse_client_version(version)
+    if parsed is None:
+        return False
+    numbers, prerelease = parsed
+    threshold = UPDATE_PACKAGE_MIN_VERSION + (0,)
+    if numbers != threshold:
+        return numbers > threshold
+    return not prerelease
+
+
+def select(record, version, build_id):
+    """按客户端 version 阈值选包。
+
+    - version < 1.0.2（含无法解析的遗留写法）：只下发全量安装包 Delepi-Setup-<v>.exe；
+    - version >= 1.0.2 且 buildId 命中 update.sources：升级包 Delepi-Update-<v>.exe；
+    - 版本达到阈值但缺 buildId、buildId 不在 sources 或没有 update：回退全量安装包。
+    """
     patch = record.get("update")
-    if record["platform"] == "win10" and patch and build_id and build_id in patch["sources"]:
+    if (record["platform"] == "win10" and patch and allows_update_package(version)
+            and build_id and build_id in patch["sources"]):
         return patch
     return record["setup"]
+
+
+def candidates(record, version, build_id):
+    """按优先级返回本次 /check 的候选包；升级包不可用时由调用方继续尝试下一项（全量安装包）。"""
+    preferred = select(record, version, build_id)
+    setup = record["setup"]
+    return [preferred] if preferred is setup else [preferred, setup]
 
 
 def resolve(settings, record, artifact_id):

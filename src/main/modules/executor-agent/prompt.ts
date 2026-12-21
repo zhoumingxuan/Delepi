@@ -165,13 +165,9 @@ function buildAuthoritativeBriefWriteDescription(): string {
 function buildAuthoritativeBriefReadDescription(): string {
     return `
     「权威简报」读取工具
-    - **使用时机**：当任务完成时，权威简报全部写完，进入一次性核验环节——核验会用上本工具。
-    - **使用方法**：无需任何入参，直接调用本工具；本工具读取 task_temp 目录下的全部章节 JSON（按文件名升序）组装为 Markdown 章节，追加写入 report.md、生成 GUID 写入 report.id，并返回组装后的 Markdown 内容、GUID 与 report.md 绝对路径——核验会用上这些返回结果。
-    - **返回说明**：逐。
-    - 读取 task_temp 目录下的全部章节 JSON（按文件名升序）组装为 Markdown 章节，追加写入 report.md（此文件若无则新建）。
-    - 生成一个 GUID 写入 report.id（此文件若无则新建）。
-    - 以两个字段输出：组装后的 Markdown 内容、GUID；附加 report.md 实际所在的绝对路径，并附加 message：report.md若核验存在问题可直接在文件上修改。
-    - 完成后删除 task_temp 目录；若重复调用（report.md 与 report.id 已存在），直接读取这两个文件返回，不做其他事。
+    - 调用本工具可读取【权威简报】全部内容进行核验。
+    - 读取【权威简报】之后，必须核对 data.markdown_content。
+    - 若需修正，直接依据 data.report_md_path 指向的文件，用Python工具直接修正。
     `;
 }
 

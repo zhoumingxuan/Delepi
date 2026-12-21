@@ -20,7 +20,8 @@ function parse(input: unknown) {
     if (!match) throw new ProjectFileError('请检查 Git 命令的引号');
     parts.push(match[1] ?? match[2] ?? match[3]);
   }
-  if (parts.shift() !== 'git' || !parts.length) throw new ProjectFileError('命令须以 git 开头');
+  if (parts[0] === 'git') parts.shift();
+  if (!parts.length) throw new ProjectFileError('请输入一条 Git 命令');
   const op = parts.shift()!;
   const sep = parts.indexOf('--');
   const args = sep < 0 ? parts : parts.slice(0, sep);

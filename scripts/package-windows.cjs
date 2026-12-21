@@ -58,6 +58,14 @@ function signMetadata(message) {
     cwd:root,windowsHide:true,encoding:'utf8',env:{...process.env,DELEPI_METADATA:message},
   }).trim();
 }
+function signatureMessage(channel, version, item) {
+  // 与客户端 update-http.ts 的验签原文逐字一致：channel/latestVersion/fileName/size/sha256
+  return [channel, version, item.fileName, item.size, item.sha256].join('/');
+}
+function updateSources(plans) {
+  // legacy 起点只用于 1.0.1 手动迁移，不参与 /check 的 buildId 命中
+  return plans.filter(p => p.id !== 'legacy').map(p => p.id);
+}
 function removeScratch(dir) {
   if(path.dirname(dir)!==archive || !/^\.zip-[\w-]+$/.test(path.basename(dir)) ||
      fs.realpathSync(dir)!==dir) throw Error('非法暂存目录');
@@ -171,13 +179,18 @@ async function publishLocal(channel, unpacked, setupFile, refreshComponents, loc
       const stamp = process.env.ELECTRON_BUILDER_OFFLINE==='true' ? [] : ['/tr','http://timestamp.digicert.com','/td','sha256'];
       run(sign,['sign','/f','cert/DelepiDev.pfx','/fd','sha256',...stamp,exe]);
       update = describe(staging,fileName);
-      update.sources = plans.filter(p=>p.id!=='legacy').map(p=>p.id);
+      update.sources = updateSources(plans);
       update.legacy = plans.some(p=>p.id==='legacy');
       if(update.size>=setup.size) throw Error('升级包不能节省下载量，请检查差异');
     }
+    // 新 /check 分流要求 >=1.0.2 客户端拿升级包：有可用历史构建时必须同时产出全量包与升级包。
+    if (!update && builds.length) {
+      throw Error('存在可用历史构建但没有生成升级包（文件差异为空？）；请核对差异或递增版本号');
+    }
+    if (!update) console.warn('[package] 没有可用的历史构建：本次仅产出全量包，>=1.0.2 客户端将回退全量安装包');
     const release = {schemaVersion:2, channel, platform:'win10', version, id:receipt.id, setup,update,components};
     for (const item of [setup,update].filter(Boolean)) {
-      const message = [channel,version,item.fileName,item.size,item.sha256].join('/');
+      const message = signatureMessage(channel, version, item);
       item.signature = signMetadata(message);
       if (!crypto.verify('sha256',Buffer.from(message),receipt.publicKey,Buffer.from(item.signature,'base64'))) {
         throw Error('清单签名验证失败');
@@ -250,4 +263,4 @@ function makeUpdate(channel, refreshComponents = [], full) {
   if (!files) throw Error('完整安装包或签名文件树缺失、校验失败。请在 Windows 构建机运行 npm run release:win10-'+channel);
   return publishLocal(channel,output.tree,output.setup,refreshComponents,lock,files);
 }
-module.exports={ makeFull, makeUpdate, diffFiles, inventory, prepareComponent, previousBuilds };
+module.exports={ makeFull, makeUpdate, diffFiles, inventory, prepareComponent, previousBuilds, signatureMessage, updateSources };
