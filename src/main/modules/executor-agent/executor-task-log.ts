@@ -37,12 +37,7 @@ function parseExcerpt(raw: string, line: number): LogExcerpt | null {
   // 每条只占一行，日志内的换行和 Markdown 标题不能产生新的消息章节。
   const prefix = `- L${line} | ${time} | ${progress}% | ${log_type} | 重要度 ${severity} | `;
   const text = (prefix + content.trim()).replace(/[\r\n\u2028\u2029]+/g, ' ');
-  // 长记录同时保留开头的操作对象和末尾的处理结果。
-  const gap = '…（已截短）…';
-  const tail = 128;
-  const excerpt = text.length <= MAX_ENTRY_CHARS ? text
-    : text.slice(0, MAX_ENTRY_CHARS - gap.length - tail) + gap + text.slice(-tail);
-  return { line, severity, text: excerpt };
+  return { line, severity, text: text };
 }
 
 /** 按落盘顺序恢复本任务的日志。逐行读取，只保留有限候选，不将整份 JSONL 送入模型。 */
