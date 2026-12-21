@@ -1,5 +1,6 @@
 import { dialog, type BrowserWindow } from 'electron';
 import { registerTaskNotifications } from './task-notifications';
+import { createProjectUploads } from './project-uploads';
 import { IPC_DIALOG, IPC_PROJECT_FILES, IPC_PROJECTS, IPC_SSH } from '@shared/ipc-channels';
 import {
   ACTIVE_MEMORY_LIMIT, listActiveMemories, readSmartEditSettings, saveSetting,
@@ -30,6 +31,7 @@ import { toMemoryDisplayItem } from '../tools/memory-tools';
 export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () => void) {
   const owner = mainWindow.webContents;
   const ownerId = owner.id;
+  const uploads = createProjectUploads(mainWindow);
   registerTaskNotifications(mainWindow);
   const panels = registerWorkspacePanels(mainWindow);
   registerScreenLock(mainWindow, panels.setLocked);
@@ -84,7 +86,8 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () 
     });
   const releaseResources = () => {
     smartEdit.close();
-    closeWindowProjects(ownerId);
+    if (uploads.busy()) void uploads.stop().then(() => closeWindowProjects(ownerId));
+    else closeWindowProjects(ownerId);
   };
   owner.on('did-start-navigation', event => {
     if (event.isMainFrame && !event.isSameDocument) releaseResources();
@@ -115,6 +118,7 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () 
   handleProject(IPC_PROJECTS.LOAD, loadWorkspaceProjects);
   handleProject(IPC_PROJECTS.SAVE, async (value: Project) => {
     const { project, previous } = await saveWorkspaceProject(value);
+    await uploads.stop(project.id, project.isLocal ? undefined : project.ssh);
     closeProjectSsh(project.id, project.isLocal ? undefined : project.ssh);
     if (previous?.authId && previous.authId !== project.ssh?.authId) void forgetCredentials(previous);
     return project;
@@ -125,6 +129,7 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () 
   });
   handleProject(IPC_PROJECTS.REMOVE, async (id: string) => {
     const ssh = await removeWorkspaceProject(id);
+    await uploads.stop(id);
     closeProjectSsh(id);
     if (ssh?.authId) void forgetCredentials(ssh);
     return true;
@@ -133,6 +138,12 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () 
   handleFile(IPC_PROJECT_FILES.SMART_EDIT, smartEdit.handle);
   handleFile(IPC_PROJECT_FILES.LIST, list);
   handleFile(IPC_PROJECT_FILES.REFRESH_REMOTE, refreshRemote);
+  handleFile(IPC_PROJECT_FILES.SELECT_UPLOAD, uploads.select);
+  handleFile(IPC_PROJECT_FILES.UPLOAD, uploads.upload);
+  handleFile(IPC_PROJECT_FILES.CANCEL_UPLOAD, uploads.cancel);
+  owner.ipc.on(IPC_PROJECT_FILES.PASTE_FILES, event => {
+    if (event.senderFrame === owner.mainFrame) owner.paste();
+  });
   handleFile(IPC_PROJECT_FILES.CHECK_ROOT, checkRoot);
   handleFile(IPC_PROJECT_FILES.VERSIONS, versions);
   handleFile(IPC_PROJECT_FILES.CHANGES, changes);
@@ -155,4 +166,5 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () 
   handleFile(IPC_PROJECT_FILES.PREVIEW, preview);
   handleFile(IPC_PROJECT_FILES.COPY, createCopy);
   handleFile(IPC_PROJECT_FILES.SAVE_COPY, saveCopy);
+  return uploads;
 }

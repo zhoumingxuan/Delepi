@@ -6,6 +6,7 @@ const panes = {
   inspector: { label: '详情栏宽度', min: 280, max: 740 },
   editor: { label: '编辑区宽度', min: 440, max: 1800 },
   terminal: { label: '终端宽度', min: 300, max: 1800 },
+  uploads: { label: '上传队列宽度', min: 300, max: 1800 },
 };
 
 export function PaneDivider({ pane, side: override }: { pane: keyof typeof panes; side?: ReturnType<typeof usePaneSide> }) {
@@ -17,14 +18,15 @@ export function PaneDivider({ pane, side: override }: { pane: keyof typeof panes
   const before = side === 'left' || side === 'top';
   const { variable, key } = paneSize(pane, vertical);
   const { label, min, max } = vertical
-    ? { label: panes[pane].label.replace('宽度', '高度'), min: 200, max: 1800 } : panes[pane];
+    ? { label: panes[pane].label.replace('宽度', '高度'), min: pane === 'uploads' ? 90 : 200, max: 1800 } : panes[pane];
   const coordinate = vertical ? 'clientY' : 'clientX';
   const positive = vertical ? 'ArrowDown' : 'ArrowRight';
   const negative = vertical ? 'ArrowUp' : 'ArrowLeft';
 
   useLayoutEffect(() => {
     const node = divider.current!;
-    const panel = pane === 'sidebar' ? node.previousElementSibling : node.nextElementSibling;
+    const panel = pane === 'sidebar' ? node.previousElementSibling
+      : pane === 'uploads' ? node.parentElement?.querySelector('.project-uploads') : node.nextElementSibling;
     if (!panel) return;
     try {
       const width = Number(localStorage.getItem(key));

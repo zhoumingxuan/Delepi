@@ -56,8 +56,8 @@ const pendingFiles = new WeakMap<BrowserWindow, WindowRequest[]>();
 const workspaces = createWorkspaceManager(app, {
   create: createWindow,
   bind(window, open) {
-    lifecycle.bind(window);
-    registerWindowIpc(window, open);
+    const uploads = registerWindowIpc(window, open);
+    lifecycle.bind(window, uploads);
     const contents = window.webContents;
     pendingFiles.set(window, []);
     contents.on('did-start-navigation', event => {

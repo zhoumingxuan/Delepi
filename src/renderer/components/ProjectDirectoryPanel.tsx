@@ -1,10 +1,10 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Dropdown, Tooltip } from 'antd';
+import { App, Button, Dropdown, Tooltip } from 'antd';
 import {
   CloudServerOutlined, HddOutlined, DownOutlined, CodeOutlined, CopyOutlined, FileExcelOutlined,
   FileImageOutlined, FileOutlined, FilePdfOutlined, FileWordOutlined, FolderFilled,
   FolderOpenFilled, LinkOutlined, LoadingOutlined, PlaySquareOutlined,
-  ReloadOutlined, RightOutlined, SwapOutlined,
+  ReloadOutlined, RightOutlined, SwapOutlined, UnorderedListOutlined,
 } from '@ant-design/icons';
 
 import type { ProjectSsh } from '@shared/project-ssh';
@@ -15,6 +15,7 @@ import type { DirectoryEntry, DirectoryListing } from '@shared/project-files';
 import { useFileViewer } from './FileViewer';
 import { ProjectChanges } from './ProjectVersions';
 import { ProjectTreeRow, TreeContext } from './ProjectTreeRow';
+import { projectUploads } from '../lib/project-uploads';
 import { copyText, fileKind, previewFormat, type PreviewFormat } from '../lib/workspace-files';
 import '../styles/remote-directory.css';
 
@@ -194,13 +195,36 @@ export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
   const [actions, setActions] = useState<HTMLSpanElement | null>(null);
   const [selection, select] = useState('');
   const [repository, setRepository] = useState<{ folder: string }>();
+  const { message } = App.useApp();
+  const upload = useCallback((relative: string, files?: File[]) => {
+    if (typeof target === 'string') return;
+    const paths = files && window.electronAPI.projectFiles.pathsForUpload(files);
+    if (files && (!paths?.length || paths.length !== files.length)) {
+      void message.warning('请从本机文件管理器复制或拖入文件');
+      return;
+    }
+    void projectUploads.add({ projectId, projectName, target, relative }, paths)
+      .catch(error => message.error(error.message || '无法选择文件'));
+  }, [projectId, projectName, target, message]);
+  const marked = useRef<HTMLElement | null>(null);
+  function highlight(node: HTMLElement | null) {
+    if (marked.current === node) return;
+    marked.current?.removeAttribute('data-drop');
+    marked.current = node;
+    node?.setAttribute('data-drop', 'true');
+  }
+  function destination(element: Element) {
+    const row = element.closest<HTMLElement>('.remote-folder,.remote-file,.remote-root');
+    return row ? row.dataset.uploadDir : '';
+  }
   const tree = useMemo(() => ({
     target, actions, history: select, repository: (folder: string) => setRepository({ folder }), refresh,
-  }), [target, actions, refresh]);
+    upload: typeof target === 'string' ? undefined : upload,
+  }), [target, actions, refresh, upload]);
   const local = typeof target === 'string';
   const host = local ? '' : target.host.includes(':') ? `[${target.host}]` : target.host;
   const address = local ? '本机目录' : `${target.username}@${host}${target.port === 22 ? '' : ':' + target.port}`;
-  const label = <span className="remote-address" title={address}>{address}</span>;
+  const label = <span className="remote-address" title={address}>{local ? '本机' : '远端'}<span>目录</span></span>;
   const [checking, setChecking] = useState(false);
   useEffect(() => { if (access.problem) select(''); }, [access.problem]);
   async function retry() {
@@ -209,18 +233,20 @@ export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
     finally { setChecking(false); }
   }
   return <section className="remote-panel" ref={access.panel} aria-label={local ? '本机目录' : '远端目录'}>
-    <header>
+    <header data-remote={!local}>
       {onSelectMode ? <Dropdown trigger={['click']} menu={{
         selectable: true, selectedKeys: [local ? 'local' : 'ssh'],
         items: [{ key: 'local', label: '本机目录', icon: <HddOutlined /> },
           { key: 'ssh', label: '远端目录', icon: <CloudServerOutlined /> }],
         onClick: ({ key }) => onSelectMode(key === 'ssh'),
       }}>
-        <Button type="text" size="small" className="directory-mode" aria-label="切换浏览目录">
+        <Button type="text" size="small" className="directory-mode" title={address} aria-label="切换浏览目录">
           {local ? <HddOutlined /> : <CloudServerOutlined />}{label}<DownOutlined />
         </Button>
-      </Dropdown> : <>{local ? <HddOutlined /> : <CloudServerOutlined />}{label}</>}
+      </Dropdown> : <>{local ? <HddOutlined /> : <CloudServerOutlined title={address} />}{label}</>}
       <span className="root-actions" ref={setActions} inert={access.offline} />
+      {!local && <Button type="text" size="small" title="上传队列" aria-label="上传队列"
+        onClick={projectUploads.show} icon={<UnorderedListOutlined />} />}
       {!access.problem && !access.offline && <Button type="text" size="small" aria-label="刷新目录" title="刷新目录" icon={<ReloadOutlined />}
         onClick={() => refresh()} />}
     </header>
@@ -230,7 +256,36 @@ export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
       <Button size="small" aria-label="重试" loading={checking} onClick={retry}>重试</Button>
       <Button size="small" type="link" onClick={onChangeDirectory}>更改目录</Button>
     </div> : <>
-    <div className="directory-tree" inert={access.offline} onClickCapture={e => {
+    <div className="directory-tree" inert={access.offline} tabIndex={local ? undefined : 0}
+      onPaste={e => {
+        if (local || access.offline || (e.target as Element).closest('input,textarea,[contenteditable]')) return;
+        const relative = destination(e.target as Element);
+        if (relative === undefined) return;
+        e.preventDefault();
+        e.stopPropagation();
+        upload(relative, Array.from(e.clipboardData.files));
+      }}
+      onDragOver={e => {
+        if (local || access.offline || !e.dataTransfer.types.includes('Files')) return;
+        e.preventDefault();
+        const relative = destination(e.target as Element);
+        e.dataTransfer.dropEffect = relative === undefined ? 'none' : 'copy';
+        if (marked.current?.isConnected && marked.current.dataset.uploadDir === relative) return;
+        highlight(relative === undefined ? null : e.currentTarget.querySelector<HTMLElement>(relative
+          ? '.remote-folder[data-upload-dir="' + CSS.escape(relative) + '"]' : '.remote-root'));
+      }}
+      onDragLeave={e => {
+        if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget)) highlight(null);
+      }}
+      onDrop={e => {
+        highlight(null);
+        if (local || access.offline || !e.dataTransfer.types.includes('Files')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const relative = destination(e.target as Element);
+        if (relative !== undefined) upload(relative, Array.from(e.dataTransfer.files));
+      }}
+      onClickCapture={e => {
       if ((e.target as Element).closest('.remote-file, .remote-root, .remote-folder')) select('');
     }}>
       <TreeContext.Provider value={tree}>

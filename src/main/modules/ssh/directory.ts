@@ -2,11 +2,29 @@ import { compareEntries, ProjectFileError } from '../project-files/common';
 import type { SFTPWrapper } from 'ssh2';
 import { posix } from 'node:path';
 import { promisify } from 'node:util';
-import { projectSsh } from '../../../shared/project-ssh';
+import { projectSsh, type ProjectSsh } from '../../../shared/project-ssh';
 import type { DirectoryEntry, DirectoryListing, ProjectFiles } from '../../../shared/project-files';
 import { canonicalProjectRoot, SshError, withProjectSftp } from './client';
 
 const validName = (name: string) => !!name && name !== '.' && name !== '..' && !/[/\0\r\n]/.test(name);
+
+// 仅隐藏本进程已独占创建且正在写入的文件，不按文件名模式排除用户文件。
+const uploads = new Map<string, { target: ProjectSsh; path: string }>();
+export function trackUpload(target: ProjectSsh, path: string) {
+  const name = posix.basename(path);
+  uploads.set(name, { target, path });
+  return () => { uploads.delete(name); };
+}
+
+export function isActiveUpload(input: unknown, directory: string, name: string) {
+  if (!uploads.size || typeof input === 'string') return false;
+  const active = uploads.get(posix.basename(name));
+  if (!active || active.path !== posix.join(directory, name)) return false;
+  const target = projectSsh(input);
+  return !!target && target.host.toLowerCase() === active.target.host.toLowerCase() &&
+    target.port === active.target.port && target.username === active.target.username &&
+    target.authId === active.target.authId && target.fingerprint === active.target.fingerprint;
+}
 
 export async function withProjectPath<T>(
   input: unknown, relative: unknown, fallback: string,
@@ -31,11 +49,11 @@ export async function withProjectPath<T>(
   }
 }
 
-async function readDirectory(sftp: SFTPWrapper, directory: string) {
+async function readDirectory(sftp: SFTPWrapper, directory: string, target: unknown) {
   const rows = await promisify(sftp.readdir.bind(sftp))(directory);
   const entries: DirectoryEntry[] = [];
   for (const { filename: name, attrs } of rows) {
-    if (!validName(name)) continue;
+    if (!validName(name) || isActiveUpload(target, directory, name)) continue;
     entries.push({ name, type: attrs.isDirectory() ? 'directory' : attrs.isSymbolicLink() ? 'link' : 'file' });
   }
   entries.sort(compareEntries);
@@ -47,7 +65,7 @@ export function listProjectDirectory(input: unknown, relative: unknown): Promise
     // 目录时间用于后续增量检查，与本层列表并行读取，不逐项 stat。
     const [attrs, listing] = await Promise.all([
       promisify(sftp.stat.bind(sftp))(path).catch(() => undefined),
-      readDirectory(sftp, path),
+      readDirectory(sftp, path, input),
     ]);
     return { ...listing, mtime: stableMtime(attrs?.mtime) };
   });
@@ -75,7 +93,7 @@ export const refreshRemote: ProjectFiles['refreshRemote'] = (target, folders) =>
           updates.push({ relative });
           continue;
         }
-        updates.push({ relative, listing: { ...await readDirectory(sftp, path), mtime: stableMtime(attrs.mtime) } });
+        updates.push({ relative, listing: { ...await readDirectory(sftp, path, target), mtime: stableMtime(attrs.mtime) } });
       } catch (error) {
         if (!relative) throw error;
         // 子目录可能刚被移走，父目录的结果会移除对应节点。

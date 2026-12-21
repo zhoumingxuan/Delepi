@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { App, Button, Dropdown, Input, Modal, Select, Tabs, Tooltip } from 'antd';
 import {
   CloudServerOutlined, DesktopOutlined, FolderOutlined, FolderAddOutlined, ClearOutlined, DatabaseOutlined, DeleteOutlined, EditOutlined, HddOutlined,
@@ -6,7 +6,8 @@ import {
 } from '@ant-design/icons';
 import type { ConversationListItem } from '../hooks/useChat';
 
-import { isAbsoluteDirectory } from '@shared/project-ssh';
+import { isAbsoluteDirectory, targetKey } from '@shared/project-ssh';
+import { projectUploads } from '../lib/project-uploads';
 import { createDirectoryReader } from '../lib/directory-reader';
 import { ProjectDirectoryPanel } from './ProjectDirectoryPanel';
 import type { RootAccess } from '../hooks/useProjectRoot';
@@ -69,6 +70,13 @@ export const Sidebar = memo(function Sidebar({
   const remote = project?.isLocal === false;
   const ssh = remote ? project.ssh : undefined;
   const remoteReader = useMemo(() => ssh && createDirectoryReader(ssh), [project?.id, ssh]);
+  useEffect(() => {
+    if (!ssh || !remoteReader) return;
+    const current = targetKey({ kind: 'ssh', projectId: filter, ssh });
+    return projectUploads.onComplete(({ projectId, target, relative }) => {
+      if (current === targetKey({ kind: 'ssh', projectId, ssh: target })) remoteReader.invalidate(relative);
+    });
+  }, [filter, ssh, remoteReader]);
   const folder = directory === 'ssh' ? ssh : directory === 'local' && hasLocal ? project?.path : undefined;
   const [editor, setEditor] = useState<{ initial: ProjectDetails; focusDirectory?: 'local' | 'ssh' }>();
   const changeDirectory = useCallback(() => {

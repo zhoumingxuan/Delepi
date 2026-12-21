@@ -2,25 +2,50 @@ import { dialog, Menu, type App, type BrowserWindow } from 'electron';
 import { latestWindow } from './workspace-windows';
 import { activeConversationCount } from '../modules/chat/conversation-runtime';
 
-function confirmExit(window: BrowserWindow) {
+type Uploads = { busy(): boolean; stop(): Promise<void>; setClosing?(value: boolean): void };
+
+function confirmExit(window: BrowserWindow, uploading: boolean) {
   const count = activeConversationCount();
-  if (!count) return true;
+  if (!count && !uploading) return true;
   window.show();
+  const message = count ? `还有 ${count} 个对话正在执行任务` : '文件正在上传';
   return dialog.showMessageBoxSync(window, {
-    type: 'warning', title: '退出 Delepi', message: `还有 ${count} 个对话正在执行任务`,
-    detail: '退出会停止这些任务。要让任务继续，请返回应用并最小化窗口。',
-    buttons: ['返回应用', '停止任务并退出'], defaultId: 0, cancelId: 0, noLink: true,
+    type: 'warning', title: '退出 Delepi', message: uploading && count ? message + '，文件正在上传' : message,
+    detail: uploading ? '退出将' + (count ? '停止任务并' : '') + '取消未完成的上传。已上传的文件会保留。'
+      : '退出会停止这些任务。要让任务继续，请返回应用并最小化窗口。',
+    buttons: ['返回应用', uploading ? '停止并退出' : '停止任务并退出'], defaultId: 0, cancelId: 0, noLink: true,
   }) === 1;
 }
 
 // 应用菜单退出先确认一次。并发关闭窗口时，已发出关闭请求的窗口不再计入可接手的窗口。
 export function createWorkspaceLifecycle(app: App, platform = process.platform) {
   let quitting = false;
+  let stopping = false;
+  const sessions = new WeakMap<BrowserWindow, Uploads>();
+  function requestExit(event: Electron.Event, window: BrowserWindow, quitApp: boolean) {
+    if (stopping) return event.preventDefault();
+    if (quitting) return;
+    const uploads = sessions.get(window);
+    const busy = !!uploads?.busy();
+    if (!confirmExit(window, busy)) return event.preventDefault();
+    if (!busy || !uploads) {
+      quitting = quitApp;
+      return;
+    }
+    event.preventDefault();
+    stopping = true;
+    uploads.setClosing?.(true);
+    void uploads.stop().then(() => {
+      stopping = false;
+      if (window.isDestroyed()) return;
+      quitting = true;
+      if (quitApp) app.quit();
+      else window.close();
+    });
+  }
   app.on('before-quit', event => {
     const window = latestWindow();
-    if (quitting || !window) return;
-    if (!confirmExit(window)) return event.preventDefault();
-    quitting = true;
+    if (window) requestExit(event, window, true);
   });
   return {
     menu() {
@@ -28,7 +53,9 @@ export function createWorkspaceLifecycle(app: App, platform = process.platform) 
         { role: 'appMenu' }, { role: 'fileMenu' }, { role: 'editMenu' }, { role: 'windowMenu' },
       ]) : null);
     },
-    bind(window: BrowserWindow) {
+    bind(window: BrowserWindow, uploads?: Uploads) {
+      if (uploads) sessions.set(window, uploads);
+      quitting = false;
       // 分离页与主界面共享编辑节点。最后一个分离页关闭或放回前保留它的宿主。
       const detached = new Set<BrowserWindow>();
       let parked = false;
@@ -49,7 +76,7 @@ export function createWorkspaceLifecycle(app: App, platform = process.platform) 
           window.hide();
           return;
         }
-        if (!quitting && !confirmExit(window)) event.preventDefault();
+        requestExit(event, window, false);
       });
       window.webContents.on('will-prevent-unload', event => {
         if (parked) window.show();
@@ -59,7 +86,10 @@ export function createWorkspaceLifecycle(app: App, platform = process.platform) 
           buttons: ['继续编辑', '放弃修改'], cancelId: 0, defaultId: 0, noLink: true,
         }) === 1;
         if (discard) event.preventDefault(); // Electron 取消的是页面的阻止请求。
-        else quitting = false;
+        else {
+          quitting = false;
+          uploads?.setClosing?.(false);
+        }
       });
     },
   };

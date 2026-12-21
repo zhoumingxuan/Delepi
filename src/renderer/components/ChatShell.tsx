@@ -31,6 +31,8 @@ import { useViewerBindings } from './FileViewer';
 import { WorkspaceInspector } from './WorkspaceInspector';
 import { PaneDivider } from './PaneDivider';
 import { TerminalWorkspace, useTerminals } from './TerminalWorkspace';
+import { UploadWorkspace } from './UploadWorkspace';
+import { projectUploads } from '../lib/project-uploads';
 import { useProjects } from '../hooks/useProjects';
 import '../styles/workspace.css';
 import { ConfigDrawer } from './ConfigDrawer';
@@ -936,7 +938,7 @@ const { check } = useConfigReadiness();
           onRename={renameConversation} onCleanupClick={openCleanup} />
       </div>
       {!collapsed && <PaneDivider pane="sidebar" />}
-      <TerminalWorkspace workspace={terminals}>
+      <UploadWorkspace><TerminalWorkspace workspace={terminals}>
       <div className="workspace-content">
       <main className="workspace-main" onPointerDown={e => {
         if (overlay && !(e.target as HTMLElement).closest('.workspace-header')) setOverlayOpen(false);
@@ -977,6 +979,7 @@ const { check } = useConfigReadiness();
           { label: browsingRemote ? '远端新建对话' : '新建对话', run: handleNewChat },
           ...(browsingRemote ? [{ label: '本机新建对话', run: handleLocalChat }] : []),
           ...(openTerminal ? [{ label: '打开终端窗口', run: openTerminal }] : []),
+          ...(browsingRemote || projectUploads.snapshot().length ? [{ label: '打开上传队列', run: projectUploads.show }] : []),
           ...(project?.path ? [{ label: '浏览本机目录', run: () => browseProject(project.id, false) }] : []),
           ...(project?.isLocal === false && project.ssh ? [{ label: '浏览远端目录', run: () => browseProject(project.id, true) }] : []),
           { label: '会话任务', run: () => { closePanel(); setPanel('tasks'); } },
@@ -1033,7 +1036,7 @@ const { check } = useConfigReadiness();
         /></>
       ) : null}
       </div>
-      </TerminalWorkspace>
+      </TerminalWorkspace></UploadWorkspace>
       {browsingSsh && <ProjectConnectionStatus ssh={browsingSsh} connection={access.connection} />}
     </div>
   );

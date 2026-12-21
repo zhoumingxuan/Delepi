@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 import type { ChangeList, ProjectChange } from '../../../shared/project-files';
 import { projectSsh, type ProjectSsh } from '../../../shared/project-ssh';
 import { canonicalProjectRoot, withProjectSftp } from '../ssh/client';
+import { isActiveUpload } from '../ssh/directory';
 import { readSnapshot } from '../ssh/project-file';
 import { ProjectFileError, textLimit } from './common';
 import type { Store } from './version-store';
@@ -37,6 +38,7 @@ export async function remoteChanges(store: Store, target: ProjectSsh): Promise<O
       for (const { filename, attrs } of await list(dir)) {
         if (!filename || filename === '.' || filename === '..' || /[\\/\0\r\n]/.test(filename)) continue;
         const relative = folder ? folder + '/' + filename : filename;
+        if (!tracked.has(relative) && isActiveUpload(ssh, dir, filename)) continue;
         if (skip.has(filename) && ![...tracked.keys()].some(k => k.startsWith(relative + '/'))) continue;
         if (++count > 5000 || files.length >= 2000) return partial();
         if (attrs.isDirectory()) { queue.push(relative); continue; }

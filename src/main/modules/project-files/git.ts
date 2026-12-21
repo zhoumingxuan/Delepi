@@ -4,12 +4,14 @@ import { location, probeRepository, subrepositories, withWorktree, type Git } fr
 import { modify } from './tree';
 import { fullDiffContext, hasCache } from './version-store';
 import { currentFile, exclusive } from './versions';
+import { isActiveUpload } from '../ssh/directory';
 
 const changed = '仓库或暂存内容已变化，请刷新后重新核对';
 const fail = (message: string): never => { throw new ProjectFileError(message); };
 
 // porcelain v2 的 X 和 Y 分别对应暂存区和工作区。保留同一文件的两条记录。
-async function status(git: Git, { root, prefix }: Pick<GitState, 'root' | 'prefix'>, includeIgnored = false): Promise<GitState> {
+async function status(git: Git, { root, prefix }: Pick<GitState, 'root' | 'prefix'>,
+  target: GitRequest['target'], includeIgnored = false): Promise<GitState> {
   const raw = await git(['status', '--porcelain=v2', '--branch', '-z', '--no-renames', '--untracked-files=all',
     ...(includeIgnored ? ['--ignored=matching'] : [])]);
   const remoteList = await git(['remote']);
@@ -31,6 +33,7 @@ async function status(git: Git, { root, prefix }: Pick<GitState, 'root' | 'prefi
     }
     if (row.startsWith('! ')) {
       const path = row.slice(2);
+      if (isActiveUpload(target, root, path)) continue;
       if (path.startsWith(prefix)) (state.ignored ??= []).push(path.slice(prefix.length).replace(/\/$/, ''));
       continue;
     }
@@ -39,6 +42,7 @@ async function status(git: Git, { root, prefix }: Pick<GitState, 'root' | 'prefi
     const fields = row.split(' ');
     const path = untracked ? row.slice(2) : fields.slice(conflict ? 10 : 8).join(' ');
     if (!path || !['?', '1', 'u'].includes(row[0])) fail('无法识别 Git 更改');
+    if (untracked && isActiveUpload(target, root, path)) continue;
     const [x, y] = untracked ? '.U' : fields[1];
     if (conflict) state.conflicts = true;
     if (x !== '.') staged.push(fields[3], fields[4], fields[7], path);
@@ -152,7 +156,7 @@ async function discard(git: Git, request: Mutation, state: GitState, paths: stri
 
 async function mutate(git: Git, request: Mutation) {
   const { expected, action, paths, message, remote } = request;
-  const state = await status(git, await location(git, request.folder));
+  const state = await status(git, await location(git, request.folder), request.target);
   const { branch, head, remotes, destination, files } = state;
   if (!expected || (['root', 'head', 'branch', 'index', 'remote', 'destination'] as const)
     .some(key => expected[key] !== state[key])) fail(changed);
@@ -216,7 +220,7 @@ export const projectGit: ProjectFiles['git'] = request => fileOperation('无法�
     if (action === 'status') {
       const repo = folder ? await location(git, folder) : await probeRepository(target, git);
       if (!repo) return typeof target !== 'string' && await hasCache(target) ? { cache: true } : { uninitialized: true };
-      const state = await status(git, repo, true);
+      const state = await status(git, repo, target, true);
       if (typeof target !== 'string') state.hasCache = await hasCache(target).catch(() => false);
       state.repositories = [...new Set([
         ...(request.discover === false ? [] : await subrepositories(target)),

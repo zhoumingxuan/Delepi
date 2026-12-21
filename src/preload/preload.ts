@@ -5,7 +5,7 @@
  * 订阅任务记录渲染信号（executor:record-signal）+ 增量查询（executor:get-task-record）
  */
 
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { realpathSync, watch } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { IPC_CHAT, IPC_CONFIG, IPC_CONV, IPC_EXECUTOR, IPC_FILE, IPC_SSH, IPC_PROJECTS, IPC_PROJECT_FILES, IPC_PYTHON, IPC_DIALOG, IPC_SKILLS, IPC_TEAM, IPC_MEMORY, IPC_LOG, IPC_WATCH, IPC_UPDATE } from '@shared/ipc-channels';
@@ -265,6 +265,16 @@ const electronAPI = {
     checkRoot: target => ipcRenderer.invoke(IPC_PROJECT_FILES.CHECK_ROOT, target),
     modify: request => ipcRenderer.invoke(IPC_PROJECT_FILES.MODIFY, request),
     saveAs: file => ipcRenderer.invoke(IPC_PROJECT_FILES.SAVE_AS, file),
+    pathsForUpload: files => files.map(file => webUtils.getPathForFile(file)).filter(Boolean),
+    selectUploadFiles: paths => ipcRenderer.invoke(IPC_PROJECT_FILES.SELECT_UPLOAD, paths),
+    pasteFiles: () => ipcRenderer.send(IPC_PROJECT_FILES.PASTE_FILES),
+    upload: request => ipcRenderer.invoke(IPC_PROJECT_FILES.UPLOAD, request),
+    cancelUpload: id => ipcRenderer.invoke(IPC_PROJECT_FILES.CANCEL_UPLOAD, id),
+    onUploadProgress: listener => {
+      const receive = (_event: Electron.IpcRendererEvent, data: import('@shared/project-files').UploadProgress) => listener(data);
+      ipcRenderer.on(IPC_PROJECT_FILES.UPLOAD_PROGRESS, receive);
+      return () => ipcRenderer.removeListener(IPC_PROJECT_FILES.UPLOAD_PROGRESS, receive);
+    },
     changes: target => ipcRenderer.invoke(IPC_PROJECT_FILES.CHANGES, target),
     git: request => ipcRenderer.invoke(IPC_PROJECT_FILES.GIT, request),
     versions: request => ipcRenderer.invoke(IPC_PROJECT_FILES.VERSIONS, request),

@@ -1,7 +1,7 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { App, Button, Dropdown, Input, Modal, type InputRef, type MenuProps } from 'antd';
-import { BranchesOutlined, CheckOutlined, CloseOutlined, DeleteOutlined, EditOutlined, EyeOutlined, FileAddOutlined, FolderAddOutlined, MessageOutlined, MoreOutlined, SaveOutlined } from '@ant-design/icons';
+import { BranchesOutlined, CheckOutlined, CloseOutlined, DeleteOutlined, EditOutlined, EyeOutlined, FileAddOutlined, FolderAddOutlined, MessageOutlined, MoreOutlined, SaveOutlined, UploadOutlined, SnippetsOutlined } from '@ant-design/icons';
 import type { TreeAction, VersionSource } from '@shared/project-files';
 import { EditingFiles } from '../lib/editing-files';
 
@@ -9,6 +9,7 @@ export const TreeContext = createContext<{
   target: VersionSource['target']; refresh: (parent: string, removed?: string) => void; actions?: HTMLElement | null;
   history: (relative: string) => void;
   repository: (relative: string) => void;
+  upload?: (relative: string, files?: File[]) => void;
 }>({
   target: '', refresh: () => {}, history: () => {}, repository: () => {},
 });
@@ -20,7 +21,7 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
   onQuote?: () => void;
   relative: string; directory: boolean; className: string; expand?: () => void; children: ReactNode; link?: boolean;
 }) {
-  const { target, refresh, actions, history, repository } = useContext(TreeContext);
+  const { target, refresh, actions, history, repository, upload } = useContext(TreeContext);
   const { message } = App.useApp();
   const editors = useContext(EditingFiles);
   const [action, setAction] = useState<TreeAction>();
@@ -97,6 +98,10 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
     if (directory) items.push(
       { key: 'newFile', label: labels.newFile, icon: <FileAddOutlined /> },
       { key: 'newFolder', label: labels.newFolder, icon: <FolderAddOutlined /> },
+      ...(upload ? [
+        { key: 'upload', label: '上传文件…', icon: <UploadOutlined /> },
+        { key: 'paste', label: '粘贴文件', icon: <SnippetsOutlined /> },
+      ] : []),
       { key: 'repository', label: '查看 Git 仓库', icon: <BranchesOutlined /> },
     );
     else items.push(
@@ -117,6 +122,11 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
       else if (key === 'saveAs') void saveAs();
       else if (key === 'history') history(relative);
       else if (key === 'repository') repository(relative);
+      else if (key === 'upload') upload?.(relative);
+      else if (key === 'paste') {
+        row.current?.focus();
+        window.electronAPI.projectFiles.pasteFiles();
+      }
       else start(key as TreeAction);
     },
   };
@@ -140,6 +150,8 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
     <Dropdown trigger={['contextMenu']} menu={menu} disabled={!items.length || pending}
       open={context} onOpenChange={setContext}>
       <div ref={row} className={className} data-editing={directory ? undefined : inUse} hidden={action === 'rename'}
+        tabIndex={upload && directory && editable ? -1 : undefined}
+        data-upload-dir={upload && editable ? (directory ? relative : relative.split('/').slice(0, -1).join('/')) : undefined}
         onKeyDown={event => {
           if (!event.currentTarget.contains(event.target as Node)) return;
           if (event.key === 'F2') start('rename');
@@ -152,6 +164,8 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
         {items.length > 0 && (root ? actions && createPortal(<>
           <Button type="text" size="small" title="新建文件" aria-label="新建文件" onClick={() => start('newFile')} icon={<FileAddOutlined />} />
           <Button type="text" size="small" title="新建文件夹" aria-label="新建文件夹" onClick={() => start('newFolder')} icon={<FolderAddOutlined />} />
+          {upload && <Button type="text" size="small" title="上传文件到远端根目录" aria-label="上传文件"
+            onClick={() => upload('')} icon={<UploadOutlined />} />}
         </>, actions) : <Dropdown trigger={['click']} menu={menu} disabled={pending}>
           <Button type="text" size="small" className="remote-action" aria-label={name + '的文件操作'}
             title="更多操作" loading={pending && !action} icon={<MoreOutlined />} />

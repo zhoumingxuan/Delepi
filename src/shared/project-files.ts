@@ -37,6 +37,12 @@ export type SaveResult = { version: string } | FileError;
 export type OfficeCopy = { id: string; path: string; readOnly?: boolean };
 
 export type VersionSource = { target: string | ProjectSsh; relative: string };
+export type UploadSource = { path: string; name: string; size: number };
+export type ProjectUpload = {
+  id: string; projectId: string; target: ProjectSsh; relative: string; path: string; keepBoth?: boolean;
+};
+export type UploadProgress = { id: string; sent: number; total: number };
+export type UploadResult = { name: string } | { conflict: true } | { cancelled: true } | FileError;
 export type TreeAction = 'newFile' | 'newFolder' | 'rename' | 'delete';
 export type TreeRequest = VersionSource & {
   action: TreeAction;
@@ -89,6 +95,10 @@ export interface ProjectFiles {
   checkRoot: (target: VersionSource['target']) => Promise<FileError | null>;
   modify: (request: TreeRequest) => Promise<{ ok: true } | FileError>;
   saveAs: (file: VersionSource) => Promise<{ path: string } | FileError | null>;
+  selectUploadFiles(): Promise<UploadSource[] | FileError>;
+  upload(request: ProjectUpload): Promise<UploadResult>;
+  cancelUpload(id: string): Promise<void>;
+  onUploadProgress(listener: (progress: UploadProgress) => void): () => void;
   changes: (target: VersionSource['target']) => Promise<ChangeList | (FileError & { uninitialized?: true })>;
   versions: (request: VersionRequest) => Promise<VersionView | FileError | null>;
   list: (file: ProjectPath) => Promise<DirectoryListing>;

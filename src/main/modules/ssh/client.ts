@@ -210,6 +210,8 @@ function matches(active: ProjectSsh, target: ProjectSsh) {
     active.authType === target.authType && active.fingerprint === target.fingerprint;
 }
 
+export { matches as sameProjectSsh };
+
 function findSelected(target: ProjectSsh) {
   for (const { connection } of opened.values()) if (matches(connection.target, target)) return connection;
   for (const connection of selections.values()) if (matches(connection.target, target)) return connection;
