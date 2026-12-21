@@ -51,7 +51,7 @@ export function AssistantSettingsTab({ effortOptions }: { effortOptions: { value
         setMcp(undefined);
         setSavedMcp(undefined);
         setTools(undefined);
-        window.dispatchEvent(new Event('smart-edit-configured'));
+        if (!result.keepConversation) window.dispatchEvent(new Event('smart-edit-configured'));
         message.success('智能助手配置已保存');
       }
     } catch { setError('保存失败，请重试'); }
@@ -65,7 +65,7 @@ export function AssistantSettingsTab({ effortOptions }: { effortOptions: { value
     <Typography.Paragraph type="secondary" style={{ margin: '0.3em 0 .8em' }}>
       编辑器中的助手可答疑、检索和分析数据，无法直接修改文件。所有项目共用此处配置的独立模型。
     </Typography.Paragraph>
-    <Form layout="vertical" disabled={busy} onFinish={() => save(form, key, mcp)}>
+    <Form layout="vertical" disabled={busy} onFinish={() => save(form, key, mcp === savedMcp ? undefined : mcp)}>
       <div className="assistant-fields">
       <Form.Item label="接口地址" required htmlFor="edit-url">
         <Input id="edit-url" placeholder="https://example.com/v1" value={form.baseUrl}
@@ -93,11 +93,19 @@ export function AssistantSettingsTab({ effortOptions }: { effortOptions: { value
       <Flex gap="small" align="center">
         <Switch aria-label="显示思考" checked={form.showThinking} onChange={showThinking => setForm({ ...form, showThinking })} />
         显示思考
-        <Typography.Text type="secondary">模型返回思考过程时默认展开</Typography.Text>
+        <Typography.Text type="secondary">默认展开思考过程</Typography.Text>
       </Flex>
       </div>
+      <Flex gap="small" align="center" wrap style={{ marginBlockStart: '.65em' }}>
+        <Flex gap="small" align="center">
+          <Switch aria-label="录入记忆前确认" checked={form.confirmMemory !== false}
+            onChange={confirmMemory => setForm({ ...form, confirmMemory })} />
+          录入记忆前确认
+        </Flex>
+        <Typography.Text type="secondary">关闭后，助手会自动将记忆录入当前项目。</Typography.Text>
+      </Flex>
       <Typography.Paragraph type="secondary" style={{ margin: '.4em 0 .8em' }}>
-        默认使用多模态模型，提问时会发送当前文件或选区、活跃记忆和编辑区截图。纯文本模型请关闭多模态。保存配置后，编辑器将开始新对话。
+        默认使用多模态模型，提问时会发送当前文件或选区、活跃记忆和编辑区截图。纯文本模型请关闭多模态。更改模型或 MCP 配置后，编辑器将开始新对话。
       </Typography.Paragraph>
       <details className="assistant-mcp" ref={mcpPanel} onToggle={e => {
         if (e.currentTarget.open && mcp === undefined) void loadMcp();

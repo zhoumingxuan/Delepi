@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { safeStorage } from 'electron';
 import type { EditRequest, EditResponse, EditSettings } from '../../../shared/smart-edit';
 import { editEfforts } from '../../../shared/smart-edit';
@@ -32,6 +33,7 @@ function configure(previous: Stored, input: EditSettings, key?: string, mcpConfi
   if (mcpConfig !== undefined) parseMcpConfig(mcpConfig);
   const mcpSecret = mcpConfig === undefined ? previous.mcpSecret : encrypt(mcpConfig);
   return { baseUrl, model, secret, mcpSecret, multimodal: input.multimodal !== false, showThinking: input.showThinking !== false,
+    confirmMemory: input.confirmMemory !== false,
     thinkingLevel: editEfforts.includes(input.thinkingLevel) ? input.thinkingLevel : '' };
 }
 
@@ -75,25 +77,32 @@ export function createSmartEditService(read: () => unknown, write: (value: Store
         return { done: true };
       }
       const saved = read() as Partial<Stored> | undefined;
-      let stored: Stored = { baseUrl: saved?.baseUrl ?? '', model: saved?.model ?? '', secret: saved?.secret, mcpSecret: saved?.mcpSecret,
+      const previous: Stored = { baseUrl: saved?.baseUrl ?? '', model: saved?.model ?? '', secret: saved?.secret, mcpSecret: saved?.mcpSecret,
         multimodal: saved?.multimodal !== false, showThinking: saved?.showThinking !== false,
+        confirmMemory: saved?.confirmMemory !== false,
         thinkingLevel: saved?.thinkingLevel ?? '' };
-      if (request.action === 'mcpConfig') return { mcpConfig: decrypt(stored.mcpSecret) };
+      if (request.action === 'mcpConfig') return { mcpConfig: decrypt(previous.mcpSecret) };
       if (request.action === 'testMcp') {
         const mcp = await connectMcp(request.mcpConfig, AbortSignal.timeout(30000));
         try { return { mcpTools: [...mcp.routes.values()].map(t => t.server + ' / ' + t.name) }; }
         finally { mcp.close(); }
       }
+      const stored = request.action === 'configure'
+        ? configure(previous, request.settings, request.apiKey, request.mcpConfig) : previous;
+      const { secret, mcpSecret, ...fields } = stored;
+      const settings = { ...fields, hasKey: !!secret, hasMcp: !!mcpSecret };
       if (request.action === 'configure') {
-        stored = configure(stored, request.settings, request.apiKey, request.mcpConfig);
         write(stored);
+        // 单独调整记忆确认从下一次提问生效，保留当前对话和待确认的内容。
+        if (stored.confirmMemory !== previous.confirmMemory &&
+          isDeepStrictEqual({ ...previous, confirmMemory: stored.confirmMemory }, stored)) {
+          return { settings, keepConversation: true };
+        }
         for (const assistant of assistants.values()) {
           assistant.stop();
           assistant.newConversation();
         }
       }
-      const { secret, mcpSecret, ...fields } = stored;
-      const settings = { ...fields, hasKey: !!secret, hasMcp: !!mcpSecret };
       if (request.action !== 'ask') return { settings };
       const target = snapshotTarget(request.project);
       const projectId = target.projectId;

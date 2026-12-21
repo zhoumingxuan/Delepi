@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { AssistantEvent, AssistantUpdate, EditRequest, EditSettings, EditorProject, EditorRect } from '../../../shared/smart-edit';
+import type { AssistantEvent, AssistantQuestion, AssistantUpdate, EditRequest, EditSettings, EditorProject, EditorRect } from '../../../shared/smart-edit';
 import { RunShellWithSsh } from '../../tools/run-shell-with-ssh';
 import { formatCurrentDateTime } from '../../utils/helper';
 import { buildDataUrl } from '../../utils/model-image';
@@ -22,7 +22,7 @@ export class SmartEditAssistant {
   private readonly sshShell = new RunShellWithSsh();
   private mcp?: EditMcp;
   private controller?: AbortController;
-  private pending?: { requestId: string; questionId: string; resolve: (answer: string) => void };
+  private pending?: { requestId: string; questionId: string; choices?: string[]; resolve: (answer: string) => void };
   private history: AssistantHistory = { background: '', messages: [] };
 
   constructor(readonly project: EditorProject, private readonly actions: AssistantActions) {}
@@ -37,13 +37,13 @@ export class SmartEditAssistant {
       throw Error('问题已失效。');
     }
     if (typeof answer !== 'string' || !answer.trim()) throw Error('请选择或填写答案。');
+    if (pending.choices && !pending.choices.includes(answer)) throw Error('请选择是否录入记忆。');
     pending.resolve(answer);
   }
 
   private askUser(requestId: string, signal: AbortSignal, emit: (update: AssistantUpdate) => void,
-    question: string, options: string[]) {
+    prompt: Omit<AssistantQuestion, 'questionId'>) {
     signal.throwIfAborted();
-    if (this.pending) throw Error('每次只确认一件事。请根据用户的答复判断是否需要追问。');
     const questionId = randomUUID();
     return new Promise<string>((resolve, reject) => {
       const clear = () => {
@@ -51,9 +51,10 @@ export class SmartEditAssistant {
         this.pending = undefined;
       };
       const cancel = () => { clear(); reject(signal.reason); };
-      this.pending = { requestId, questionId, resolve: answer => { clear(); resolve(answer); } };
+      this.pending = { requestId, questionId, choices: prompt.memories ? prompt.options : undefined,
+        resolve: answer => { clear(); resolve(answer); } };
       signal.addEventListener('abort', cancel, { once: true });
-      try { emit({ type: 'question', questionId, question, options }); }
+      try { emit({ type: 'question', questionId, ...prompt }); }
       catch (error) { clear(); reject(error); }
     });
   }
@@ -97,7 +98,8 @@ export class SmartEditAssistant {
       const { tools, execute } = createAssistantTools({
         project, signal, sshShell, mcp: this.mcp, preparePython: actions.preparePython,
         visionModelConfig: multimodal ? api : undefined,
-        askUser: (question, options) => this.askUser(requestId, signal, emit, question, options),
+        confirmMemory: settings.confirmMemory,
+        askUser: prompt => this.askUser(requestId, signal, emit, prompt),
       });
       const setup = await initAdapterWithFallback({
         api,
@@ -149,10 +151,13 @@ export class SmartEditAssistant {
           this.history = context.history();
           return;
         }
-        const results = await Promise.all(toolCalls.map(async ({ id, function: call }) => {
+        const firstQuestion = toolCalls.find(call => call.function.name === 'ask_user');
+        const run = async (item: typeof toolCalls[number]) => {
+          const { id, function: call } = item;
           let result;
           try {
-            result = await execute(call.name, call.arguments);
+            if (call.name === 'ask_user' && item !== firstQuestion) throw Error('每次只确认一件事。请根据用户的答复判断是否需要追问。');
+            result = await execute(call.name, call.arguments, id);
           } catch (error) {
             result = { success: false, message: error instanceof Error ? error.message : '工具执行失败' };
           }
@@ -160,6 +165,15 @@ export class SmartEditAssistant {
           const content = JSON.stringify(result);
           emit({ type: 'result', id, success: result.success, result: content });
           return { role: 'tool' as const, tool_call_id: id, content };
+        };
+        // 每轮只发起一个普通提问。记忆确认按调用顺序逐次展示，其他工具仍并行执行。
+        let dialog: Promise<unknown> | undefined;
+        const results = await Promise.all(toolCalls.map(call => {
+          const confirm = call.function.name === 'record_memories' && settings.confirmMemory !== false;
+          if (call !== firstQuestion && !confirm) return run(call);
+          const job = dialog ? dialog.then(() => run(call)) : run(call);
+          dialog = job;
+          return job;
         }));
         messages.push(...results);
       }

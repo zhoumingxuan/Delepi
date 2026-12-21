@@ -13,9 +13,8 @@ type ToolSchema = Record<string, unknown>;
 function buildMainMemoryRecordDescription(): string {
   return `
 【记忆】录入器
-- ** 录入条件 **：
-  - a.若存在某些有明确来源的【关键信息】预期会被【多次复用】且并有助于减少【误判】，则该【关键信息】可被录入为【记忆】。
-  - b.【流水账】信息或仅具有【短暂有效】性信息不得被录入为记忆应当【删除】。
+- 仅录入来源明确、可在后续任务中【多次复用】且有助于减少【误判】的关键信息。
+- 录入前核对已有记忆，避免重复。禁止录入流水账或仅短期有效的信息。
 `;
 }
 
@@ -58,35 +57,31 @@ function buildMainMemoryRecordToolParameters(): ToolSchema {
             },
             type: {
               type: 'string',
-              description: '记忆类型，如（沉淀经验/知识/约束规则）等等，不得超过6个字',
+              description: '记忆类型，按后续复用目的自行归类，如用户偏好、约束规则、业务知识、沉淀经验等，不得超过6个字。',
             },
             title: {
               type: 'string',
               minLength: 1,
-              description:
-                '当前记忆的标题，必须包含【记忆内容】的【关键特性】，并且标题表述必须【准确、简洁】',
+              description: '记忆标题必须【准确、简洁】，并包含【记忆内容】的【关键特性】。',
             },
             content: {
               type: 'string',
               minLength: 1,
               description:
-                `需要记忆的内容，要求:
-                  - a. 必须准确符合记忆类型。
-                  - b. 表述默认简单，但不得【过度简单】，不得丢失【关键信息】，并且必须自包含，禁止任何指代性表述。
-                  - c. 必须具备【高通用性、高可复用性】。
-                  - d. 禁止出现任何【冗长】且【无任何复用性】的文字描述`,
+                `记忆内容必须准确符合【记忆类型】，具备【高通用性、高可复用性】。
+                  - 内容必须自包含，写清具体对象、关键结论及其依据，禁止任何指代性表述。
+                  - 表述应简洁，但不得过度简化或丢失【关键信息】。禁止冗长且无复用价值的描述。`,
             },
             applicable_scenes: {
               type: 'string',
               minLength: 1,
               maxLength: 500,
-              description: '适用条件和场景，至少写明适用环境，未注明默认为本机，至少写明哪些场景下该记忆【不可用】；至少写明哪些场景下该记忆【明确可用】',
+              description: '适用环境默认为本机。涉及特定环境时，必须写明脱离当前对话仍可识别的环境标识或运行条件，禁止使用【目标环境】等指代性表述。分别说明本条记忆【明确可用】和【不可用】的场景。',
             },
             related_ids: {
               type: 'array',
               items: { type: 'integer', minimum: 1 },
-              description:
-                '关联记忆ID数组，依据【记忆关联规则】填入',
+              description: '【记忆关联规则】仅填入有助于理解或正确应用本条记忆的已有记忆ID，无关联时省略。',
             },
           },
           required: ['id', 'type', 'title', 'content', 'applicable_scenes'],

@@ -2,7 +2,7 @@
  * 记忆工具（记录 / 查询 / 删除）
  *
  * 边界：
- * - 主智能体使用统一分发入口，编辑器智能助手只调用查询执行体。
+ * - 主智能体使用统一分发入口，编辑器智能助手复用查询和录入执行体。
  * - 各智能体自行声明可用工具和参数。
  * - 记忆ID 由大模型显式录入：memories 元素必带 id，缺失或非法整批报错不写入。
  * - 查询结果的中文键名与中文类型值只在本层组装，仓储层与 SQL 查询保持数据库英文字段。
@@ -143,7 +143,7 @@ function parseMemoryIds(raw: unknown, field: string): { ok: true; ids: number[] 
   return { ok: true, ids };
 }
 
-function executeRecordMemories(args: Record<string, unknown>, origin: MemoryOrigin): ToolResult {
+export function executeRecordMemories(args: Record<string, unknown>, origin: MemoryOrigin): ToolResult {
   const memories = args['memories'];
   if (Array.isArray(memories)) {
     for (let index = 0; index < memories.length; index += 1) {

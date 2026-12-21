@@ -1,9 +1,10 @@
-import { memo, useContext, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
-import { Badge, Button, Flex, Input, Radio, Typography, type InputRef } from 'antd';
+import { Fragment, memo, useContext, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import { Badge, Button, Collapse, Flex, Input, Radio, Tag, Typography, type InputRef } from 'antd';
 import { ArrowUpOutlined, ArrowDownOutlined, UpOutlined, DownOutlined, PlusOutlined, InfoCircleOutlined,
-  CopyOutlined, CheckOutlined, FileTextOutlined, HistoryOutlined, ArrowRightOutlined, LoadingOutlined } from '@ant-design/icons';
+  CopyOutlined, CheckOutlined, DatabaseOutlined, FileTextOutlined, HistoryOutlined, ArrowRightOutlined, LoadingOutlined } from '@ant-design/icons';
 import { fileLocation } from '@shared/project-location';
 import type { ProjectPath } from '@shared/project-files';
+import { memoryChoices, type AssistantMemory } from '@shared/smart-edit';
 import { AssistantContext, selectedAnswer, type AssistantRow, type AssistantSession, type PendingQuestion } from '../lib/smart-edit-origin';
 import { fileKind, type WorkspaceFile } from '../lib/workspace-files';
 import { ThinkingBlock } from './ThinkingBlock';
@@ -13,6 +14,7 @@ import { SmartEditIcon } from './SmartEditIcon';
 import '../styles/smart-edit.css';
 
 const assistantScope = '助手提供解答和建议，不直接修改文件。';
+const [saveMemory, skipMemory] = memoryChoices;
 
 function previewLine(content: string) {
   const [first, next] = content.slice(0, 360).trim().split(/\r?\n/, 2);
@@ -86,6 +88,30 @@ function CopyAnswer({ text }: { text: string }) {
   }}>{feedback ? <>{feedback === '已复制' && <CheckOutlined />}{feedback}</> : <CopyOutlined />}</Button>;
 }
 
+function MemoryList({ entries, showRelations }: { entries: AssistantMemory[]; showRelations?: boolean }) {
+  return <div className="assistant-memory-list">
+    {entries.map(entry => <article key={entry.id} className="assistant-memory-entry">
+      <Flex align="baseline" gap="small">
+        <Tag bordered={false}>{entry.type}</Tag><strong>{entry.title}</strong>
+      </Flex>
+      <div>{entry.content}</div>
+      <div className="assistant-memory-scope"><span>适用场景</span>{entry.applicable_scenes}</div>
+      {showRelations && !!entry.related_ids?.length && <div className="assistant-memory-scope"><span>关联记忆</span>{entry.related_ids.join('、')}</div>}
+    </article>)}
+  </div>;
+}
+
+function MemoryResult({ entries, saved }: { entries: AssistantMemory[]; saved: boolean }) {
+  return <Collapse ghost size="small" className="assistant-memory-result" items={[{
+    key: 'memory',
+    label: <Flex align="center" gap="small">
+      <span>{saved ? '已录入项目记忆' : '未录入记忆'}</span>
+      <Typography.Text type="secondary" ellipsis>{entries.length > 1 ? `共 ${entries.length} 条` : entries[0].title}</Typography.Text>
+    </Flex>,
+    children: <MemoryList entries={entries} showRelations />,
+  }]} />;
+}
+
 const Row = memo(function Row({ row, loading }: { row: AssistantRow; loading: boolean }) {
   if (row.question) return <div className="assistant-question"><small>{row.file}</small>{row.question}</div>;
   if (row.compression) return <div role="status" className="assistant-compression">
@@ -94,13 +120,19 @@ const Row = memo(function Row({ row, loading }: { row: AssistantRow; loading: bo
   </div>;
   if (row.error) return <div role="status">{row.error}</div>;
   if (row.tools) {
-    const tools = row.tools.filter(item => item.toolCall?.name !== 'ask_user' || item.status === 'error');
+    const tools = row.tools.filter(({ toolCall, status }) => {
+      if (toolCall?.name === 'ask_user') return status === 'error';
+      if (toolCall?.name !== 'record_memories') return true;
+      return (status === 'success' || status === 'error') && !row.confirmations?.some(entry => entry.callId === toolCall.callId);
+    });
     return <>
       {!!tools.length && <ToolCallGroupCard countOnly messages={tools} />}
-      {row.confirmation && <>
-        <RichMarkdown content={row.confirmation.question} />
-        <div className="assistant-question">{row.confirmation.answer}</div>
-      </>}
+      {row.confirmations?.map(({ callId, question, answer, memories }) => memories
+        ? <MemoryResult key={callId} entries={memories} saved={answer === saveMemory} />
+        : <Fragment key={callId}>
+          <RichMarkdown content={question} />
+          <div className="assistant-question">{answer}</div>
+        </Fragment>)}
     </>;
   }
   const thinking = loading && !row.content && !row.final;
@@ -114,7 +146,14 @@ const Row = memo(function Row({ row, loading }: { row: AssistantRow; loading: bo
 
 function Question({ session, pending }: { session: AssistantSession; pending: PendingQuestion }) {
   const title = useId();
-  const { question, options, choice, customAnswer, submitted } = pending;
+  const { question, options, choice, customAnswer, submitted, memories } = pending;
+  if (memories) return <div className="assistant-choices assistant-memory-request" role="group" aria-labelledby={title}>
+    <Flex align="baseline" gap="small" id={title} className="assistant-prompt" aria-live="polite">
+      <DatabaseOutlined /><strong>{question}</strong>
+    </Flex>
+    <MemoryList entries={memories} />
+    {pending.error && <Typography.Text type="danger" role="alert">{pending.error}</Typography.Text>}
+  </div>;
   return <div className="assistant-choices"
     onKeyDown={e => {
       if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
@@ -298,10 +337,17 @@ function AssistantPanel({ session, file, capture, openRef, selected }: Props & {
         change(text); field.current?.focus({ cursor: 'end' });
       }}>{text}</Button>)}
     </Flex>}
-    {pending ? expanded ? <Flex justify="end" gap="small" className="assistant-answer-actions">
+    {pending ? expanded ? <Flex justify="end" gap="small" wrap className="assistant-answer-actions">
       <Button type="text" onClick={session.stop}>停止回答</Button>
-      <Button type="primary" loading={!!pending.submitted} disabled={!selectedAnswer(pending).trim()}
-        onClick={() => session.answer(pending.questionId)}>提交答案</Button>
+      {pending.memories ? <Flex gap="small" key={pending.questionId} className="assistant-memory-actions">
+        <Button loading={pending.submitted === skipMemory} disabled={!!pending.submitted}
+          onClick={() => session.answer(pending.questionId, skipMemory)}>{skipMemory}</Button>
+        <Button type="primary" loading={pending.submitted === saveMemory} disabled={!!pending.submitted}
+          onClick={() => session.answer(pending.questionId, saveMemory)}>
+          {pending.memories.length > 1 ? '全部录入' : '录入记忆'}
+        </Button>
+      </Flex> : <Button type="primary" loading={!!pending.submitted} disabled={!selectedAnswer(pending).trim()}
+        onClick={() => session.answer(pending.questionId)}>提交答案</Button>}
     </Flex> : <Button type="text" className="assistant-resume" onClick={() => session.expand(true)}>
       {waiting}<Typography.Text ellipsis>{previewLine(pending.question)}</Typography.Text><ArrowRightOutlined />
     </Button> : <div className="assistant-compose">

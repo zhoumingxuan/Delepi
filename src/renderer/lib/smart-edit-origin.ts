@@ -1,12 +1,13 @@
 import { createContext } from 'react';
 import { IPC_PROJECT_FILES } from '@shared/ipc-channels';
-import type { AssistantEvent, AssistantQuestion, AssistantUpdate, CompressionStatus, EditorProject, EditorRect, EditSource, OpenEditorFile } from '@shared/smart-edit';
+import { memoryChoices, type AssistantEvent, type AssistantQuestion, type AssistantUpdate, type CompressionStatus,
+  type EditorProject, type EditorRect, type EditSource, type OpenEditorFile } from '@shared/smart-edit';
 import type { ChatMessage } from '../hooks/useChat';
 
 export type AssistantRow = {
   question?: string; file?: string; final?: boolean; thinking?: string; content?: string; tools?: ChatMessage[]; error?: string;
   compression?: CompressionStatus;
-  confirmation?: { question: string; answer: string };
+  confirmations?: (Pick<AssistantQuestion, 'callId' | 'question' | 'memories'> & { answer: string })[];
 };
 export type PendingQuestion = AssistantQuestion & {
   sourcePath: string;
@@ -62,9 +63,12 @@ export function createAssistantSession(project: EditorProject, openFiles: (id: s
       }) };
       rows[rows.length - 1] = current;
       const { pending } = state;
-      if (event.success && pending?.submitted && last.tools?.some(item =>
-        item.toolCall?.callId === event.id && item.toolCall.name === 'ask_user')) {
-        current.confirmation = { question: pending.question, answer: pending.submitted };
+      if (pending?.submitted && pending.callId === event.id) {
+        const { callId, question, submitted: answer, memories } = pending;
+        // 同一轮可以依次确认多件事。拒绝保留用户决定，真正的工具错误由调用记录展示。
+        if (event.success || (memories && answer === memoryChoices[1])) {
+          current.confirmations = [...(last.confirmations ?? []), { callId, question, answer, memories }];
+        }
         update({ rows, pending: undefined });
         return;
       }
@@ -122,11 +126,11 @@ export function createAssistantSession(project: EditorProject, openFiles: (id: s
       if (!pending || stopped || pending.submitted) return;
       update({ pending: { ...pending, choice, customAnswer: customAnswer ?? pending.customAnswer, error: undefined } });
     },
-    async answer(questionId: string) {
+    async answer(questionId: string, decision?: typeof memoryChoices[number]) {
       const { pending } = state;
       if (!active || stopped || !pending || pending.questionId !== questionId || pending.submitted) return;
-      const answer = selectedAnswer(pending);
-      if (!answer.trim()) return;
+      const answer = pending.memories ? decision : selectedAnswer(pending);
+      if (!answer?.trim()) return;
       update({ pending: { ...pending, submitted: answer, error: undefined } });
       let error: string;
       try {
