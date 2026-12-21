@@ -54,7 +54,17 @@
 .git-line > .ant-btn { flex: none; gap: 3px; }
 .git-line > .ant-btn:disabled { color: #91a0b7; }
 .git-branch, .git-heading { color: #516681; font-size: 12px; padding: 2px 0 2px 6px; }
-.git-branch > span:nth-child(2), .git-heading > span { flex: 1; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.git-current-branch, .git-heading > span { flex: 1; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.git-current-branch { min-width: 0; color: inherit; text-align: left; font: inherit; padding: .2em; }
+.git-current-branch:enabled:hover { color: var(--blue); text-decoration: underline; }
+.git-branch-title { overflow-wrap: anywhere; }
+.ant-radio-group.git-branch-list { display: flex; flex-direction: column; max-height: 34dvh; overflow: auto; }
+.git-branch-list .ant-radio-wrapper { margin: 0; padding: .5em; border-radius: .4em; }
+.git-branch-list .ant-radio-wrapper:hover { background-color: #f5f7fb; }
+.git-branch-list .ant-radio-wrapper-checked { background-color: #edf4ff; }
+.git-branch-list .ant-radio-wrapper > span:last-child { min-width: 0; flex: 1; }
+.git-merge-state { font-size: .92em; padding-inline-start: .5em; color: #526681; }
+.git-merge-state .ant-btn { margin-inline-start: auto; }
 .git-commit { margin: 3px 0 6px; }
 @container stage (height < 44rem) {
   .workspace .remote-panel header { padding-top: .2em; }

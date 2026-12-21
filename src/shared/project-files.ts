@@ -80,17 +80,31 @@ export type GitState = {
   ignored?: string[];
   root: string; branch: string; head: string; prefix: string; index: string;
   files: GitItem[]; repositories: string[]; outside: boolean; conflicts: boolean;
+  mergeHead?: string;
   upstream: string; remote: string; remotes: string[]; destination: string; ahead: number; behind: number;
 };
-export type GitAction = 'stage' | 'unstage' | 'restore' | 'commit' | 'fetch' | 'pull' | 'push' | 'sync' | 'publish';
+export type GitAction = 'stage' | 'unstage' | 'restore' | 'commit' | 'fetch' | 'pull' | 'push' | 'sync' | 'publish' | 'merge' | 'abortMerge';
+export type GitExpected = Pick<GitState, 'root' | 'branch' | 'head' | 'index' | 'remote' | 'destination' | 'mergeHead'> & { files?: GitItem[] };
+export type GitConflict = {
+  version: string; current: boolean; incoming: boolean; text?: string; notice?: string;
+};
+export type GitResolution = 'current' | 'incoming' | 'result' | 'working';
+export type GitBranch = { name: string; remote: boolean; oid: string };
 type GitLocation = { target: VersionSource['target']; folder: string };
 export type GitRequest = GitLocation & (
   | { action: 'status'; discover?: boolean }
   | { action: 'diff'; file: GitItem; root: string }
-  | { action: GitAction; expected: Pick<GitState, 'root' | 'branch' | 'head' | 'index' | 'remote' | 'destination'>;
-      paths?: string[]; message?: string; remote?: string; restoreVersion?: string }
+  | { action: 'branches'; root: string }
+  | { action: 'switchBranch'; name: string; remoteBranch?: boolean; oid?: string; expected: GitExpected }
+  | { action: 'createBranch'; name: string; remoteBranch?: boolean; oid?: string; expected: GitExpected }
+  | { action: 'conflict'; path: string; expected: GitExpected }
+  | { action: 'resolve'; path: string; expected: GitExpected; version: string; choice: GitResolution; text?: string }
+  | { action: GitAction; expected: GitExpected;
+      paths?: string[]; message?: string; remote?: string; restoreVersion?: string; revision?: string }
 );
-export type GitResult = GitState | FileError | { patch?: string; notice?: string } | { cache: true } | { done: true; worktreeChanged?: boolean } | { uninitialized: true }
+export type GitResult = GitState | FileError | { patch?: string; notice?: string } | { cache: true }
+  | { done: true; worktreeChanged?: boolean; conflicts?: boolean; merged?: boolean; restored?: boolean } | { uninitialized: true }
+  | { conflict: GitConflict } | { diverged: true; error: string } | { branches: GitBranch[] }
   | { restoreVersion: string; untracked: string[] };
 export type VersionRequest =
   | { action: 'init'; target: string | ProjectSsh }

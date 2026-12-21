@@ -72,10 +72,12 @@ export async function withWorktree<T>(target: ProjectRoot, folder: string, run: 
 }
 
 export async function location(git: Git, folder: string) {
-  const [root, prefix] = (await git(['rev-parse', '--show-toplevel', '--show-prefix'])).toString().split(/\r?\n/);
+  // 与仓库定位共用一次 SSH 往返。没有进行中的合并时，--revs-only 不输出第三行。
+  const [root, prefix, mergeHead] = (await git(['rev-parse', '--show-toplevel', '--show-prefix',
+    '--revs-only', 'MERGE_HEAD'])).toString().split(/\r?\n/);
   if (!root || prefix === undefined) throw new ProjectFileError('找不到 Git 工作区');
   if (folder && prefix) throw new ProjectFileError('此目录没有独立的 Git 仓库');
-  return { root, prefix };
+  return { root, prefix, mergeHead: mergeHead || undefined };
 }
 
 // 只探测项目所在的仓库，不读取工作区文件，也不把连接失败当成空目录。
