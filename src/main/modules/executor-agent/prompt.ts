@@ -9,6 +9,7 @@ import { fsList } from '@/main/tools/fs-list';
 import { fsStat } from '@/main/tools/fs-stat';
 import { fsAppendText } from '@/main/tools/fs-append-text';
 import { executorSkillQuery } from '@/main/tools/skill-query';
+import { readSkillMaintenanceRules } from '../../tools/role-skill-tool';
 import type { ToolRuntimeContext } from '@/main/tools/runtime-context';
 import { authoritativeBriefRead, authoritativeBriefWrite, writeTaskLog } from '../../tools/task-output';
 
@@ -82,17 +83,15 @@ function buildReadFileDescription(): string {
 
 function buildFsSearchDescription(): string {
     return `
-    - 【高优先级】
-    - 在【本机环境】中按文本或正则表达式搜索文件内容，定位匹配的文件和行。
-    - 需要模式匹配（例如 TODO|FIXME、日志格式、多个关键字任一）时开启正则，匹配文本按 JavaScript 正则语法书写。
-    - 每条命中都会给出：命中文件的绝对路径、命中所在行的文本、命中片段在该行内的起始字符位置与结束字符位置。
-    - 行号和字符位置都从 1 开始数，行号就是文件里的第几行；结束字符位置指的是命中片段的最后一个字符在该行里的位置，首尾都算在命中范围内。
-    - 命中行过长时，返回的行文本只是该行前 8192 个字符的摘要，不是整行；命中位置仍按整行计算，因此摘要中可能看不到命中片段，此时不得判定为未命中。
-    - 结果中给出命中文件总数与命中总处数。
-    - **内容搜索仅支持【纯文本文件搜索】，会跳过二进制文件与不可读文件（如:PDF,Word,Excel文件等)，不要据此判定这些文件不含目标文本。**
-    **必须注意**
-    - a.目录搜索仅在 depth 限定的层级内遍历子目录；file_path 搜索只针对该文件，不受 depth 影响；返回的 file_path 均为绝对路径，命中位置均以完整原始行为准。
-    - b.**尽可能少用遍历**：对某个目录结构未知的情况下，必须先搜索目录，排除不符合条件的目录，然后再进一步进行关键字搜索。
+    - 在【本机环境】中按文本或正则表达式搜索【纯文本文件】内容。
+    **搜索范围**
+    1. 目标文件已明确时，只搜索该文件。
+    2. 仍需定位文件且目录结构未知时，先列出当前层目录项，筛选相关路径。仅需匹配名称或路径时，不搜索文件内容。
+    3. 仅当【任务目标】要求覆盖所选目录的全部分支时，才按必要深度递归搜索。
+    **结果判读**
+    - 返回命中文件总数、命中总次数及各处命中的文件绝对路径、行号、行文本和起止字符位置。行号和字符位置从 1 开始，包含结束位置。
+    - 行文本仅显示前 8192 个字符，命中位置按完整行计算。显示范围外的命中仍然有效。
+    - 二进制文件和不可读文件会被跳过，不能判定为未命中。
     `;
 }
 
@@ -137,6 +136,13 @@ function buildInspectMediaDescription(remote: boolean): string {
     `;
 }
 
+function buildSkillMaintenanceRulesDescription(): string {
+    return `
+    【人员扩展技能】维护规则读取工具
+     - **触发条件**：判定需要将经验固化为【人员扩展技能】，则触发此工具进行读取，从而对【人员扩展技能】进行【新增/修改/删除】。
+    `;
+}
+
 function buildSkillQueryDescription(): string {
     return `
     - 【高优先级】
@@ -176,6 +182,20 @@ function buildAuthoritativeBriefReadDescription(): string {
  * 声明/名单/执行查找统一从 executor-registry.getExecutorToolRegistry() 派生。
  */
 export const EXECUTOR_TOOLS = {
+    read_skill_maintenance_rules: {
+        config: {
+            name: 'read_skill_maintenance_rules',
+            displayName: '读取扩展技能维护规则',
+            buildDescription: buildSkillMaintenanceRulesDescription,
+        },
+        parameters: {
+            type: 'object',
+            properties: {},
+            required: [],
+            additionalProperties: false,
+        },
+        execute: readSkillMaintenanceRules,
+    },
     write_task_log: {
         config: {
             name: 'write_task_log',
@@ -268,7 +288,7 @@ export const EXECUTOR_TOOLS = {
             properties: {
                 directory: {
                     type: 'string',
-                    description: '可选。要搜索的【目标目录】绝对路径；与 file_path 二选一。目录搜索时按 depth 控制遍历层级。',
+                    description: '可选。指定覆盖搜索对象的最小目录，使用绝对路径，与 file_path 二选一。',
                 },
                 depth: {
                     type: 'integer',

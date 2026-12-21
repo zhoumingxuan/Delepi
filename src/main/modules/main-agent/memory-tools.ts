@@ -13,7 +13,9 @@ type ToolSchema = Record<string, unknown>;
 function buildMainMemoryRecordDescription(): string {
   return `
 【记忆】录入器
-- 只有可被复用的【沉淀经验】和可被复用的【知识】才能被录入为【记忆】
+- ** 录入条件 **：
+  - a.若存在某些有明确来源的【关键信息】预期会被【多次复用】且并有助于减少【误判】，则该【关键信息】可被录入为【记忆】。
+  - b.【流水账】信息或仅具有【短暂有效】性信息不得被录入为记忆应当【删除】。
 `;
 }
 

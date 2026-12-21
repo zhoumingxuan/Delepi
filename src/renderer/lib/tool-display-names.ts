@@ -29,6 +29,7 @@ export const BUILTIN_TOOL_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   fs_append_text: '文本追加',
   git: 'Git 版本管理',
   mcp: 'MCP 工具查询和调用',
+  read_skill_maintenance_rules: '读取扩展技能维护规则',
   query_skill: '技能查询',
   query_memories: '读取记忆',
   record_memories: '写入记忆',

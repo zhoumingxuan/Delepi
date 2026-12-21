@@ -1,17 +1,18 @@
 /**
- * 扩展技能读取内核（人员专属技能库的【读取】单分支）
+ * 人员扩展技能正文和维护规则读取工具
  *
  * 扩展技能资产形态：roles/<人员昵称>/skills/<技能目录>/{skill.yaml,index.md}；
  *   扩展技能标签 = 该技能目录下 skill.yaml 的 name 字段（提示词清单章节由 role-skills 层逐目录解析生成）。
  * 人员定位：唯一来源为 ToolRuntimeContext.memberNickname（由 runDelegatedTask 在委派组装期注入），
  *   模型无法自行指定人员，避免跨人员越权读取。
- * 能力边界：仅按扩展技能标签读取扩展技能正文（index.md）并返回给模型；技能库的创建与维护不由本工具承担。
+ * 能力边界：仅读取正文或返回维护规则，不执行技能库变更。
  */
 
 import type { ToolResult } from './result';
 import { buildToolResult } from './result';
 import type { ToolRuntimeContext } from './runtime-context';
-import { readMemberRoleSkill } from '../modules/skill-system/role-skills';
+import { readMemberRoleSkill, resolveMemberSkillsDir } from '../modules/skill-system/role-skills';
+import { buildSkillMaintenanceRules } from '../modules/executor-agent/skill-maintenance-prompt';
 
 /** 扩展技能读取错误码（固定前缀，便于日志与前端定位） */
 const ROLE_SKILL_CODES = {
@@ -22,6 +23,18 @@ const ROLE_SKILL_CODES = {
 
 function fail(code: string, message: string): ToolResult {
   return buildToolResult({ success: false, code, message });
+}
+
+export function readSkillMaintenanceRules(_input: unknown, context: ToolRuntimeContext): ToolResult {
+  const nickname = context.memberNickname?.trim();
+  if (!nickname) {
+    return fail(ROLE_SKILL_CODES.MEMBER_MISSING, '当前任务缺少执行人员昵称，无法定位人员专属技能库');
+  }
+  return buildToolResult({
+    success: true,
+    message: '已读取人员扩展技能维护规则',
+    data: { content: buildSkillMaintenanceRules(nickname, resolveMemberSkillsDir(nickname)) },
+  });
 }
 
 /**

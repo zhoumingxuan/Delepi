@@ -48,6 +48,7 @@ export const ROLE_DIR_NAME_MAX_LENGTH = 64;
 
 /** 工具进度名称映射 */
 export const EXECUTOR_TOOL_PROGRESS_NAMES: Record<string, string> = {
+  read_skill_maintenance_rules: '读取扩展技能维护规则',
   inspect_media: '视觉识别',
   mcp: 'MCP 工具查询和调用',
   run_shell_with_project: '远端命令执行',

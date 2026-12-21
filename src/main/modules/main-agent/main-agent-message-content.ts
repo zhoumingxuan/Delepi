@@ -148,7 +148,7 @@ function buildOrderedUserPromptText(options: {
 }): string {
   const parts = normalizeUserMessageContent(options);
   const textParts: string[] = [
-    options.heading ?? '## 当前用户输入内容（**最新用户需求和意图以此为准**）',
+    options.heading ?? '## 用户最新输入内容（**以此确认【用户最新意图】**）',
   ];
   let attachmentIndex = 0;
 
@@ -200,7 +200,7 @@ async function buildOrderedUserOpenAIContent(options: {
   let attachmentIndex = 0;
 
   openAIContent.push(buildTextPart(
-    options.heading ?? '## 当前用户输入内容（**最新用户需求和意图以此为准**）',
+    options.heading ?? '## 用户最新输入内容（**以此确认【用户最新意图】**）',
   ));
 
   for (const part of parts) {

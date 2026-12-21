@@ -909,7 +909,7 @@ export async function runDelegatedTask(
   const memberInjection = buildMemberInjectionText(parsedInput.memberNickname);
   const roleTools = toolsForExecutor(memberInjection.roleType);
   const hasMcp = roleTools.length > 0;
-  // 人员专属技能库注入：技能目录绝对路径（规则章节消费）+ 技能清单章节（系统提示词消费）；
+  // 系统提示词仅注入技能清单，维护规则和本机技能库路径由工具按需提供。
   // 读取失败按空清单降级，绝不阻断委派任务（role-skills 层内部已 try/catch）。
   const memberRoleSkillsInjection = await buildExecutorSkillInventorySection(
     parsedInput.memberNickname,
@@ -947,8 +947,7 @@ export async function runDelegatedTask(
     runDir: toolContext.runDir,
     executionTarget,
   });
-  // 目录即建：构建系统提示词前确保会话目录 / 人员专属技能库真实存在，
-  // 两处路径均为确定值并随后无条件注入提示词（不再以缺省或空白跳过）。
+  // 构建系统提示词前确保会话目录和人员专属技能库存在。
   const sessionDirectory = normalizeString(toolContext.runDir) || resolveConversationDir(options.conversationId);
   const memberSkillsDir = resolveMemberSkillsDir(parsedInput.memberNickname);
   await ensureExecutorSystemPromptDirectories({
@@ -963,8 +962,6 @@ export async function runDelegatedTask(
         sessionDirectoryText: sessionDirectory,
         executionTarget,
         deliveryDir,
-        // 人员专属技能库绝对路径 + 清单章节注入（扩展技能构建/维护规则章节与清单章节消费点）
-        memberSkillsDirText: memberSkillsDir,
         memberRoleSkillsSectionText: memberRoleSkillsInjection.sectionText,
         currentPid: process.pid,
         memberProfileText: memberInjection.profileText,
