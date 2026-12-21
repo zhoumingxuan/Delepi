@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { App, Button, Dropdown, Input, Modal, Select, Tabs, Tooltip } from 'antd';
 import {
-  CloudServerOutlined, DesktopOutlined, FolderOutlined, FolderAddOutlined, ClearOutlined, DatabaseOutlined, DeleteOutlined, EditOutlined, HddOutlined,
+  FolderOutlined, FolderAddOutlined, ClearOutlined, DatabaseOutlined, DeleteOutlined, EditOutlined, HddOutlined,
   MessageOutlined, MoreOutlined, PlusOutlined, SearchOutlined, SettingOutlined, TeamOutlined,
 } from '@ant-design/icons';
 import type { ConversationListItem } from '../hooks/useChat';
@@ -56,7 +56,7 @@ function groupIndex(date: Date, today: number) {
 }
 
 export const Sidebar = memo(function Sidebar({
-  conversations, activeConversationId, onNewChat, onLocalChat, onSwitchConversation, onRemoveConversation,
+  conversations, activeConversationId, onNewChat, onSwitchConversation, onRemoveConversation,
   onRename, onCleanupClick, onSearch, onSettings, workspace, onBrowse, onHistory, onSelectProject, historyReady,
   directory, activeMode, onInsert, access, filter, selectHistory,
 }: SidebarProps) {
@@ -172,13 +172,9 @@ export const Sidebar = memo(function Sidebar({
     <aside className="workspace-sidebar" aria-label="对话导航">
       <DockTitle pane="sidebar" className="brand"><img src={logo} draggable={false} alt="" />Delepi</DockTitle>
       <div className="nav-actions">
-        {remote && onLocalChat ? <>
-          <Button type="primary" block aria-label="远端新建对话" icon={<CloudServerOutlined />} title={ssh ? '连接 ' + ssh.host + '，在远端目录中执行任务' : '请先设置远端连接'} disabled={!ssh}
-            onClick={() => { setRunningOnly(false); onNewChat(); }}>远端新建对话</Button>
-          <Button block aria-label="本机新建对话" icon={<DesktopOutlined />} title={hasLocal ? '使用本机目录 ' + project.path : '在这台电脑上执行任务，新对话可在「全部项目」中查看'}
-            onClick={() => { setRunningOnly(false); onLocalChat(); }}>本机新建对话</Button>
-        </> : <Button type="primary" block aria-label="新建对话" icon={<PlusOutlined />} onClick={onNewChat}
-          title={project ? '在「' + project.name + '」中新建对话' : '新建对话'}>新建对话</Button>}
+        <Button type="primary" block aria-label="新建对话" icon={<PlusOutlined />} disabled={remote && !ssh}
+          onClick={() => { if (remote) setRunningOnly(false); onNewChat(); }}
+          title={remote && !ssh ? '请先设置远端连接' : project ? '在「' + project.name + '」中新建对话' : '新建对话'}>新建对话</Button>
         <Button type="text" block className="nav-item" onClick={onSearch}>
           <SearchOutlined />快速查找<kbd>{/Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</kbd>
         </Button>
