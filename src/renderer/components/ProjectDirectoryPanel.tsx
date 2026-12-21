@@ -1,10 +1,10 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Dropdown } from 'antd';
+import { Button, Dropdown, Tooltip } from 'antd';
 import {
   CloudServerOutlined, HddOutlined, DownOutlined, CodeOutlined, CopyOutlined, FileExcelOutlined,
   FileImageOutlined, FileOutlined, FilePdfOutlined, FileWordOutlined, FolderFilled,
   FolderOpenFilled, LinkOutlined, LoadingOutlined, PlaySquareOutlined,
-  ReloadOutlined, RightOutlined,
+  ReloadOutlined, RightOutlined, SwapOutlined,
 } from '@ant-design/icons';
 
 import type { ProjectSsh } from '@shared/project-ssh';
@@ -30,14 +30,6 @@ const icons = {
   sheet: FileExcelOutlined, video: PlaySquareOutlined, other: FileOutlined, link: LinkOutlined,
 };
 
-function QuoteIcon() {
-  return (
-    <svg aria-hidden="true" width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
-      <path d="M3 5h7v7c0 4-2 6.5-6 8l-1-2.5c2.5-1 3.8-2.5 4-5H3zm11 0h7v7c0 4-2 6.5-6 8l-1-2.5c2.5-1 3.8-2.5 4-5h-4z" />
-    </svg>
-  );
-}
-
 const FileRow = memo(function FileRow({ projectId, projectName, name, type, ignored, path, onInsert, target, relative }: BrowserProps & {
   path: string; relative: string; ignored?: boolean;
 } & DirectoryEntry) {
@@ -55,13 +47,12 @@ const FileRow = memo(function FileRow({ projectId, projectName, name, type, igno
     edit: (kind === 'other' || kind === 'code') && !/\.(patch|diff)$/i.test(name),
   });
   return <ProjectTreeRow className="remote-row remote-file" relative={relative} directory={false} link={kind === 'link'}
+    onQuote={onInsert && (() => onInsert(path))}
     onPreview={format ? () => open(format) : undefined}>
     <button className="remote-name" data-ignored={ignored || name === '.git'} title={kind === 'link' ? '链接仅支持复制路径或引用' : path}
       disabled={kind === 'link'} onClick={() => open()}>
       <Icon data-kind={kind} /><span dir="auto">{name}</span>
     </button>
-    {onInsert && <Button type="text" size="small" className="remote-action" title="引用文件"
-      aria-label={`引用文件 ${name}`} icon={<QuoteIcon />} onClick={() => onInsert(path)} />}
     <Button type="text" size="small" className="remote-action" title="复制路径" aria-label={`复制路径 ${name}`}
       icon={<CopyOutlined />} onClick={() => copyText(path)} />
   </ProjectTreeRow>;
@@ -71,6 +62,7 @@ type BranchProps = BrowserProps & {
   reader: DirectoryReader;
   subscribe: ReturnType<typeof useDirectoryRefresh>;
   onFailure?: () => void;
+  onChangeDirectory?: () => void;
   relative: string;
   revision: number;
   folder?: string;
@@ -82,7 +74,7 @@ type BranchProps = BrowserProps & {
 const pageSize = 80;
 
 const Branch = memo(function DirectoryBranch({
-  projectId, projectName, target, onInsert, relative, revision, folder, path, ignored, ignoredPaths, onFailure, subscribe, reader,
+  projectId, projectName, target, onInsert, relative, revision, folder, path, ignored, ignoredPaths, onFailure, onChangeDirectory, subscribe, reader,
 }: BranchProps) {
   const [open, setOpen] = useState(!folder);
   const [limit, setLimit] = useState(pageSize);
@@ -138,7 +130,8 @@ const Branch = memo(function DirectoryBranch({
 
   const directory = data && 'directory' in data ? data.directory : location;
   return <>
-    {folder ? <ProjectTreeRow className="remote-row remote-folder" directory relative={relative} expand={expand}>
+    {folder ? <ProjectTreeRow className="remote-row remote-folder" directory relative={relative} expand={expand}
+      onQuote={onInsert && (() => onInsert(location))}>
       <button className="remote-name" data-ignored={ignored} title={location} aria-expanded={open} onClick={() => {
         if (open) { setResult(undefined); setOpen(false); }
         else expand();
@@ -146,12 +139,12 @@ const Branch = memo(function DirectoryBranch({
         {pending && !data ? <LoadingOutlined className="remote-arrow" /> : <RightOutlined className="remote-arrow" rotate={open ? 90 : 0} />}
         {open ? <FolderOpenFilled /> : <FolderFilled />}<span dir="auto">{folder}</span>
       </button>
-      {onInsert && <Button type="text" size="small" className="remote-action" icon={<QuoteIcon />}
-        title="引用目录" aria-label={`引用目录 ${folder}`} onClick={() => onInsert(location)} />}
-    </ProjectTreeRow> : <ProjectTreeRow className="remote-root" directory relative="">
-      <FolderOpenFilled /><span dir="ltr" title={directory}>{directory || '~'}</span>
-      {onInsert && data && 'directory' in data && <Button type="text" size="small" icon={<QuoteIcon />}
-        aria-label="引用项目目录" title={`插入${typeof target === 'string' ? '本机' : '远端'}目录 ${directory}`} onClick={() => onInsert(directory)}>引用</Button>}
+    </ProjectTreeRow> : <ProjectTreeRow className="remote-root" directory relative=""
+      onQuote={onInsert && data && 'directory' in data ? () => onInsert(directory) : undefined}>
+      <FolderOpenFilled /><span className="root-path" title={directory}><bdi dir="ltr">{directory || '~'}</bdi></span>
+      <Tooltip title={typeof target === 'string' ? '更改本机目录' : '更改远端目录'} trigger={['hover', 'focus']}>
+        <Button type="text" size="small" aria-label="更改目录" icon={<SwapOutlined />} onClick={onChangeDirectory} />
+      </Tooltip>
     </ProjectTreeRow>}
     {open && <div className={folder ? 'remote-children' : 'remote-list'} aria-busy={pending}>
       {pending && !data && <div className="remote-state" role="status">正在读取…</div>}
@@ -178,8 +171,8 @@ const Branch = memo(function DirectoryBranch({
 });
 
 export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
-  projectId, projectName, target, onSelectMode, onInsert, access, onEdit, remoteReader,
-}: BrowserProps & { remoteReader?: DirectoryReader; onSelectMode?: (remote: boolean) => void; access: RootAccess; onEdit: () => void }) {
+  projectId, projectName, target, onSelectMode, onInsert, access, onChangeDirectory, remoteReader,
+}: BrowserProps & { remoteReader?: DirectoryReader; onSelectMode?: (remote: boolean) => void; access: RootAccess; onChangeDirectory: () => void }) {
   const reader = useMemo(() => typeof target !== 'string' && remoteReader
     ? remoteReader : createDirectoryReader(target), [target, remoteReader]);
   const [revision, setRevision] = useState(0);
@@ -235,13 +228,14 @@ export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
       <strong>{access.problem}</strong>
       <div dir="ltr">{local ? target : target.directory}</div>
       <Button size="small" aria-label="重试" loading={checking} onClick={retry}>重试</Button>
-      <Button size="small" type="link" onClick={onEdit}>编辑项目</Button>
+      <Button size="small" type="link" onClick={onChangeDirectory}>更改目录</Button>
     </div> : <>
     <div className="directory-tree" inert={access.offline} onClickCapture={e => {
       if ((e.target as Element).closest('.remote-file, .remote-root, .remote-folder')) select('');
     }}>
       <TreeContext.Provider value={tree}>
-        <Branch projectId={projectId} projectName={projectName} ignoredPaths={ignoredPaths} reader={reader} target={target} revision={revision} relative="" onInsert={onInsert} onFailure={access.check} subscribe={subscribe} />
+        <Branch projectId={projectId} projectName={projectName} ignoredPaths={ignoredPaths} reader={reader} target={target} revision={revision}
+          relative="" onInsert={onInsert} onChangeDirectory={onChangeDirectory} onFailure={access.check} subscribe={subscribe} />
       </TreeContext.Provider>
     </div>
     <ProjectChanges projectId={projectId} target={target} onIgnored={updateIgnored} selected={selection} select={select}

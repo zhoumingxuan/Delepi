@@ -21,7 +21,7 @@
 .remote-panel .directory-mode { min-width: 0; max-width: 100%; margin-right: auto; }
 .directory-mode > .anticon:last-child { font-size: 10px; }
 .remote-panel header > .anticon { font-size: 18px; color: #2867c1; }
-.remote-address, .remote-root > span:nth-child(2), .remote-name > span:last-child {
+.remote-address, .root-path, .remote-name > span:last-child {
   min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
 .remote-address { margin-left: 4px; font-size: 13px; }
@@ -33,7 +33,8 @@
   color: #263b55; font-size: 13px; font-weight: 600;
 }
 .remote-root > .anticon { font-size: 17px; color: #4c81d6; }
-.remote-root .ant-btn-text { font-size: 12px; color: #215bbb; gap: 4px; }
+.root-path { direction: rtl; text-align: left; }
+.remote-root .ant-btn-text { flex: none; color: #40658e; }
 .remote-list { flex: 1; min-height: 0; padding: 4px 10px 20px; overflow: auto; }
 .remote-row { height: 2.25em; border-radius: 6px; padding-right: 4px; color: #32435e; }
 .remote-row[hidden] { display: none; }

@@ -1,6 +1,6 @@
-import { useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { App, Button, Drawer, Dropdown, Input, Spin } from 'antd';
-import { SyncOutlined, ArrowUpOutlined, BranchesOutlined, CheckOutlined, CloudDownloadOutlined,
+import { SyncOutlined, ArrowUpOutlined, BranchesOutlined, CheckOutlined, CloudDownloadOutlined, DiffOutlined,
   FileOutlined, MinusOutlined, MoreOutlined, PlusOutlined, SearchOutlined, UndoOutlined } from '@ant-design/icons';
 import { canDiscard, type GitAction, type GitItem, type GitState, type VersionSource } from '@shared/project-files';
 import { usePaneSide } from './DockLayout';
@@ -16,30 +16,113 @@ const labels = { A: '新增', M: '修改', D: '删除', U: '未跟踪', C: '冲�
 const verbs = { stage: '暂存', unstage: '取消暂存', restore: '放弃更改', commit: '提交', fetch: '获取', pull: '拉取', sync: '同步', push: '推送', publish: '发布分支' };
 const same = (a: GitItem | undefined, b: GitItem) => a?.relative === b.relative && a.staged === b.staged;
 
-function GitDiff({ target, folder, state, file, close }: Repo & { file: GitItem; close: () => void }) {
-  const sidebar = usePaneSide('sidebar');
+function GitDiffFile({ target, folder, state, file, root, queue }: Repo & {
+  file: GitItem; root: HTMLElement; queue: RefObject<Promise<void>>;
+}) {
+  const section = useRef<HTMLElement>(null);
+  const compact = useRef(true);
+  const loaded = useRef<GitState | undefined>(undefined);
+  const [near, setNear] = useState(false);
   const [detail, setDetail] = useState<{ patch?: string; notice?: string }>();
   const [loading, setLoading] = useState(false);
+  useLayoutEffect(() => {
+    const node = section.current!;
+    // 屏外文件释放行索引，但为反向滚动保留实测高度，直到正文重新就绪。
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) node.style.height = entry.boundingClientRect.height + 'px';
+      setNear(entry.isIntersecting);
+    }, { root, rootMargin: '60% 0px' });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [root]);
+  useLayoutEffect(() => {
+    if (near && detail) section.current!.style.height = '';
+  }, [near, detail]);
   useEffect(() => {
+    if (loaded.current === state) return;
+    if (!near) { loaded.current = undefined; setDetail(undefined); return; }
     let active = true;
-    // 同一文件轮询时保留当前位置，切换文件由 key 重置整个对比。
     setLoading(true);
-    window.electronAPI.projectFiles.git({ action: 'diff', file, target, folder, root: state.root }).then(result => {
-      if (active) setDetail('patch' in result || 'notice' in result ? result :
-        { notice: 'error' in result ? result.error : '无法读取差异' });
-    }, () => { if (active) setDetail({ notice: '无法读取差异' }); })
-      .finally(() => { if (active) setLoading(false); });
+    // 只向主进程提交仍在视口附近的请求。快速滚动和关闭时取消尚未发送的排队项。
+    queue.current = queue.current.then(async () => {
+      if (!active) return;
+      try {
+        const result = await window.electronAPI.projectFiles.git({ action: 'diff', file, target, folder, root: state.root });
+        if (active) {
+          loaded.current = state;
+          setDetail('patch' in result || 'notice' in result ? result :
+            { notice: 'error' in result ? result.error : '无法读取差异' });
+        }
+      } catch {
+        if (active) setDetail({ notice: '无法读取差异' });
+      } finally {
+        if (active) setLoading(false);
+      }
+    });
     return () => { active = false; };
-  }, [target, folder, state, file]);
-  const labels = detail?.notice?.split(' → ') ?? (file.staged ? ['上次提交', '暂存区'] : ['暂存区', '工作区']);
-  return <Drawer open className="project-versions" mask={false} placement={sidebar === 'right' ? 'left' : 'right'}
+  }, [near, target, folder, state, file, queue]);
+  const sides = detail?.notice?.split(' → ') ?? (file.staged ? ['上次提交', '暂存区'] : ['暂存区', '工作区']);
+  return <article ref={section} className="git-diff-file" aria-busy={near && loading}>
+    <div className="git-diff-title">
+      <FileOutlined /><span title={file.relative}>{file.relative}</span>
+      {loading && near && <Spin size="small" delay={200} />}
+      <small>{file.staged ? '已暂存' : '未暂存'}</small>
+    </div>
+    {near && detail?.patch
+      ? <DiffView patch={detail.patch} full scrollRoot={root} compactRef={compact} leftLabel={sides[0]} rightLabel={sides[1]} />
+      : <div className="git-diff-notice" role="status">{near && (detail?.notice || '正在读取差异…')}</div>}
+  </article>;
+}
+
+function GitDiff({ file, close, ...repo }: Repo & { file: GitItem; close: () => void }) {
+  const sidebar = usePaneSide('sidebar');
+  const [root, setRoot] = useState<HTMLDivElement | null>(null);
+  const queue = useRef(Promise.resolve());
+  const { files } = repo.state;
+  const ordered = [...files.filter(f => f.staged), ...files.filter(f => !f.staged)];
+  const fileCount = new Set(files.map(f => f.relative)).size;
+  useLayoutEffect(() => {
+    if (!root) return;
+    const list = root.firstElementChild!;
+    const index = ordered.findIndex(f => same(file, f));
+    if (index < 0) return;
+    // 前面的文件可能仍在读取，内容展开时保持定位，用户自行滚动即停止跟随。
+    let item: Element | null = null;
+    let last = root.scrollTop;
+    const align = () => {
+      // 等抽屉挂载后再取元素，后续轮询即使改变顺序也跟随同一个文件。
+      item ??= list.children.item(index);
+      if (!item?.isConnected || !root.clientHeight) return;
+      root.scrollTop += item.getBoundingClientRect().top - root.getBoundingClientRect().top;
+      last = root.scrollTop;
+    };
+    const observer = new ResizeObserver(align);
+    // 自动定位期间仅使用目标文件作锚点，避免浏览器对上方异步加载的内容再次补偿。
+    root.style.overflowAnchor = 'none';
+    const stop = () => {
+      observer.disconnect();
+      root.style.overflowAnchor = '';
+    };
+    const scroll = () => { if (root.scrollTop !== last) stop(); };
+    // Drawer 的 Portal 首次挂载时可能尚未进入文档，由首次尺寸回调负责定位。
+    observer.observe(list);
+    observer.observe(root);
+    root.addEventListener('scroll', scroll);
+    root.addEventListener('pointerdown', stop);
+    return () => {
+      stop();
+      root.removeEventListener('scroll', scroll);
+      root.removeEventListener('pointerdown', stop);
+    };
+  }, [root, file]);
+  return <Drawer open className="project-versions" mask={false} closable={{ placement: 'end' }}
+    placement={sidebar === 'right' ? 'left' : 'right'}
     size="calc(100vw - min(30vw, var(--sidebar-width, clamp(228px, 18vw, 276px))))"
-    title={<div className="version-heading"><BranchesOutlined />{file.staged ? '已暂存' : '未暂存'}
-      {loading && detail && <Spin size="small" delay={200} />}
-      <span title={file.relative}>{file.relative}</span></div>} onClose={close}>
-    <div className="version-comparison" aria-busy={loading}>{detail?.patch
-      ? <DiffView patch={detail.patch} full leftLabel={labels[0]} rightLabel={labels[1]} />
-      : <div role="status">{detail ? detail.notice : <Spin aria-label="正在读取差异" />}</div>}</div>
+    title={<div className="version-heading"><BranchesOutlined />全部差异<span>{fileCount} 个文件</span></div>} onClose={close}>
+    <div className="git-diff-stack" ref={setRoot} tabIndex={0} aria-label="全部文件差异">
+      <div>{root && ordered.map(item => <GitDiffFile key={item.relative + ':' + item.staged}
+        {...repo} file={item} root={root} queue={queue} />)}</div>
+    </div>
   </Drawer>;
 }
 
@@ -58,7 +141,7 @@ export function GitPanel({ target, folder, state, busy, setBusy, loading, histor
     state.conflicts ? '请先解决冲突并暂存' : !branch ? '当前未检出分支' :
     !staged.length ? '请先暂存要提交的文件' : !summary.trim() ? '请填写提交说明' : '';
   const diff = selected && files.find(item => same(selected, item));
-  useEffect(() => { if (historyOpen || !diff) select(undefined); }, [historyOpen, diff]);
+  useEffect(() => { if (historyOpen || !files.length) select(undefined); }, [historyOpen, files.length]);
 
   async function run(action: GitAction, paths?: string[], destination = remote) {
     if (blocked) return;
@@ -128,7 +211,7 @@ export function GitPanel({ target, folder, state, busy, setBusy, loading, histor
         const active = same(diff, file);
         return <div className="git-line git-file" key={relative} data-active={active}>
           <button className="change-file" data-kind={status} title={relative} aria-pressed={active}
-            onClick={() => select(file)}>
+            onClick={() => select({ ...file })}>
             <FileOutlined /><span><span className="git-name">{relative.slice(split + 1)}</span>{split > 0 && <small>{relative.slice(0, split)}</small>}</span>
             <b title={labels[status]} aria-label={labels[status]}>{status}</b>
           </button>
@@ -155,6 +238,8 @@ export function GitPanel({ target, folder, state, busy, setBusy, loading, histor
       {!!remote && <span className="git-tracking" title={upstream + ' · 待拉取 ' + behind + '，待推送 ' + ahead}>
         ↓{behind} ↑{ahead}
       </span>}
+      {!!files.length && <Button type="text" size="small" icon={<DiffOutlined />} aria-label="查看全部差异"
+        title="查看全部差异" onClick={() => select({ ...(staged[0] ?? files[0]) })} />}
       {!!remotes.length && <Dropdown trigger={['click']} disabled={blocked} menu={{ items: [
         ...remotes.map(name => ({ key: 'fetch:' + name, icon: <CloudDownloadOutlined />, label: '获取 ' + name,
           disabled: !!state.prefix, onClick: () => run('fetch', undefined, name) })),
@@ -189,7 +274,7 @@ export function GitPanel({ target, folder, state, busy, setBusy, loading, histor
       placeholder="筛选文件" value={filter} onChange={e => setFilter(e.target.value)} />}
     {group(true)}{group(false)}
     {!visible && <div className="history-empty">{filter ? '无匹配文件' : '没有未提交的更改'}</div>}
-    {diff && !historyOpen && <GitDiff key={diff.relative + ':' + diff.staged} state={state} folder={folder} target={target}
-      file={diff} close={() => select(undefined)} />}
+    {selected && !!files.length && !historyOpen && <GitDiff state={state} folder={folder} target={target}
+      file={selected} close={() => select(undefined)} />}
   </div>;
 }

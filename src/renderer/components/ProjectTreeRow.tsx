@@ -1,7 +1,7 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { App, Button, Dropdown, Input, Modal, type InputRef, type MenuProps } from 'antd';
-import { BranchesOutlined, CheckOutlined, CloseOutlined, DeleteOutlined, EditOutlined, EyeOutlined, FileAddOutlined, FolderAddOutlined, MoreOutlined, SaveOutlined } from '@ant-design/icons';
+import { BranchesOutlined, CheckOutlined, CloseOutlined, DeleteOutlined, EditOutlined, EyeOutlined, FileAddOutlined, FolderAddOutlined, MessageOutlined, MoreOutlined, SaveOutlined } from '@ant-design/icons';
 import type { TreeAction, VersionSource } from '@shared/project-files';
 import { EditingFiles } from '../lib/editing-files';
 
@@ -15,8 +15,9 @@ export const TreeContext = createContext<{
 
 const labels = { newFile: '新建文件', newFolder: '新建文件夹', rename: '重命名', delete: '删除' };
 
-export function ProjectTreeRow({ relative, directory, className, expand, children, link, onPreview }: {
+export function ProjectTreeRow({ relative, directory, className, expand, children, link, onPreview, onQuote }: {
   onPreview?: () => void;
+  onQuote?: () => void;
   relative: string; directory: boolean; className: string; expand?: () => void; children: ReactNode; link?: boolean;
 }) {
   const { target, refresh, actions, history, repository } = useContext(TreeContext);
@@ -89,26 +90,30 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
     finally { setPending(false); }
   }
 
+  const items: MenuProps['items'] = [];
+  if (onQuote) items.push({ key: 'quote', label: '引用到对话', icon: <MessageOutlined /> });
+  if (editable) {
+    if (onPreview) items.push({ key: 'preview', label: '预览', icon: <EyeOutlined /> });
+    if (directory) items.push(
+      { key: 'newFile', label: labels.newFile, icon: <FileAddOutlined /> },
+      { key: 'newFolder', label: labels.newFolder, icon: <FolderAddOutlined /> },
+      { key: 'repository', label: '查看 Git 仓库', icon: <BranchesOutlined /> },
+    );
+    else items.push(
+      { key: 'saveAs', label: '另存为…', icon: <SaveOutlined /> },
+      { key: 'history', label: '版本记录', icon: <BranchesOutlined /> },
+    );
+    if (!root) items.push(
+      { key: 'rename', label: labels.rename, icon: <EditOutlined />, extra: 'F2', disabled: inUse },
+      { key: 'delete', label: labels.delete, icon: <DeleteOutlined />, danger: true, disabled: inUse },
+    );
+  }
   const menu: MenuProps = {
-    items: [
-      ...(onPreview ? [{ key: 'preview', label: '预览', icon: <EyeOutlined /> }] : []),
-      ...(!directory ? [
-        { key: 'saveAs', label: '另存为…', icon: <SaveOutlined /> },
-        { key: 'history', label: '版本记录', icon: <BranchesOutlined /> },
-      ] : []),
-      ...(directory ? [
-        { key: 'newFile', label: labels.newFile, icon: <FileAddOutlined /> },
-        { key: 'newFolder', label: labels.newFolder, icon: <FolderAddOutlined /> },
-        { key: 'repository', label: '查看 Git 仓库', icon: <BranchesOutlined /> },
-      ] : []),
-      ...(!root ? [
-        { key: 'rename', label: labels.rename, icon: <EditOutlined />, extra: 'F2', disabled: inUse },
-        { key: 'delete', label: labels.delete, icon: <DeleteOutlined />, danger: true, disabled: inUse },
-      ] : []),
-    ],
+    items,
     onClick: ({ key }) => {
       setContext(false);
-      if (key === 'preview') onPreview?.();
+      if (key === 'quote') onQuote?.();
+      else if (key === 'preview') onPreview?.();
       else if (key === 'saveAs') void saveAs();
       else if (key === 'history') history(relative);
       else if (key === 'repository') repository(relative);
@@ -132,7 +137,7 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
     {error && <small role="alert">{error}</small>}
   </div>;
   return <>
-    <Dropdown trigger={['contextMenu']} menu={menu} disabled={!editable || pending}
+    <Dropdown trigger={['contextMenu']} menu={menu} disabled={!items.length || pending}
       open={context} onOpenChange={setContext}>
       <div ref={row} className={className} data-editing={directory ? undefined : inUse} hidden={action === 'rename'}
         onKeyDown={event => {
@@ -144,7 +149,7 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
           event.stopPropagation();
         }}>
         {children}
-        {editable && (root ? actions && createPortal(<>
+        {items.length > 0 && (root ? actions && createPortal(<>
           <Button type="text" size="small" title="新建文件" aria-label="新建文件" onClick={() => start('newFile')} icon={<FileAddOutlined />} />
           <Button type="text" size="small" title="新建文件夹" aria-label="新建文件夹" onClick={() => start('newFolder')} icon={<FolderAddOutlined />} />
         </>, actions) : <Dropdown trigger={['click']} menu={menu} disabled={pending}>

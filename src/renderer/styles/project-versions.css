@@ -1,5 +1,4 @@
 .version-heading, .version-toolbar, .version-footer { display: flex; align-items: center; gap: 10px; }
-.version-heading { padding-right: 30px; }
 .version-heading > span:last-child { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; color: #60728d; font-size: 14px; font-weight: 400; }
 .version-footer { padding-top: 4px; flex-wrap: wrap; }

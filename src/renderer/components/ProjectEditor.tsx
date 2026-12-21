@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Alert, Button, Flex, Form, Input, InputNumber, Modal, Segmented, Switch, Typography, Upload } from 'antd';
+import { Alert, Button, Flex, Form, Input, InputNumber, Modal, Segmented, Switch, Typography, Upload, type InputRef } from 'antd';
 import { ApiOutlined, BranchesOutlined } from '@ant-design/icons';
 import { isAbsoluteDirectory, projectSsh, sshStatus, sshTarget, type ProjectSsh, type SshStatus } from '@shared/project-ssh';
 import type { Project } from '../hooks/useProjects';
@@ -9,11 +9,13 @@ import { LocalPathInput } from './LocalPathInput';
 export type ProjectDetails = Project;
 type Props = {
   initial: ProjectDetails;
+  focusDirectory?: 'local' | 'ssh';
   onSave: (value: ProjectDetails, initGit: boolean) => Promise<boolean>;
   onCancel: () => void;
 };
 
-export function ProjectEditor({ initial, onSave, onCancel }: Props) {
+export function ProjectEditor({ initial, focusDirectory, onSave, onCancel }: Props) {
+  const directoryInput = useRef<InputRef>(null);
   const [name, setName] = useState(initial.name);
   const [path, setPath] = useState(initial.path);
   const [isLocal, setIsLocal] = useState(initial.isLocal);
@@ -33,12 +35,13 @@ export function ProjectEditor({ initial, onSave, onCancel }: Props) {
   const revision = useRef(0);
   const target = sshTarget(remote);
   const ssh = isLocal ? undefined : projectSsh(remote);
+  const localEditable = isLocal || isAbsoluteDirectory(initial.path);
   const localValid = isAbsoluteDirectory(path.trim());
   const saved = remote.authId && remote.authType === method;
   const draft: SshCredentials | undefined = !secret ? undefined :
     method === 'password' ? { type: method, password: secret } : { type: method, privateKey: secret, passphrase };
   const ready = !!ssh && !!(saved || draft);
-  const valid = !!name.trim() && (isLocal ? localValid : ready && !pendingHost && !testing &&
+  const valid = !!name.trim() && (!localEditable || localValid) && (isLocal || ready && !pendingHost && !testing &&
     status !== 'key' && status !== 'auth' && status !== 'changed');
 
   function clearSecret() {
@@ -94,7 +97,7 @@ export function ProjectEditor({ initial, onSave, onCancel }: Props) {
         if ('error' in result) return setError(result.error);
         Object.assign(ssh, result);
       }
-      const ok = await onSave({ id: initial.id, name: name.trim(), isLocal, path: isLocal ? path.trim() : initial.path, ssh }, initGit);
+      const ok = await onSave({ id: initial.id, name: name.trim(), isLocal, path: localEditable ? path.trim() : initial.path, ssh }, initGit);
       if (!ok && ssh && draft) void window.electronAPI.ssh.forget(ssh);
     } catch { setError('无法保存项目设置'); }
     finally { setSaving(false); }
@@ -111,18 +114,20 @@ export function ProjectEditor({ initial, onSave, onCancel }: Props) {
     } catch { if (id === revision.current) setError('请选择 64 KB 以内的私钥文件'); }
   }
 
-  const pathError = isLocal && !!path.trim() && !localValid;
+  const pathError = localEditable && !!path.trim() && !localValid;
   return <Modal open centered className="project-dialog" title={initial.id ? '编辑项目' : '新建项目'}
+    afterOpenChange={open => { if (open) directoryInput.current?.focus({ cursor: 'all' }); }}
     onCancel={() => { if (!saving) onCancel(); }} okText={initial.id ? '保存' : '创建'} cancelText="取消"
     okButtonProps={{ disabled: !valid }} confirmLoading={saving} onOk={save}>
     <Form component="div" layout="vertical" className="project-form" disabled={saving} inert={saving}>
       <Form.Item label="项目名称" htmlFor="project-name">
-        <Input id="project-name" autoFocus maxLength={60} placeholder="例如，季度报告" value={name}
+        <Input id="project-name" autoFocus={!focusDirectory} maxLength={60} placeholder="例如，季度报告" value={name}
           onChange={e => setName(e.target.value)} />
       </Form.Item>
-      <Form.Item label={<Typography.Text disabled={!isLocal}>本机目录</Typography.Text>} htmlFor="project-path"
+      <Form.Item label={<Typography.Text disabled={!localEditable}>本机目录</Typography.Text>} htmlFor="project-path"
         validateStatus={pathError ? 'error' : undefined} help={pathError ? '请填写本机绝对路径' : undefined}>
-        <LocalPathInput id="project-path" directoryOnly disabled={!isLocal} value={path} onChange={setPath} />
+        <LocalPathInput id="project-path" inputRef={focusDirectory === 'local' ? directoryInput : undefined}
+          directoryOnly disabled={!localEditable} value={path} onChange={setPath} />
       </Form.Item>
       <Flex className="project-option" justify="space-between" align="center">
         <Typography.Text><ApiOutlined /> 远端连接（SSH）</Typography.Text>
@@ -169,7 +174,7 @@ export function ProjectEditor({ initial, onSave, onCancel }: Props) {
           </div>}
         <Form.Item label="远端目录" htmlFor="ssh-directory" validateStatus={target && !ssh ? 'error' : undefined}
           help={target && !ssh ? '远端目录请以 / 或 ~/ 开头。' : undefined}>
-          <Input id="ssh-directory" value={remote.directory} placeholder="留空使用 ~/"
+          <Input id="ssh-directory" ref={focusDirectory === 'ssh' ? directoryInput : undefined} value={remote.directory} placeholder="留空使用 ~/"
             onChange={e => change({ directory: e.target.value })} />
         </Form.Item>
         {remote.host && remote.username && !target &&
@@ -193,7 +198,7 @@ export function ProjectEditor({ initial, onSave, onCancel }: Props) {
         <Switch checked={initGit} aria-label="自动 Git 跟踪" onChange={setInitGit} />
       </Flex>}
       {!isLocal && initGit && <Typography.Text type="secondary">优先使用远端仓库，无可用仓库时在本机建立版本缓存。</Typography.Text>}
-      <Typography.Text type="secondary">项目目录是默认交付位置。</Typography.Text>
+      <Typography.Text type="secondary">项目目录是默认交付位置。{initial.id && '更改目录不会移动现有文件。'}</Typography.Text>
     </Form>
   </Modal>;
 }

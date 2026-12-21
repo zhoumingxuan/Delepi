@@ -1,18 +1,23 @@
 const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
 // 只索引补丁已有的行。行号 0 表示该侧留空，文本仍引用原行，避免为大文件逐行创建视图对象。
-export function diffLines(patch: string, full: boolean, split: boolean) {
+export function diffLines(patch: string, full: boolean, split: boolean, compact = false) {
   const lines = patch.split(/\r?\n/);
   if (lines.at(-1) === '') lines.pop();
+  const sourceLength = lines.length;
   const left = new Uint32Array(lines.length), right = new Uint32Array(lines.length);
   const before = new Uint32Array(lines.length), after = new Uint32Array(lines.length);
   const changes: number[] = [];
   let count = 0, additions = 0, removals = 0, digits = 1;
   let old = 1, next = 1, oldRemaining = 0, newRemaining = 0;
   let removing = 0, adding = 0, changing = false;
+  let context = 0;
+  let foldable = false;
+  let fileCount = 0;
   const start = full ? lines.findIndex(line => header.test(line)) : -1;
-  for (let i = Math.max(start, 0); i < lines.length; i++) {
+  for (let i = Math.max(start, 0); i < sourceLength; i++) {
     const line = lines[i];
+    context = line[0] === ' ' ? context + 1 : 0;
     const hunk = line.startsWith('@@') && header.exec(line);
     if (hunk) {
       old = Number(hunk[1]);
@@ -29,10 +34,43 @@ export function diffLines(patch: string, full: boolean, split: boolean) {
     }
     // 块内的 --- / +++ 是正文，块外的文件头不能计入增删。
     const inside = oldRemaining > 0 || newRemaining > 0;
+    if (!inside && (line.startsWith('diff --git ') || line.startsWith('Index: '))) {
+      fileCount++;
+      // 同一路径的普通修改只显示一次文件名。新增、删除、重命名和权限信息原样保留。
+      const name = lines[i + 2]?.slice(6);
+      if (name && line === 'diff --git a/' + name + ' b/' + name && lines[i + 1].startsWith('index ') &&
+        lines[i + 2] === '--- a/' + name && lines[i + 3] === '+++ b/' + name) {
+        foldable = true;
+        if (compact) {
+          before[count++] = lines.push(name) - 1;
+          changing = false;
+          i += 3;
+          continue;
+        }
+      }
+    }
     if (hunk || (!inside && /^(?:diff |index |Index: |===|--- |\+\+\+ |new file |deleted file |rename |similarity |old mode |new mode |Binary files )/.test(line))) {
       changing = false;
       before[count++] = i;
       continue;
+    }
+    // 全文补丁常只有一个 @@。每处改动前后各留三行，行号仍按原文推进。
+    if (inside && (context === 4 || (full && !count && context === 1))) {
+      let end = i + 1;
+      while (end < sourceLength && lines[end][0] === ' ') end++;
+      const skip = end - i - (full && end === sourceLength ? 0 : 3);
+      if (skip > 1) {
+        foldable = true;
+        if (compact) {
+          before[count++] = lines.push('⋯  ' + skip + ' 行未更改') - 1;
+          old += skip;
+          next += skip;
+          oldRemaining -= skip;
+          newRemaining -= skip;
+          i += skip - 1;
+          continue;
+        }
+      }
     }
     const del = line[0] === '-', add = line[0] === '+';
     if ((del || add) && !changing) {
@@ -55,5 +93,5 @@ export function diffLines(patch: string, full: boolean, split: boolean) {
     count = Math.max(count, row + 1);
   }
   digits = Math.max(digits, String(Math.max(old, next) - 1).length);
-  return { lines, left, right, before, after, count, additions, removals, changes, digits };
+  return { lines, left, right, before, after, count, additions, removals, changes, digits, foldable, fileCount };
 }

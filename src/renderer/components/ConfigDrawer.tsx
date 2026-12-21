@@ -1059,7 +1059,7 @@ export const ConfigDrawer = memo(function ConfigDrawer({
     <Drawer
       title="设置"
       placement="right"
-      closable={!profileActionLoading}
+      closable={profileActionLoading ? false : { placement: "end" }}
       width={drawerWidth}
       open={open}
       onClose={() => {

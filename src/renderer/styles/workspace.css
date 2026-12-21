@@ -44,10 +44,11 @@
 .nav-item > .anticon, .project-filter > .anticon { font-size: 16px; color: #516580; }
 .workspace .nav-item:hover, .conversation-row:hover, .workspace .history-heading button:hover { background: var(--row-hover); }
 .nav-item kbd { margin-left: auto; color: #69778e; font: 12px 'Segoe UI', sans-serif; border: 1px solid #dce2ec; border-radius: 5px; padding: 1px 6px 2px; background: #fff9; }
-.project-filter { width: auto; margin: 0 16px; padding: 0 6px 0 12px; gap: 2px; }
+.project-filter { width: auto; margin: 0 1em; padding: 0 .35em; gap: .15em; }
 .project-filter:is(:hover, :focus-within) { background: var(--row-hover); }
 .project-filter .ant-select { flex: 1; min-width: 0; }
-.project-filter .ant-btn { color: #62738e; }
+.project-filter .ant-btn { flex: none; color: #62738e; }
+.project-filter .ant-btn:enabled:hover { color: var(--blue); background: #e0ecfc; }
 .workspace-sidebar .project-tabs { flex: 1; min-height: 0; margin-top: 8px; }
 .workspace-sidebar .project-tabs > .ant-tabs-nav { flex: none; margin: 0 14px; }
 .project-tabs .ant-tabs-body-holder { min-height: 0; overflow: hidden; }
@@ -105,12 +106,12 @@
 .workspace-sidebar:has(.project-tabs) .brand { padding-block: clamp(.48em, 1.6vh, 1em); }
 .workspace-sidebar:has(.project-tabs) .nav-actions { gap: .3em; padding-bottom: .35em; }
 @container stage (height < 44rem) {
-  .workspace-sidebar:has(.project-tabs) .nav-actions:has(.ant-btn + .ant-btn) {
+  .workspace-sidebar:has(.project-tabs) .nav-actions:has(.ant-btn + .ant-btn:not(.nav-item)) {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.3em), 1fr));
     padding-inline: .62em;
   }
   .workspace-sidebar .nav-actions .ant-btn { height: auto; gap: .3em; padding-inline: .18em; font-size: .92em; }
-  .workspace-sidebar .nav-actions:has(.ant-btn + .ant-btn) .ant-btn-icon { display: none; }
+  .workspace-sidebar .nav-actions:has(.ant-btn + .ant-btn:not(.nav-item)) .ant-btn-icon { display: none; }
   .workspace-sidebar .nav-actions .nav-item { grid-column: 1 / -1; }
 }
 .workspace-header, .workspace-inspector .task-heading { flex: none; height: 58px; display: flex; align-items: center; gap: 6px; padding: 0 18px; border-bottom: 1px solid var(--line); }
@@ -220,6 +221,7 @@
 .file-preview td:not(.word-pages *) { border: 1px solid #d3daea; padding: 5px 10px; }
 @container stage (width < 740px) {
   .workspace .sidebar-slot:not([hidden]) { position: absolute; inset: 0 auto 0 0; z-index: 6; box-shadow: 6px 0 24px #1c31511c; }
+  .workspace .workspace-sidebar { width: min(90cqw, var(--sidebar-width, 20em)); }
   .workspace .sidebar-slot + .pane-divider { display: none; }
 }
 @container stage (max-width: 860px) {

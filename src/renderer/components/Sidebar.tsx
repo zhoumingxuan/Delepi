@@ -1,5 +1,5 @@
 import { memo, useCallback, useMemo, useState } from 'react';
-import { App, Button, Dropdown, Input, Modal, Select, Tabs } from 'antd';
+import { App, Button, Dropdown, Input, Modal, Select, Tabs, Tooltip } from 'antd';
 import {
   CloudServerOutlined, DesktopOutlined, FolderOutlined, FolderAddOutlined, ClearOutlined, DatabaseOutlined, DeleteOutlined, EditOutlined, HddOutlined,
   MessageOutlined, MoreOutlined, PlusOutlined, SearchOutlined, SettingOutlined, TeamOutlined,
@@ -70,8 +70,10 @@ export const Sidebar = memo(function Sidebar({
   const ssh = remote ? project.ssh : undefined;
   const remoteReader = useMemo(() => ssh && createDirectoryReader(ssh), [project?.id, ssh]);
   const folder = directory === 'ssh' ? ssh : directory === 'local' && hasLocal ? project?.path : undefined;
-  const [editor, setEditor] = useState<ProjectDetails | null>(null);
-  const editProject = useCallback(() => { if (project) setEditor(project); }, [project]);
+  const [editor, setEditor] = useState<{ initial: ProjectDetails; focusDirectory?: 'local' | 'ssh' }>();
+  const changeDirectory = useCallback(() => {
+    if (project && directory) setEditor({ initial: project, focusDirectory: directory });
+  }, [project, directory]);
   const selectMode = useCallback((remote: boolean) => { if (filter) onBrowse(filter, remote); }, [filter, onBrowse]);
   const [limit, setLimit] = useState(50);
   const running = conversations.filter(c => c.isRunning).length;
@@ -174,29 +176,35 @@ export const Sidebar = memo(function Sidebar({
         </Button>
       </div>
       <div className="project-filter">
-        <FolderOutlined />
-        <Select aria-label="切换项目" value={filter} variant="borderless" disabled={!historyReady || workspace.loading} loading={!historyReady || workspace.loading}
+        {!project && <FolderOutlined />}
+        <Select aria-label="切换项目" value={filter} variant="borderless" styles={{ popup: { root: { minWidth: 'min(20em, 90vw)' } } }}
+          disabled={!historyReady || workspace.loading} loading={!historyReady || workspace.loading}
           onChange={id => {
             const next = projects.find(p => p.id === id);
             setRunningOnly(false);
             setLimit(50);
             onSelectProject(id);
-            if (next && (next.isLocal ? !isAbsoluteDirectory(next.path) : !next.ssh)) setEditor(next);
+            if (next && (next.isLocal ? !isAbsoluteDirectory(next.path) : !next.ssh)) setEditor({ initial: next });
           }}
           options={[{ value: '', label: '全部项目' }, { value: 'none', label: '未归类' },
             ...projects.map(p => ({ value: p.id, label: p.name }))]} />
+        {project && <Tooltip title="编辑项目" trigger={['hover', 'focus']}>
+          <Button type="text" size="small" icon={<EditOutlined />} aria-label="编辑项目" onClick={() => setEditor({ initial: project })} />
+        </Tooltip>}
+        <Tooltip title="新建项目" trigger={['hover', 'focus']}>
+          <Button type="text" size="small" icon={<FolderAddOutlined />} aria-label="新建项目" disabled={workspace.loading || !!workspace.unavailable}
+            onClick={() => setEditor({ initial: { id: '', name: '', path: '', isLocal: true } })} />
+        </Tooltip>
         {project && <Dropdown trigger={['click']} menu={{
           items: [{ key: 'edit', label: '编辑项目' }, { key: 'delete', label: '删除项目', danger: true }],
           onClick: ({ key }) => {
-            if (key === 'edit') setEditor(project);
+            if (key === 'edit') setEditor({ initial: project });
             else modal.confirm({ title: '删除「' + project.name + '」？', content: '保留所有对话和本地文件。',
               okText: '删除项目', okButtonProps: { danger: true }, onOk: async () => {
                 if (await remove(project.id)) await selectHistory('');
               } });
           },
-        }}><Button type="text" size="small" icon={<MoreOutlined />} aria-label="项目管理" /></Dropdown>}
-        <Button type="text" size="small" icon={<FolderAddOutlined />} title="新建项目" aria-label="新建项目" disabled={workspace.loading || !!workspace.unavailable}
-          onClick={() => setEditor({ id: '', name: '', path: '', isLocal: true })} />
+        }}><Button type="text" size="small" icon={<MoreOutlined />} aria-label="项目管理" title="项目管理" /></Dropdown>}
       </div>
       {workspace.unavailable && <div role="alert">{workspace.unavailable}
         <Button type="link" size="small" onClick={workspace.reload}>重试</Button></div>}
@@ -208,9 +216,9 @@ export const Sidebar = memo(function Sidebar({
           { key: 'history', label: '历史对话', children: history },
           { key: 'directory', label: '项目文件', children: folder
             ? <ProjectDirectoryPanel key={JSON.stringify([project.id, folder])} projectId={project.id} projectName={project.name} target={folder}
-                remoteReader={remoteReader} access={access} onEdit={editProject}
+                remoteReader={remoteReader} access={access} onChangeDirectory={changeDirectory}
                 onInsert={onInsert} onSelectMode={hasLocal && ssh ? selectMode : undefined} />
-            : <Button type="link" onClick={() => setEditor(project)}>设置项目目录</Button> },
+            : <Button type="link" onClick={changeDirectory}>设置项目目录</Button> },
         ]} />}
       <div className="sidebar-footer">
         <button className="nav-item" onClick={() => onSettings('team')}><TeamOutlined />人员与技能</button>
@@ -218,7 +226,7 @@ export const Sidebar = memo(function Sidebar({
         <button className="nav-item" onClick={() => onSettings('model')}><SettingOutlined />设置</button>
         <div className="local-note" title="对话记录保存在本机。执行时仍会调用配置的模型服务。"><HddOutlined />对话保存在本机</div>
       </div>
-      {editor && <ProjectEditor initial={editor} onCancel={() => setEditor(null)}
+      {editor && <ProjectEditor {...editor} onCancel={() => setEditor(undefined)}
         onSave={async (value, initGit) => {
           const id = await update(value);
           if (id) {
@@ -230,9 +238,13 @@ export const Sidebar = memo(function Sidebar({
             }
             if (value.id) {
               await selectHistory(id);
-              onBrowse(id, !value.isLocal && (editor.isLocal || !value.path || directory === 'ssh'));
+              const previous = editor.initial;
+              const remoteChanged = !value.isLocal && (previous.isLocal || previous.ssh?.directory !== value.ssh?.directory);
+              if (remoteChanged || previous.path !== value.path || previous.isLocal !== value.isLocal) {
+                onBrowse(id, remoteChanged);
+              }
             } else onSelectProject(id);
-            setEditor(null);
+            setEditor(undefined);
             setRunningOnly(false);
           }
           return !!id;

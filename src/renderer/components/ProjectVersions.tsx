@@ -305,7 +305,7 @@ function ProjectVersions({ source, close, afterSave }: { source: VersionSource; 
     size={afterSave ? 'calc(100vw - min(30vw, var(--sidebar-width, clamp(228px, 18vw, 276px))))' : 'max(85vw, min(64rem, 100vw))'}
     mask={!afterSave}
     title={<div className="version-heading"><BranchesOutlined />版本记录<span title={source.relative}>{source.relative}</span></div>}
-    closable={!saving} keyboard={!saving} onClose={close}
+    closable={saving ? false : { placement: 'end' }} keyboard={!saving} onClose={close}
     footer={<div className="version-footer">
       <span>{remote ? 'Git · 本机缓存' : 'Git · 本机项目'}</span>
       {view?.changed && <Input aria-label="提交说明" placeholder="提交说明（选填）" maxLength={120}
