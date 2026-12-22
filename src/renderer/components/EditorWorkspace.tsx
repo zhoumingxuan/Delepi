@@ -220,6 +220,7 @@ function TabBar({ item, workspace }: { item: Tab; workspace: Workspace }) {
           ref={t.active ? current : undefined}>
           <FileLabel tab={t} workspace={workspace}>
             <button role="tab" aria-selected={t.active} aria-label={t.file.name + (same ? ' · ' + place + ' ' + path : '')}
+              aria-description={t.dirty ? '未保存' : undefined}
               title={place + ' · ' + path + (t.dirty ? ' · 未保存' : '')}
               draggable={!item.popup} onDragStart={e => {
                 e.dataTransfer.effectAllowed = 'move';
@@ -327,17 +328,20 @@ export function EditorWorkspace({ workspace, docked, wide, onToggle, standalone,
     const surface = standalone && !tab.popup;
     const canReturn = !panels.length || scope(tab.file) === scope(panels[0].file);
     const multiple = tab.popup ? tabs.some(t => t !== tab && t.popup === tab.popup) : panels.length > 1;
-    const heading = !multiple && <FileLabel tab={tab} workspace={workspace}>
-      <strong title={tab.popup && canReturn ? '拖回主窗口' : tab.file.target} draggable={!!tab.popup && canReturn}
-        onDragStart={event => {
-          if (!tab.popup || !canReturn) return;
-          event.dataTransfer.effectAllowed = 'move';
-          event.dataTransfer.setData('application/x-delepi-return', 'editor');
-          setReturning(tab);
-        }} onDragEnd={() => { setOver(false); setReturning(undefined); }}>
-        {tab.popup && canReturn && <HolderOutlined />}{tab.file.name}
-      </strong>
-    </FileLabel>;
+    const heading = !multiple && <>
+      <FileLabel tab={tab} workspace={workspace}>
+        <strong title={tab.popup && canReturn ? '拖回主窗口' : tab.file.target} draggable={!!tab.popup && canReturn}
+          onDragStart={event => {
+            if (!tab.popup || !canReturn) return;
+            event.dataTransfer.effectAllowed = 'move';
+            event.dataTransfer.setData('application/x-delepi-return', 'editor');
+            setReturning(tab);
+          }} onDragEnd={() => { setOver(false); setReturning(undefined); }}>
+          {tab.popup && canReturn && <HolderOutlined />}{tab.file.name}
+        </strong>
+      </FileLabel>
+      <span className="editor-file-dirty" aria-hidden={!tab.dirty} role="img" aria-label="未保存" title="未保存" />
+    </>;
     const controls = surface
       ? <Button type="text" size="small" title="在主窗口中打开" aria-label="在主窗口中打开"
           icon={<ImportOutlined />} onClick={showChat} />
@@ -356,7 +360,7 @@ export function EditorWorkspace({ workspace, docked, wide, onToggle, standalone,
       render: (actions, content, footer) =>
         <section className={'text-editor file-viewer document-editor' + (kind === 'word' || kind === 'sheet' ? ' office-viewer' : '')}
           hidden={!visible} data-group={tab.group} data-docked={!tab.popup && docked}>
-          <div className="editor-heading">{heading}<span className="editor-status" />{actions}
+          <div className="editor-heading">{heading}<span className="editor-heading-spacer" />{actions}
             {!tab.popup && !standalone && <Button type="text" aria-label={wide ? (docked ? '放大编辑区' : '与对话并排') : '收起编辑器'}
               icon={!wide ? <MinusOutlined /> : docked ? <ExpandOutlined /> : <LayoutOutlined />}
               onClick={wide ? onToggle : () => minimize(true)} />}

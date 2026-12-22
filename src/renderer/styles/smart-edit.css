@@ -1,7 +1,6 @@
 .editor-surface, .editor-file {
   display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1;
 }
-.editor-surface { border-top: 1px solid #e4e9f0; }
 .editor-file > .editor-bar { padding-block-start: .45em; }
 .assistant-unbound, .assistant-head, .assistant-compose, .assistant-source, .assistant-title {
   display: flex; align-items: center; gap: .55em; flex: none; min-width: 0;
@@ -73,14 +72,21 @@
 .assistant-history { display: flex; flex-direction: column; position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; }
 .assistant-log { flex: 1 1 auto; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
   overflow-wrap: anywhere; padding-inline: 1.1em; }
-.assistant-log > * { margin-block: .5em; }
+.assistant-transcript { display: flow-root; min-width: 0; }
+.assistant-transcript > * { margin-block: .5em; }
 .assistant-question { width: fit-content; max-width: 90%; margin-inline-start: auto; white-space: pre-wrap;
   padding: .6em .95em; line-height: 1.6; border-radius: 1em 1em .25em 1em; background: #e2ecfc; color: #163359; }
 .assistant-question small { display: block; color: #566d8c; font-size: .86em; }
-.assistant-log .chat-tool-group-header { gap: .45em; width: fit-content; }
-.assistant-log .chat-tool-group-title { font-size: .94em; color: #536884; }
-.assistant-log .chat-tool-group-status { font-size: 1em; }
-.assistant-log .chat-tool-group-chevron { margin-inline-start: .1em; }
+.assistant-process.ant-collapse { font-size: .94em; }
+.assistant-process.ant-collapse > .ant-collapse-item > .ant-collapse-header {
+  width: fit-content; max-width: 100%; align-items: center; padding: .25em 0; color: #536884;
+}
+.assistant-process .ant-collapse-title { min-width: 0; }
+.assistant-process .ant-collapse-header:hover { color: var(--blue); }
+.assistant-process.ant-collapse > .ant-collapse-item > .ant-collapse-panel > .ant-collapse-body {
+  padding: .25em 0 .25em 1em; border-inline-start: 1px solid #d6dee9;
+}
+.assistant-log .assistant-process .chat-rich-markdown { font-size: 1em; color: #536884; }
 .assistant-log .chat-rich-markdown table {
   display: block; max-width: 100%; width: max-content; overflow-x: auto; overscroll-behavior-x: contain;
   scrollbar-width: thin; scrollbar-color: #9aaac1 transparent;
@@ -91,7 +97,10 @@
 .editor-assistant .assistant-log .chat-rich-markdown table th { background: #e8eef6; }
 .assistant-log .chat-rich-markdown { min-width: 0; max-width: 100%; font-size: 1.04em; line-height: 1.75; color: #192d48; }
 .assistant-copy { font-size: .92em; color: #637896; padding: .3em; margin-block: 0 .6em; }
-.assistant-latest.ant-btn { position: absolute; inset-block-end: .3em; inset-inline-end: 1em; }
+.assistant-latest.ant-btn {
+  position: absolute; inset-block-end: .6em; align-self: center; z-index: 1;
+  box-shadow: 0 .15em .6em #243e5c1c; color: #365e99; font-size: .94em;
+}
 .assistant-waiting { flex: none; white-space: nowrap; }
 .assistant-waiting .ant-badge-status-text { font-size: .92em; color: #88500a; }
 .ant-btn.assistant-resume { flex: 1; min-width: 0; text-align: left; }

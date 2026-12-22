@@ -1,5 +1,5 @@
 import type { Client, ClientChannel } from 'ssh2';
-import type { ProjectSsh } from '../../../shared/project-ssh';
+import { PROJECT_REMOTE_TIMEOUT_MS, type ProjectSsh } from '../../../shared/project-ssh';
 import type { TerminalEvent, TerminalRequest } from '../../../shared/ssh-terminal';
 import { connectSsh, SshError } from './client';
 
@@ -40,7 +40,8 @@ export function createTerminal(target: ProjectSsh, emit: (event: TerminalEvent) 
     const lost = () => {
       if (attempt === current && connection) close('连接已断开');
     };
-    timer = setTimeout(() => close('连接超时'), 25000);
+    // 除 SSH 握手和认证外，预留 10 秒启动远端 Shell。
+    timer = setTimeout(() => close('连接超时'), PROJECT_REMOTE_TIMEOUT_MS + 10_000);
     try {
       const client = await connectSsh(target, current.signal, lost);
       if (current.signal.aborted) return void client.destroy();

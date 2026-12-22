@@ -2,7 +2,7 @@ import { FileConflict } from './FileConflict';
 import { useFileChanges } from '../hooks/useFileChanges';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject, type ReactNode } from 'react';
 import { Alert, App, Button } from 'antd';
-import { CloseOutlined, ExpandOutlined, LayoutOutlined, MinusOutlined, CopyOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { CloseOutlined, ExpandOutlined, LayoutOutlined, MinusOutlined, CopyOutlined, ReloadOutlined, SaveOutlined, SearchOutlined } from '@ant-design/icons';
 import { basicSetup, minimalSetup } from 'codemirror';
 import { CompareFile } from './CompareFile';
 import { FileLoading, FilePages } from './FileControls';
@@ -73,7 +73,6 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
   const find = useEditorFind();
   const panelDocument = usePanelDocument();
   const { modal } = App.useApp();
-  const [written, setWritten] = useState(false);
   const [canUndo, setCanUndo] = useState(false);
   const [selected, setSelected] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
@@ -143,7 +142,6 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
               setCanUndo(undoDepth(update.state) > 0);
               setCanRedo(redoDepth(update.state) > 0);
               setDirty(!saved.current?.doc.eq(update.state.doc));
-              setWritten(false);
             }
           }),
         ],
@@ -156,7 +154,6 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
       setCanRedo(false);
       setInfo({ page: result.page, size: result.size, encoding: result.encoding, format: result.format });
       setLabel(mode.label);
-      setWritten(false);
       setReadOnly(result.readOnly ?? '');
       setExternal(undefined);
       setDirty(false);
@@ -184,7 +181,6 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
       setInfo({ size: result.size, encoding: result.format.encoding, format: result.format });
       setExternal(current => current === external ? undefined : current);
       setDirty(!view.state.doc.eq(doc));
-      setWritten(true);
     } catch {
       setError('保存失败，修改仍在窗口中');
     } finally {
@@ -208,7 +204,6 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
   const openAssistant = useRef<(() => void) | null>(null);
   useFileChanges(file, action => {
     const view = editor.current;
-    setWritten(false);
     if (action !== 'save' || saving.current || (view && !saved.current?.doc.eq(view.state.doc))) {
       setExternal(previous => ({ action, revision: (previous?.revision ?? 0) + 1 }));
     } else {
@@ -224,6 +219,7 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
     setPosition({ index, encoding: info?.encoding });
   }
   const content = () => editor.current!.state.doc.toString();
+  const saveLabel = file.remote ? '保存到远端' : '保存';
   return <section aria-label="文件编辑" className="text-editor" data-docked={docked} hidden={!visible}
     data-group={group} onFocusCapture={onActivate} onPointerDownCapture={onActivate}
     onKeyDown={e => {
@@ -249,12 +245,9 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
         title={!showPreview && !readOnly && label !== plain.label ? '语法提示 (Alt+/ 或 Ctrl+空格)' : undefined}>
         {page ? info?.encoding?.toUpperCase() : readOnly || (preview ? '预览' : label)}
       </span>
-      <span className="editor-status" data-dirty={dirty} aria-live="polite">
-        {dirty ? '未保存' : written ? '已保存' : ''}
-      </span>
-      {!readOnly && <Button className="editor-save" type="primary" autoInsertSpace={false} loading={pending} disabled={!ready || !dirty || !!external}
-        title={/Mac/.test(navigator.platform) ? '⌘ S' : 'Ctrl S'} onClick={() => void save()}>
-        {file.remote ? '保存到远端' : '保存'}</Button>}
+      {!readOnly && <Button className="editor-save" type="text" icon={<SaveOutlined />} loading={pending}
+        disabled={!ready || !dirty || !!external} aria-label={saveLabel}
+        title={`${saveLabel} (${/Mac/.test(navigator.platform) ? '⌘ S' : 'Ctrl+S'})`} onClick={() => void save()} />}
       {wide && <Button type="text" title={docked ? '放大编辑区' : '与对话并排'} aria-label={docked ? '放大编辑区' : '与对话并排'}
         icon={docked ? <ExpandOutlined /> : <LayoutOutlined />} onClick={onToggle} />}
       {!wide && onMinimize && <Button type="text" title="收起编辑器" aria-label="收起编辑器"

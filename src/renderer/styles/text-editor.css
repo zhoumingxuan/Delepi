@@ -1,8 +1,7 @@
 .editor-language { color: #536784; font-size: 12px; flex: none; margin-left: 5px; }
-.editor-heading .editor-save { margin-inline: .5em .3em; }
-.editor-bar { display: flex; align-items: center; color: #536785; font-size: 13px; margin-block-end: .5em; gap: .3em; }
+.editor-bar { display: flex; align-items: center; color: #536785; font-size: 13px; padding-block-end: .5em; border-bottom: 1px solid var(--line, #e2e7ee); gap: .3em; }
 .editor-bar .ant-btn { flex: none; }
-.editor-bar > span:first-child { margin-right: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor-bar > span:first-child { padding-inline-start: .75em; margin-right: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .editor-bar .ant-btn { color: inherit; }
 .editor-bar .ant-btn:disabled { opacity: .45; }
 .editor-body { position: relative; min-height: 0; flex: 1; overflow: hidden; }

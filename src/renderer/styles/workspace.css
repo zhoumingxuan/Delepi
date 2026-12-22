@@ -114,7 +114,8 @@
   .workspace-sidebar .nav-actions:has(.ant-btn + .ant-btn:not(.nav-item)) .ant-btn-icon { display: none; }
   .workspace-sidebar .nav-actions .nav-item { grid-column: 1 / -1; }
 }
-.workspace-header, .workspace-inspector .task-heading { flex: none; height: 58px; display: flex; align-items: center; gap: 6px; padding: 0 18px; border-bottom: 1px solid var(--line); }
+:root { --workspace-header-height: 58px; }
+.workspace-header, .workspace-inspector .task-heading { flex: none; height: var(--workspace-header-height); display: flex; align-items: center; gap: 6px; padding: 0 18px; border-bottom: 1px solid var(--line); }
 .workspace-header .ant-btn { color: #50617b; }
 .workspace-title { flex: 1; font-size: 15px; font-weight: 600; padding-left: 3px; }
 .workspace-title span { font-weight: 400; color: #697892; }

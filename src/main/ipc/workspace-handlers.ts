@@ -14,7 +14,7 @@ import { registerScreenLock } from '../modules/screen-lock';
 import { registerWorkspacePanels } from './workspace-panels';
 import { saveCredentials, forgetCredentials } from '../modules/ssh/credentials';
 import { loadWorkspaceProjects, removeWorkspaceProject, saveWorkspaceProject } from '../modules/ssh/project-credentials';
-import { checkProjectSsh, closeProjectSsh, closeWindowProjects, openProjectSsh } from '../modules/ssh/client';
+import { checkProjectSsh, closeProjectSsh, closeWindowProjects, openProjectSsh, retireTemporarySsh } from '../modules/ssh/client';
 import { refreshRemote } from '../modules/ssh/directory';
 import { list, readText, saveText } from '../modules/project-files/text';
 import { changes, versions } from '../modules/project-files/versions';
@@ -88,8 +88,7 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () 
     });
   const releaseResources = () => {
     smartEdit.close();
-    if (uploads.busy()) void uploads.stop().then(() => closeWindowProjects(ownerId));
-    else closeWindowProjects(ownerId);
+    closeWindowProjects(ownerId, uploads.busy() ? uploads.stop() : undefined);
   };
   owner.on('did-start-navigation', event => {
     if (event.isMainFrame && !event.isSameDocument) releaseResources();
@@ -120,8 +119,10 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () 
   handleProject(IPC_PROJECTS.LOAD, loadWorkspaceProjects);
   handleProject(IPC_PROJECTS.SAVE, async (value: Project) => {
     const { project, previous } = await saveWorkspaceProject(value);
-    await uploads.stop(project.id, project.isLocal ? undefined : project.ssh);
-    closeProjectSsh(project.id, project.isLocal ? undefined : project.ssh);
+    const ssh = project.isLocal ? undefined : project.ssh;
+    await uploads.stop(project.id, ssh);
+    closeProjectSsh(project.id, ssh);
+    retireTemporarySsh(previous, ssh);
     if (previous?.authId && previous.authId !== project.ssh?.authId) void forgetCredentials(previous);
     return project;
   });
@@ -133,6 +134,7 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () 
     const ssh = await removeWorkspaceProject(id);
     await uploads.stop(id);
     closeProjectSsh(id);
+    retireTemporarySsh(ssh);
     if (ssh?.authId) void forgetCredentials(ssh);
     return true;
   });

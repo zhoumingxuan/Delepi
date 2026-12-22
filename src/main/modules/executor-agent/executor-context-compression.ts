@@ -10,20 +10,19 @@ import type {
   ExecutorContextCompressionBlock,
   ExecutorContextCompressionFacts,
 } from './executor-context-compressor';
-import { countStringChars } from '../llm/message-size';
 import type { ModelConfig } from '../llm/openai-client';
 
 export { buildExecutorContextCompressionInstruction };
 export type { ExecutorCompressionNoticePayload };
 
-/** 阈值档位表（K=1024，对齐既有 CONTEXT_COMPRESSION_THRESHOLD_CHARS=65536 即 "64KB" 口径） */
+/** 执行智能体压缩阈值，1K = 1024 token。 */
 const EXECUTOR_COMPRESSION_THRESHOLD_UNITS: Record<string, number> = {
   '64K': 64 * 1024,
   '128K': 128 * 1024,
   '256K': 256 * 1024,
 };
 
-/** '' / 非法值 → null（=不设置=完全保持现状）；合法档位 → 字符数阈值 */
+/** 未设置或非法档位不启用压缩。 */
 export function parseExecutorCompressionThreshold(value: string | undefined | null): number | null {
   const key = typeof value === 'string' ? value.trim() : '';
   return Object.prototype.hasOwnProperty.call(EXECUTOR_COMPRESSION_THRESHOLD_UNITS, key)
@@ -38,7 +37,34 @@ export function resolveAdapterHistoryResidency(adapter: unknown): 'client' | 'se
   return holder && holder.historyResidency === 'server' ? 'server' : 'client';
 }
 
-/** 仅客户端持有完整历史时才可替换消息。未设置阈值或恰好等于阈值均不压缩。 */
+/** 仅统计固定前缀之后的正文、思考、工具名称和参数。工具结果在正文中。 */
+function measureIncrement(messages: readonly OpenAI.Chat.ChatCompletionMessageParam[]) {
+  const chinese = /[\p{Script=Han}\u3000-\u303f\uff01-\uff60]/u;
+  let zh = 0;
+  let other = 0;
+  function count(text: string) {
+    for (const char of text) {
+      if (chinese.test(char)) zh++;
+      else other++;
+    }
+  }
+  for (let i = 2; i < messages.length; i++) {
+    const message = messages[i];
+    if (typeof message.content === 'string') count(message.content);
+    else if (Array.isArray(message.content)) {
+      for (const part of message.content) if (part.type === 'text') count(part.text);
+    }
+    if (message.role !== 'assistant') continue;
+    if ('reasoning_content' in message && typeof message.reasoning_content === 'string') count(message.reasoning_content);
+    for (const call of message.tool_calls ?? []) {
+      if (call.type !== 'function') continue;
+      count(call.function.name);
+      count(call.function.arguments);
+    }
+  }
+  return { beforeChars: zh + other, tokens: zh / 1.5 + other / 4 };
+}
+
 export function decideExecutorContextCompression(
   messages: readonly OpenAI.Chat.ChatCompletionMessageParam[],
   adapter: unknown,
@@ -46,13 +72,12 @@ export function decideExecutorContextCompression(
   readThreshold: () => string,
 ): ExecutorContextCompressionFacts | null {
   const thresholdLabel = readThreshold();
-  const thresholdChars = parseExecutorCompressionThreshold(thresholdLabel);
-  if (thresholdChars === null || signal?.aborted || messages.length <= 2) return null;
+  const thresholdTokens = parseExecutorCompressionThreshold(thresholdLabel);
+  if (thresholdTokens === null || signal?.aborted || messages.length <= 2) return null;
   if (resolveAdapterHistoryResidency(adapter) === 'server') return null;
 
-  // 仅按位置跳过前两条。后续用户提示、助手消息、工具调用和结果都计入增量。
-  const beforeChars = countStringChars(messages.slice(2));
-  if (beforeChars <= thresholdChars) return null;
+  const { beforeChars, tokens } = measureIncrement(messages);
+  if (tokens < thresholdTokens) return null;
   return { thresholdLabel, beforeMessageCount: messages.length, beforeChars };
 }
 

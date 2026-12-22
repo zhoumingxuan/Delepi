@@ -1,3 +1,6 @@
+// 项目 SSH 和 Git 网络操作共用的单次等待上限。
+export const PROJECT_REMOTE_TIMEOUT_MS = 3 * 60_000;
+
 export interface SshTarget {
   host: string;
   port: number;

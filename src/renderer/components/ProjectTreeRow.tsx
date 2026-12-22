@@ -6,7 +6,7 @@ import type { TreeAction, VersionSource } from '@shared/project-files';
 import { EditingFiles } from '../lib/editing-files';
 
 export const TreeContext = createContext<{
-  target: VersionSource['target']; refresh: (parent: string, removed?: string) => void; actions?: HTMLElement | null;
+  target: VersionSource['target']; refresh: (parent: string, removed?: string, deletedName?: string) => void; actions?: HTMLElement | null;
   history: (relative: string) => void;
   repository: (relative: string) => void;
   upload?: (relative: string, files?: File[]) => void;
@@ -72,7 +72,7 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
         refresh(relative);
         expand?.();
       } else {
-        refresh(relative.split('/').slice(0, -1).join('/'), relative);
+        refresh(relative.split('/').slice(0, -1).join('/'), relative, remote && action === 'delete' ? name : undefined);
       }
       setAction(undefined);
     } catch { setError('无法更新目录，请刷新后核对'); }

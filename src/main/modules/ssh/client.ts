@@ -5,9 +5,11 @@ import { promisify } from 'node:util';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { Client, type ServerHostKeyAlgorithm, type SFTPWrapper } from 'ssh2';
-import { projectSsh, sshTarget, type ProjectSsh, type ProjectSshState, type SshCheck, type SshCredentials, type SshStatus, type SshTarget } from '../../../shared/project-ssh';
+import { PROJECT_REMOTE_TIMEOUT_MS, projectSsh, sshTarget, type ProjectSsh, type ProjectSshState, type SshCheck, type SshCredentials, type SshStatus, type SshTarget } from '../../../shared/project-ssh';
 import { loginCredentials, SshError } from './credentials';
 export { SshError } from './credentials';
+
+const KEEPALIVE_INTERVAL_MS = 15_000;
 
 // OpenSSH 默认端口使用主机名，其他端口使用 [host]:port。兼容 HashKnownHosts。
 function matchesHost(entry: string, host: string): boolean {
@@ -96,7 +98,9 @@ export async function connectSsh(input: SshTarget, signal: AbortSignal, disconne
           }
           return !mismatch;
         },
-        readyTimeout: 15000, keepaliveInterval: 15000, keepaliveCountMax: 3,
+        readyTimeout: PROJECT_REMOTE_TIMEOUT_MS,
+        keepaliveInterval: KEEPALIVE_INTERVAL_MS,
+        keepaliveCountMax: Math.ceil(PROJECT_REMOTE_TIMEOUT_MS / KEEPALIVE_INTERVAL_MS),
       });
     });
   } finally {
@@ -114,22 +118,27 @@ class ProjectConnection {
   private failure?: SshError;
   private state: ProjectSshState = 'connecting';
   private users = 0;
-  constructor(readonly target: ProjectSsh, private readonly login?: SshCredentials, private readonly notify?: Notify) {}
+  private notify?: Notify;
+  constructor(readonly target: ProjectSsh, private readonly login?: SshCredentials) {}
 
-  open(retry = false) {
+  open(notify: Notify, retry = false) {
+    this.notify = notify;
     if (retry && this.failure) {
       clearTimeout(this.retryTimer);
       this.failure = undefined;
       this.state = 'connecting';
     }
-    this.notify?.(this.state, this.failure?.status);
+    notify(this.state, this.failure?.status);
     if (!this.failure) void this.ready().catch(() => {});
   }
 
   private lost(attempt: Promise<Client>, error: unknown) {
     if (this.pending !== attempt || this.controller.signal.aborted) return;
     this.pending = undefined;
-    if (!this.notify) return;
+    if (!this.notify) {
+      this.state = 'connecting';
+      return;
+    }
     this.failure = error instanceof SshError ? error : new SshError('failed');
     const retry = this.failure.status === 'failed' || this.failure.status === 'timeout';
     const next = retry ? 'retrying' : 'blocked';
@@ -172,6 +181,7 @@ class ProjectConnection {
 
   release() {
     if (this.notify || this.users || Array.from(selections.values()).includes(this)) return;
+    temporary.delete(this);
     this.controller.abort();
     this.pending?.then(client => client.end(), () => {});
   }
@@ -181,10 +191,10 @@ class ProjectConnection {
   }
 
   async use<T>(run: (client: Client) => Promise<T>, signal?: AbortSignal) {
-    signal?.throwIfAborted();
     this.users++;
     let cancel: (() => void) | undefined;
     try {
+      signal?.throwIfAborted();
       const pending = this.ready();
       const client = signal ? await Promise.race([pending, new Promise<never>((_, reject) => {
         cancel = () => reject(signal.reason);
@@ -217,13 +227,43 @@ function findSelected(target: ProjectSsh) {
   for (const connection of selections.values()) if (matches(connection.target, target)) return connection;
 }
 
+// 只共享仍有操作在执行的临时连接，最后一次归还时由 release 移除。
+const temporary = new Set<ProjectConnection>();
+function findTemporary(target: ProjectSsh) {
+  for (const connection of temporary) if (matches(connection.target, target)) return connection;
+}
+
+function fileConnection(target: ProjectSsh) {
+  const active = findSelected(target) ?? findTemporary(target);
+  if (active) return active;
+  const connection = new ProjectConnection(target);
+  temporary.add(connection);
+  return connection;
+}
+
+function takeTemporaryOrCreate(target: ProjectSsh) {
+  const connection = findTemporary(target);
+  if (!connection) return new ProjectConnection(target);
+  temporary.delete(connection);
+  return connection;
+}
+
+// 配置变更后旧操作可以完成，后续请求不能再借用旧目录或已撤销凭据的连接。
+export function retireTemporarySsh(previous?: ProjectSsh, next?: ProjectSsh) {
+  if (!previous || (next && matches(previous, next))) return;
+  for (const connection of temporary) {
+    const revoked = previous.authId && previous.authId !== next?.authId && connection.target.authId === previous.authId;
+    if (revoked || matches(connection.target, previous)) temporary.delete(connection);
+  }
+}
+
 export function openProjectSsh(id: string, target: ProjectSsh, owner: number, notify: Notify, retry = false) {
   const cached = opened.get(id);
-  if (cached?.owner === owner && matches(cached.connection.target, target)) return cached.connection.open(retry);
-  cached?.connection.destroy();
-  const connection = new ProjectConnection(target, undefined, notify);
+  const reuse = cached?.owner === owner && matches(cached.connection.target, target);
+  if (!reuse) cached?.connection.destroy();
+  const connection = reuse ? cached.connection : takeTemporaryOrCreate(target);
   opened.set(id, { owner, connection });
-  connection.open();
+  connection.open(notify, retry);
 }
 
 export function closeProjectSsh(id: string, replacement?: ProjectSsh) {
@@ -233,14 +273,21 @@ export function closeProjectSsh(id: string, replacement?: ProjectSsh) {
   opened.delete(id);
 }
 
-export function closeWindowProjects(owner: number) {
-  for (const [id, cached] of opened) if (cached.owner === owner) closeProjectSsh(id);
+export function closeWindowProjects(owner: number, uploadsStopped?: Promise<void>) {
+  for (const [id, cached] of opened) {
+    if (cached.owner !== owner) continue;
+    if (!uploadsStopped) closeProjectSsh(id);
+    // 重载后窗口 ID 不变。新页面已接管的连接不能被旧页面的清理关闭。
+    else void uploadsStopped.then(() => {
+      if (opened.get(id) === cached) closeProjectSsh(id);
+    });
+  }
 }
 
 export function selectProjectSsh(input?: unknown, owner = 0) {
   const target = projectSsh(input);
   const previous = selections.get(owner);
-  const next = target && (findSelected(target) ?? new ProjectConnection(target));
+  const next = target && (findSelected(target) ?? takeTemporaryOrCreate(target));
   if (previous === next) return;
   if (next) selections.set(owner, next);
   else selections.delete(owner);
@@ -289,13 +336,11 @@ export async function checkProjectSsh(input: unknown, draft?: unknown): Promise<
 export function withProjectSftp<T>(
   target: ProjectSsh, run: (sftp: SFTPWrapper) => Promise<T>, signal?: AbortSignal,
 ): Promise<T> {
-  const connection = findSelected(target) ?? new ProjectConnection(target);
-  return connection.run(run, signal);
+  return fileConnection(target).run(run, signal);
 }
 
 export function withProjectClient<T>(target: ProjectSsh, run: (client: Client) => Promise<T>) {
-  const connection = findSelected(target) ?? new ProjectConnection(target);
-  return connection.use(run);
+  return fileConnection(target).use(run);
 }
 
 // 每次操作独占 SFTP 通道，取消一个任务不关闭其它通道。

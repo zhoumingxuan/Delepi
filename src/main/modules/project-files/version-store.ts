@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { setupEnvironment } from 'dugite/build/lib/git-environment';
 import { app } from '../task-server/desktop';
-import { projectSsh, targetKey } from '../../../shared/project-ssh';
+import { PROJECT_REMOTE_TIMEOUT_MS, projectSsh, targetKey } from '../../../shared/project-ssh';
 import { diffFileLimit, type VersionSource } from '../../../shared/project-files';
 import { resolveClientBinDir } from '../../utils/storage-paths';
 import { digest, ProjectFileError } from './common';
@@ -69,7 +69,8 @@ export function gitAt(cwd: string, signal?: AbortSignal) {
       '-c', 'core.fsmonitor=false', '-c', 'color.ui=false', ...args], {
       cwd, env: index ? { ...env, GIT_INDEX_FILE: index } : env,
       signal, windowsHide: true,
-      timeout: ['fetch', 'pull', 'push'].includes(args[0]) ? 90000 : 20000, maxBuffer: gitOutputLimit(args), encoding: 'buffer',
+      timeout: ['fetch', 'pull', 'push'].includes(args[0]) ? PROJECT_REMOTE_TIMEOUT_MS : 20_000,
+      maxBuffer: gitOutputLimit(args), encoding: 'buffer',
     }, (error, stdout, stderr) => {
       if (!error || (error.code === 1 && args[0] === 'diff' && args[1] === '--no-index')) return resolve(stdout);
       const reason = stderr.toString().trim();

@@ -7,7 +7,7 @@ type Listing = Exclude<DirectoryListing, { error: string }>;
 export function createDirectoryReader(target: VersionSource['target']) {
   const cache = new Map<string, { data: Listing; time: number }>();
   const pending = new Map<string, Promise<DirectoryListing>>();
-  const subscribers = new Map<string, () => void>();
+  const subscribers = new Map<string, (removedName?: string) => void>();
 
   function remember(relative: string, data: DirectoryListing) {
     if (typeof target === 'string' || 'error' in data) return;
@@ -39,7 +39,7 @@ export function createDirectoryReader(target: VersionSource['target']) {
   }
 
   // 新建只刷新所在目录，改名和删除同时淘汰旧路径下的快照。
-  function invalidate(parent?: string, removed?: string) {
+  function invalidate(parent?: string, removed?: string, deletedName?: string) {
     if (parent === undefined) {
       cache.clear();
       pending.clear();
@@ -52,7 +52,7 @@ export function createDirectoryReader(target: VersionSource['target']) {
         for (const key of map.keys()) if (key === removed || key.startsWith(removed + '/')) map.delete(key);
       }
     }
-    subscribers.get(parent)?.();
+    subscribers.get(parent)?.(deletedName);
   }
 
   return {
@@ -62,7 +62,7 @@ export function createDirectoryReader(target: VersionSource['target']) {
       if (item) item.time = Date.now();
     },
     peek: (relative: string) => cache.get(relative)?.data,
-    subscribe(relative: string, reload: () => void) {
+    subscribe(relative: string, reload: (removedName?: string) => void) {
       subscribers.set(relative, reload);
       return () => { subscribers.delete(relative); };
     },

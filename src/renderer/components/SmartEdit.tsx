@@ -1,4 +1,4 @@
-import { Fragment, memo, useContext, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import { Fragment, memo, useCallback, useContext, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { Badge, Button, Collapse, Flex, Input, Radio, Tag, Typography, type InputRef } from 'antd';
 import { ArrowUpOutlined, ArrowDownOutlined, UpOutlined, DownOutlined, PlusOutlined, InfoCircleOutlined,
   CopyOutlined, CheckOutlined, DatabaseOutlined, FileTextOutlined, HistoryOutlined, ArrowRightOutlined, LoadingOutlined } from '@ant-design/icons';
@@ -7,8 +7,7 @@ import type { ProjectPath } from '@shared/project-files';
 import { memoryChoices, type AssistantMemory } from '@shared/smart-edit';
 import { AssistantContext, selectedAnswer, type AssistantRow, type AssistantSession, type PendingQuestion } from '../lib/smart-edit-origin';
 import { fileKind, type WorkspaceFile } from '../lib/workspace-files';
-import { ThinkingBlock } from './ThinkingBlock';
-import { ToolCallGroupCard } from './ToolCallGroupCard';
+import { ChatMessageContent } from './ChatMessageContent';
 import { RichMarkdown, STREAMING_ACTIVE, STREAMING_FLUSHED } from './RichMarkdown';
 import { SmartEditIcon } from './SmartEditIcon';
 import '../styles/smart-edit.css';
@@ -112,6 +111,54 @@ function MemoryResult({ entries, saved }: { entries: AssistantMemory[]; saved: b
   }]} />;
 }
 
+function visibleTools(row: AssistantRow) {
+  return row.tools?.filter(({ toolCall, status }) => {
+    if (toolCall?.name === 'ask_user') return status === 'error';
+    if (toolCall?.name !== 'record_memories') return true;
+    return (status === 'success' || status === 'error') && !row.confirmations?.some(entry => entry.callId === toolCall.callId);
+  }) ?? [];
+}
+
+// 以第一段思考或工具调用为锚点。流式追加、并发结果乱序到达都不会重置用户的展开选择。
+const ProcessGroup = memo(function ProcessGroup({ steps, active, onInspect }: {
+  steps: AssistantRow[]; active: boolean; onInspect: () => void;
+}) {
+  const [expanded, setExpanded] = useState<boolean>();
+  const parts = steps.map(row => ({ thinking: row.thinking, tools: visibleTools(row) }));
+  const tools = parts.flatMap(part => part.tools);
+  const thinking = parts.some(part => part.thinking);
+  if (!thinking && !tools.length) return null;
+  // 助手消息区分中止与失败，底层工具在两种情况下都可能返回 error。
+  const running = tools.some(tool => tool.status === 'loading');
+  const failed = tools.some(tool => tool.status === 'error');
+  const liveThought = active && !!steps.at(-1)?.thinking;
+  const title = liveThought ? '思考中' : running ? '正在调用工具' :
+    active ? '处理中' : thinking ? '思考过程' : '';
+  const open = expanded ?? (liveThought && !tools.length);
+  return <Collapse ghost size="small" className="assistant-process" destroyOnHidden
+    activeKey={open ? ['process'] : []} onChange={keys => {
+      if (keys.length) onInspect();
+      setExpanded(!!keys.length);
+    }} items={[{
+      key: 'process',
+      label: <Flex align="center" gap="small" wrap>
+        {(active || running) && <LoadingOutlined />}
+        {title && <span>{title}</span>}
+        {!!tools.length && <span>共调用工具 {tools.length} 次</span>}
+        {failed && <Typography.Text type="danger">有调用失败</Typography.Text>}
+      </Flex>,
+      children: open && parts.map(({ thinking, tools }, i) => <Fragment key={i}>
+        {thinking && <RichMarkdown content={thinking}
+          streaming={liveThought && i === parts.length - 1 ? STREAMING_ACTIVE : STREAMING_FLUSHED} />}
+        {tools.map(message => <ChatMessageContent key={message.id} message={message} />)}
+      </Fragment>),
+    }]} />;
+}, (prev, next) => prev.active === next.active && prev.onInspect === next.onInspect && prev.steps.length === next.steps.length &&
+  prev.steps.every((row, i) => {
+    const step = next.steps[i];
+    return row === step || (row.thinking === step.thinking && row.tools === step.tools && row.confirmations === step.confirmations);
+  }));
+
 const Row = memo(function Row({ row, loading }: { row: AssistantRow; loading: boolean }) {
   if (row.question) return <div className="assistant-question"><small>{row.file}</small>{row.question}</div>;
   if (row.compression) return <div role="status" className="assistant-compression">
@@ -119,25 +166,13 @@ const Row = memo(function Row({ row, loading }: { row: AssistantRow; loading: bo
       row.compression === 'completed' ? '上下文已压缩' : '压缩未完成，已保留原对话'}
   </div>;
   if (row.error) return <div role="status">{row.error}</div>;
-  if (row.tools) {
-    const tools = row.tools.filter(({ toolCall, status }) => {
-      if (toolCall?.name === 'ask_user') return status === 'error';
-      if (toolCall?.name !== 'record_memories') return true;
-      return (status === 'success' || status === 'error') && !row.confirmations?.some(entry => entry.callId === toolCall.callId);
-    });
-    return <>
-      {!!tools.length && <ToolCallGroupCard countOnly messages={tools} />}
-      {row.confirmations?.map(({ callId, question, answer, memories }) => memories
-        ? <MemoryResult key={callId} entries={memories} saved={answer === saveMemory} />
-        : <Fragment key={callId}>
-          <RichMarkdown content={question} />
-          <div className="assistant-question">{answer}</div>
-        </Fragment>)}
-    </>;
-  }
-  const thinking = loading && !row.content && !row.final;
+  if (row.confirmations) return row.confirmations.map(({ callId, question, answer, memories }) => memories
+    ? <MemoryResult key={callId} entries={memories} saved={answer === saveMemory} />
+    : <Fragment key={callId}>
+      <RichMarkdown content={question} />
+      <div className="assistant-question">{answer}</div>
+    </Fragment>);
   return <>
-    {row.thinking && <ThinkingBlock key={thinking ? 'stream' : 'done'} content={row.thinking} loading={thinking} />}
     {row.content && <RichMarkdown content={row.content} streaming={loading ? STREAMING_ACTIVE : STREAMING_FLUSHED} />}
     {row.content && row.final && !loading && <CopyAnswer text={row.content} />}
     {loading && !row.content && !row.thinking && <small role="status">正在回答…</small>}
@@ -174,15 +209,38 @@ function Question({ session, pending }: { session: AssistantSession; pending: Pe
   </div>;
 }
 
-const Transcript = memo(function Transcript({ rows, busy }: { rows: AssistantRow[]; busy: boolean }) {
-  return rows.map((row, i) => <Row row={row} loading={busy && i === rows.length - 1} key={i} />);
+const Transcript = memo(function Transcript({ rows, busy, onInspect }: {
+  rows: AssistantRow[]; busy: boolean; onInspect: () => void;
+}) {
+  const items: ReactNode[] = [];
+  let steps: AssistantRow[] = [];
+  let first = 0;
+  for (const [i, row] of rows.entries()) {
+    const last = i === rows.length - 1;
+    if (row.thinking || row.tools) {
+      if (!steps.length) first = i;
+      steps.push(row);
+    }
+    // 同一轮可能既有思考又有正文，确认结果也必须保留在原来的位置。
+    const separate = row.question || (row.content && /\S/.test(row.content)) || row.error || row.compression || row.confirmations?.length;
+    if (!separate && !last) continue;
+    if (steps.length) {
+      items.push(<ProcessGroup key={'process-' + first} steps={steps} active={busy && !separate} onInspect={onInspect} />);
+      steps = [];
+      if (!separate) continue;
+    }
+    items.push(<Row key={i} row={row} loading={busy && last} />);
+  }
+  return items;
 });
 
 const History = memo(function History({ rows, busy, pending, session }: {
   rows: AssistantRow[]; busy: boolean; pending?: PendingQuestion; session: AssistantSession;
 }) {
   const history = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const pauseFollow = useCallback(() => { follow.current = false; }, []);
   const [away, setAway] = useState(false);
   const latest = rows.findLast(row => row.question);
   function toEnd() {
@@ -191,14 +249,22 @@ const History = memo(function History({ rows, busy, pending, session }: {
     follow.current = true;
     setAway(false);
   }
+  function trackPosition(allowResume = true) {
+    const node = history.current!;
+    if (!node.clientHeight) return;
+    const atEnd = node.scrollHeight - node.clientHeight - node.scrollTop < 8;
+    // 手动展开时动画首帧可能尚未溢出，不能据此恢复自动跟随。
+    if (allowResume || !atEnd) follow.current = atEnd;
+    const prompt = node.querySelector('.assistant-choices');
+    setAway(!atEnd && (!prompt || prompt.getBoundingClientRect().top > node.getBoundingClientRect().top + 8));
+  }
   function showLatest() {
     const node = history.current!;
     if (!node.clientHeight) return;
     const question = node.querySelector('.assistant-choices');
     if (!question) return toEnd();
     node.scrollTop += question.getBoundingClientRect().top - node.getBoundingClientRect().top;
-    follow.current = node.scrollHeight - node.clientHeight - node.scrollTop < 16;
-    setAway(false);
+    trackPosition();
   }
   useLayoutEffect(showLatest, [latest, pending?.questionId]);
   useLayoutEffect(() => {
@@ -206,26 +272,26 @@ const History = memo(function History({ rows, busy, pending, session }: {
   }, [rows, pending]);
   useLayoutEffect(() => {
     const node = history.current!;
-    const observer = new ResizeObserver(() => {
-      if (follow.current) showLatest();
+    // Markdown 排版、过程展开和面板缩放都可能在消息渲染后改变可滚动高度。
+    const observer = new ResizeObserver(entries => {
+      if (!node.clientHeight) return;
+      if (follow.current && entries.some(entry => entry.target === node)) showLatest();
+      else if (follow.current && node.getAttribute('aria-busy') === 'true') toEnd();
+      else trackPosition(false);
     });
     observer.observe(node);
+    observer.observe(content.current!);
     return () => observer.disconnect();
   }, []);
   return <div className="assistant-history">
-    <div className="assistant-log" ref={history} onScroll={e => {
-      const node = e.currentTarget;
-      if (!node.clientHeight) return;
-      const atEnd = node.scrollHeight - node.clientHeight - node.scrollTop < 16;
-      if (atEnd === follow.current) return;
-      follow.current = atEnd;
-      setAway(!atEnd);
-    }}>
-      <Transcript rows={rows} busy={busy} />
-      {pending && <Question key={pending.questionId} pending={pending} session={session} />}
+    <div className="assistant-log" ref={history} aria-busy={busy && !pending} onScroll={() => trackPosition()}>
+      <div className="assistant-transcript" ref={content}>
+        <Transcript rows={rows} busy={busy && !pending} onInspect={pauseFollow} />
+        {pending && <Question key={pending.questionId} pending={pending} session={session} />}
+      </div>
     </div>
-    {away && !pending && <Button shape="circle" size="small" className="assistant-latest" title="回到最新回答"
-      aria-label="回到最新回答" icon={<ArrowDownOutlined />} onClick={toEnd} />}
+    {away && <Button shape="round" size="small" className="assistant-latest"
+      aria-label={pending ? '回到最新提问' : '回到最新回答'} icon={<ArrowDownOutlined />} onClick={showLatest}>回到最新</Button>}
   </div>;
 });
 

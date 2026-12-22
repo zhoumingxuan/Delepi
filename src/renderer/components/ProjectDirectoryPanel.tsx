@@ -94,8 +94,15 @@ const Branch = memo(function DirectoryBranch({
   const data = result?.data ?? (open ? reader.peek(relative) : undefined);
   useEffect(() => {
     if (!open) return;
-    return reader.subscribe(relative, () => {
-      setResult(previous => previous && { ...previous, revision: -1 });
+    return reader.subscribe(relative, removedName => {
+      setResult(previous => {
+        if (!previous) return;
+        const { data } = previous;
+        // 远端已确认移除的条目不能在等候目录重读时再次操作。
+        return { revision: -1, data: removedName && 'entries' in data
+          ? { ...data, entries: data.entries.filter(item => item.name !== removedName) }
+          : data };
+      });
       reload(n => n + 1);
     });
   }, [open, reader, relative]);
@@ -182,8 +189,8 @@ export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
     setIgnoredPaths(previous => paths.length === previous.size && paths.every(path => previous.has(path))
       ? previous : new Set(paths));
   }, []);
-  const refresh = useCallback((parent?: string, removed?: string) => {
-    reader.invalidate(parent, removed);
+  const refresh = useCallback((parent?: string, removed?: string, deletedName?: string) => {
+    reader.invalidate(parent, removed, deletedName);
     if (parent === undefined) setRevision(n => n + 1);
   }, [reader]);
   const subscribe = useDirectoryRefresh(target, access);

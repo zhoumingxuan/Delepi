@@ -1,7 +1,7 @@
 import { readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import type { Client } from 'ssh2';
-import { projectSsh } from '../../../shared/project-ssh';
+import { PROJECT_REMOTE_TIMEOUT_MS, projectSsh } from '../../../shared/project-ssh';
 import { withProjectClient } from '../ssh/client';
 import { ProjectFileError, validateRelative } from './common';
 import { checkMissingLocalRepo, gitAt, gitOutputLimit, isMissingRepository, type ProjectRoot } from './version-store';
@@ -24,7 +24,7 @@ function remoteCommand(client: Client, directory: string, folder: string) {
     const deadline = setTimeout(() => {
       expired = true;
       reject(new ProjectFileError('远端 Git 未响应，请刷新后核对'));
-    }, 15000);
+    }, PROJECT_REMOTE_TIMEOUT_MS);
     client.exec(command + args.map(quote).join(' '), (error, channel) => {
       clearTimeout(deadline);
       if (error) return reject(error.message === 'Unable to exec'
@@ -37,7 +37,7 @@ function remoteCommand(client: Client, directory: string, folder: string) {
       const timer = setTimeout(() => {
         reject(new ProjectFileError('远端 Git 操作超时，请刷新后核对'));
         channel.close();
-      }, 90000);
+      }, PROJECT_REMOTE_TIMEOUT_MS);
       channel.stderr.on('data', chunk => { if (reason.length < 1024) reason += chunk.toString(); });
       channel.on('data', (chunk: Buffer) => {
         if ((size += chunk.length) <= maxBuffer) output.push(chunk);

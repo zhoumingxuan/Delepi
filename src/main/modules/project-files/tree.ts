@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import type { SFTPWrapper } from 'ssh2';
 import type { ProjectFiles, TreeRequest } from '../../../shared/project-files';
 import { withProjectPath } from '../ssh/directory';
-import { fileOperation, ProjectFileError, validateRelative } from './common';
+import { commitFile, fileOperation, ProjectFileError, validateRelative } from './common';
 
 const exists = '已有同名文件或文件夹';
 const changed = '位置或类型已变化，请刷新目录';
@@ -57,25 +57,34 @@ async function local(r: TreeRequest, target: string) {
   return ok;
 }
 
-// SFTP 不跟随目录项中的链接。先完成整棵目录的枚举，权限不足时不会先删掉一部分。
+const deleteBatchSize = 16;
+
+// 先枚举整棵目录，遇到无法读取的子目录时不删除任何文件。链接只删除目录项。
 async function removeFolder(sftp: SFTPWrapper, root: string) {
   const list = promisify(sftp.readdir.bind(sftp));
   const canonical = promisify(sftp.realpath.bind(sftp));
   const dirs = [root];
-  const files: string[] = [];
+  const files = new Map<string, string[]>();
   for (const dir of dirs) {
     if (await canonical(dir) !== dir) throw new ProjectFileError(changed);
+    const children: string[] = [];
     for (const { filename, attrs } of await list(dir)) {
       if (filename === '.' || filename === '..') continue;
       if (!filename || /[\/\0]/.test(filename)) throw new ProjectFileError(changed);
-      (attrs.isDirectory() && !attrs.isSymbolicLink() ? dirs : files).push(posix.join(dir, filename));
+      (attrs.isDirectory() && !attrs.isSymbolicLink() ? dirs : children).push(posix.join(dir, filename));
     }
+    if (children.length) files.set(dir, children);
   }
   const unlink = promisify(sftp.unlink.bind(sftp));
   const rmdir = promisify(sftp.rmdir.bind(sftp));
-  for (const file of files) {
-    if (await canonical(posix.dirname(file)) !== posix.dirname(file)) throw new ProjectFileError(changed);
-    await unlink(file);
+  for (const [dir, children] of files) {
+    // 同一批只核验一次父目录，复用当前 SFTP 通道。即使失败也等已发出的请求结束。
+    for (let i = 0; i < children.length; i += deleteBatchSize) {
+      if (await canonical(dir) !== dir) throw new ProjectFileError(changed);
+      const results = await Promise.allSettled(children.slice(i, i + deleteBatchSize).map(file => unlink(file)));
+      const failed = results.find(result => result.status === 'rejected');
+      if (failed) throw failed.reason;
+    }
   }
   for (const dir of dirs.reverse()) {
     if (await canonical(dir) !== dir) throw new ProjectFileError(changed);
@@ -105,9 +114,9 @@ async function remote(r: TreeRequest, sftp: SFTPWrapper, item: string) {
 }
 
 const busy = new Set<string>();
-export const modify: ProjectFiles['modify'] = request => fileOperation('操作失败，请检查目录和权限', async () => {
-  validate(request);
-  const key = JSON.stringify(request.target);
+const pendingDeletes = new Set<string>();
+
+async function modifyEntry(request: TreeRequest, key: string) {
   if (busy.has(key)) throw new ProjectFileError('正在更新目录，请稍后重试');
   busy.add(key);
   try {
@@ -119,4 +128,17 @@ export const modify: ProjectFiles['modify'] = request => fileOperation('操作�
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new ProjectFileError(exists);
     throw error;
   } finally { busy.delete(key); }
+}
+
+export const modify: ProjectFiles['modify'] = request => fileOperation('操作失败，请检查目录和权限', async () => {
+  validate(request);
+  const key = JSON.stringify(request.target);
+  if (request.action !== 'delete' || typeof request.target === 'string') return modifyEntry(request, key);
+
+  // 同项目的删除依次执行。同一路径不能重复排队，避免误删后来出现的同名文件。
+  const pathKey = key + '/' + request.relative;
+  if (pendingDeletes.has(pathKey)) throw new ProjectFileError('正在删除该文件或文件夹');
+  pendingDeletes.add(pathKey);
+  try { return await commitFile('ssh-delete:' + key, () => modifyEntry(request, key)); }
+  finally { pendingDeletes.delete(pathKey); }
 });
