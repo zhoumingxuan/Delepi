@@ -8,13 +8,15 @@ export type DelegationCall = {
   function: { name: string; arguments: string };
 };
 
-export const taskFields = ['task_name', 'member_nickname', 'delivery_type', 'delivery_spec', 'task_target', 'task_boundary'];
-const allowedFields = new Set([...taskFields, 'task_context', 'delivery_dir']);
+export const taskFields = ['task_name', 'member_nickname', 'delivery_spec', 'task_target', 'task_boundary'];
+// 历史任务含 delivery_type，新委派由程序按人员的角色补入。
+const allowedFields = new Set([...taskFields, 'task_context', 'delivery_dir', 'delivery_type']);
 const hasText = (value: unknown): value is string => typeof value === 'string' && !!value.trim();
 
 /** 只校验批次结构。人员、交付类型和目标目录沿用执行者的单项校验。 */
-export function splitDelegation(call: DelegationCall): { calls: DelegationCall[]; issues: string[] } {
-  const batch: unknown = JSON.parse(call.function.arguments);
+export function splitDelegation(
+  call: DelegationCall, batch: unknown = JSON.parse(call.function.arguments),
+): { calls: DelegationCall[]; issues: string[] } {
   if (!isRecord(batch)) return { calls: [], issues: ['arguments 须为对象'] };
   const { common_context, group_name, tasks } = batch;
   const issues: string[] = [];

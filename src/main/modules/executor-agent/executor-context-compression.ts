@@ -55,6 +55,7 @@ export function decideExecutorContextCompression(
 }
 
 export interface ExecutorContextCompressionRunnerOptions {
+  deliveryProtocol?: import('@shared/role-tools').DeliveryType['protocol'];
   /** runtimeMessages 原引用（原位重建容器；与 store.modelMessages/适配器入参同引用） */
   messages: OpenAI.Chat.ChatCompletionMessageParam[];
   /** ProtocolAdapter 实例（duck-typing 只读探测，不 import 适配器类型——保持本模块零适配器耦合） */
@@ -79,7 +80,7 @@ export function createExecutorContextCompressionRunner(
 ): { step: () => Promise<void>; markTaskLogChanged: () => void } {
   const { messages, adapter, signal, readThreshold, modelConfig,
           originalSystemMessage, originalUserContent, onNotice } = options;
-  const compressor = new ExecutorContextCompressor({ signal, modelConfig, onNotice });
+  const compressor = new ExecutorContextCompressor({ signal, modelConfig, onNotice, deliveryProtocol: options.deliveryProtocol });
   let background = '';
   let logChanged = false;
   return {

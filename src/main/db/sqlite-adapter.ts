@@ -1,6 +1,6 @@
 /**
  * SQLite 数据库适配器
- * 数据表：team_roles / role_tools / projects / conversations / messages / context_compressions / settings / model_profiles / team_members / team_member_skills / memories / memory_relations
+ * 数据表：team_roles / delivery_types / role_tools / projects / conversations / messages / context_compressions / settings / model_profiles / team_members / team_member_skills / memories / memory_relations
  * conversations.project_id 关联项目，model_profile_id 关联模型方案。
  * 存量库就地 ALTER TABLE ADD COLUMN 补建 + 存量行回填空串；不 DROP、不重建、不动既有列。
  * 值守模式的指令邮件一律不落库（不创建值守状态/已处理两张表；存量库中的
@@ -11,6 +11,7 @@
 
 import Database from 'better-sqlite3';
 import { migrateModelProfiles } from './model-profiles';
+import { defaultDeliveries, defaultRolePrompt } from '../modules/executor-agent/role-defaults';
 import fs from 'fs';
 import path from 'path';
 import { app } from '../modules/task-server/desktop';
@@ -574,6 +575,67 @@ function columnExists(db: Database.Database, tableName: string, columnName: stri
   return rows.some((row) => row.name === columnName);
 }
 
+function availableBuiltinName(name: string, lookup: Database.Statement): string {
+  let candidate = name;
+  for (let n = 1; lookup.get(candidate); n++) {
+    candidate = n === 1 ? name + '（内置）' : name + '（内置 ' + n + '）';
+  }
+  return candidate;
+}
+
+/** 加列和回填在同一事务中完成。后续启动保留模板、交付方式及人员设置。 */
+function migrateRolePrompts(db: Database.Database): void {
+  db.transaction(() => {
+    // 取得写锁后再判断，以另一连接刚提交的表结构为准。
+    if (columnExists(db, 'team_roles', 'delivery_type_id')) return;
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS delivery_types (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        description TEXT NOT NULL,
+        protocol TEXT NOT NULL CHECK (protocol IN ('report', 'direct')),
+        default_prompt TEXT NOT NULL,
+        custom_prompt TEXT,
+        builtin INTEGER NOT NULL DEFAULT 0 CHECK (builtin IN (0, 1)),
+        created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+      );
+      ALTER TABLE team_roles ADD COLUMN delivery_type_id INTEGER REFERENCES delivery_types(id);
+      ALTER TABLE team_roles ADD COLUMN default_prompt_json TEXT NOT NULL DEFAULT '{}'
+        CHECK (json_valid(default_prompt_json) AND json_type(default_prompt_json) = 'object');
+      ALTER TABLE team_roles ADD COLUMN custom_prompt_json TEXT NOT NULL DEFAULT '{}'
+        CHECK (json_valid(custom_prompt_json) AND json_type(custom_prompt_json) = 'object');
+    `);
+    const addDelivery = db.prepare(`
+      INSERT OR IGNORE INTO delivery_types (name, description, protocol, default_prompt, builtin)
+      VALUES (@name, @description, @protocol, @prompt, 1)
+    `);
+    for (const delivery of defaultDeliveries) addDelivery.run(delivery);
+    const deliveryId = db.prepare('SELECT id FROM delivery_types WHERE name = ?').pluck();
+    const reportId = deliveryId.get('权威简报');
+    const directId = deliveryId.get('直接答复');
+    if (!reportId || !directId) throw Error('内置交付类型缺失');
+
+    const configure = db.prepare('UPDATE team_roles SET delivery_type_id = ?, default_prompt_json = ? WHERE id = ?');
+    const roles = db.prepare('SELECT id, name, builtin FROM team_roles').all() as { id: number; name: string; builtin: number }[];
+    for (const role of roles) {
+      const defaults = defaultRolePrompt(role.builtin ? role.name : '执行者');
+      configure.run(reportId, JSON.stringify(defaults), role.id);
+    }
+
+    // 存量角色可能已占用第 6 号或同名。仅对新建内置项消歧，人员关联使用实际分配的 ID。
+    const advisor = availableBuiltinName('专业顾问', db.prepare('SELECT 1 FROM team_roles WHERE name = ?'));
+    const { lastInsertRowid } = db.prepare(`
+      INSERT INTO team_roles (name, builtin, delivery_type_id, default_prompt_json) VALUES (?, 1, ?, ?)
+    `).run(advisor, directId, JSON.stringify(defaultRolePrompt('专业顾问')));
+    const nickname = availableBuiltinName('海獭知微', db.prepare('SELECT 1 FROM team_members WHERE nickname = ?'));
+    db.prepare(`
+      INSERT INTO team_members (nickname, role_type, duty, is_multi_task_parallel, status)
+      VALUES (?, ?, ?, 1, 1)
+    `).run(nickname, lastInsertRowid, '负责信息查询、材料解读、专业解答及咨询建议等工作。适用于依据已有信息或针对性查询即可形成可靠答复的任务。');
+  }).immediate();
+}
+
 /**
  * memories 缺列就地补齐（PRAGMA table_info 逐列检测，缺哪列补哪列）
  * 幂等：列已存在即跳过，连续多次初始化不会重复加列；整段补列在单一事务内执行，
@@ -747,6 +809,12 @@ export function getDb(): Database.Database {
 
   // 人员数据全为空（首次建库 / 存量库表为空）→ 注入默认种子人员（5 角色各 1 名 + 技能绑定）
   seedDefaultTeamMembersIfEmpty(dbInstance);
+  try {
+    migrateRolePrompts(dbInstance);
+  } catch (error) {
+    closeDb();
+    throw error;
+  }
 
   return dbInstance;
 }

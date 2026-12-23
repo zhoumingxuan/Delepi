@@ -11,9 +11,7 @@ import { isRecord } from '../../utils/index';
 import {
   JSON_CODE_BLOCK_START,
   JSON_CODE_BLOCK_END,
-  DELIVERY_TYPE_AUTHORITATIVE_REPORT,
   AUTHORITATIVE_REPORT_CONTENT_FIELD_NAME,
-  type ExecutorDeliveryType,
 } from '../../constants';
 
 /** 最终输出目录内权威简报成品文件名（固定；authoritative_brief_read 追加写入） */
@@ -206,26 +204,9 @@ function normalizeFinalOutputPayload(
   return { payload, error: null };
 }
 
-/**
- * 读取最终输出目录内的权威简报成品内容（固定文件名 report.md，由 authoritative_brief_read 写入）。
- * 交付物文件名不再由最终输出协议 JSON 指定：权威简报成品固定为 report.md（authoritative_brief_read 写入）。
- */
-async function readAuthoritativeReportContent(
-  finalOutputDir: string | undefined,
-  deliveryType: string,
-): Promise<string> {
-  if (deliveryType !== DELIVERY_TYPE_AUTHORITATIVE_REPORT) {
-    return '';
-  }
-  return (await readFinalOutputFileIfPresent(finalOutputDir, AUTHORITATIVE_BRIEF_REPORT_MD_FILENAME)) ?? '';
-}
-
-/**
- * 解析执行子智能体最终输出为结构化协议
- */
+/** 仅用于简报协议。交付类型的显示名称不参与解析。 */
 export async function parseExecutorStructuredPayload(options: {
   raw: string;
-  deliveryType: ExecutorDeliveryType;
   finalOutputDir?: string;
 }): Promise<ExecutorStructuredPayloadParseResult> {
   try {
@@ -242,10 +223,10 @@ export async function parseExecutorStructuredPayload(options: {
 
     // 最终输出协议中的文件名类字段已删除：不再按字段读取摘要文件或交付物文件；
     // 权威简报成品固定为最终输出目录内的 report.md（由 authoritative_brief_read 写入）。
-    const reportContent = await readAuthoritativeReportContent(
+    const reportContent = await readFinalOutputFileIfPresent(
       options.finalOutputDir,
-      options.deliveryType,
-    );
+      AUTHORITATIVE_BRIEF_REPORT_MD_FILENAME,
+    ) ?? '';
 
     const result: Record<string, unknown> = reportContent
       ? { [AUTHORITATIVE_REPORT_CONTENT_FIELD_NAME]: reportContent }

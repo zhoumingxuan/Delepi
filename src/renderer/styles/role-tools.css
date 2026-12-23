@@ -2,8 +2,57 @@
 .role-users, .role-tool-row p, .role-empty p, .role-footnote, .tool-editor {
   font-size: 13px; line-height: 1.65; color: #546986;
 }
-.role-users { margin-top: 10px; }
-.role-section { margin-top: 24px; padding-bottom: 10px; border-bottom: 1px solid #e1e8f2; }
+.ant-tabs:has(.ant-tabs-content-active > .role-management),
+.ant-tabs-body:has(.ant-tabs-content-active > .role-management),
+.ant-tabs-content-active:has(> .role-management),
+.role-management, .role-tools, .role-tabs .ant-tabs-body, .role-tabs .ant-tabs-content-active {
+  height: 100%;
+}
+.role-tools { display: flex; flex-direction: column; }
+.role-tools .role-users { margin: .65em 0 0; flex-shrink: 0; color: #546986; font-size: 13px; }
+.role-tabs { flex: 1; min-height: 0; }
+.role-tabs .ant-tabs-content-active { overflow-y: auto; }
+.role-prompt { display: flex; flex-direction: column; min-height: 100%; gap: 1em; }
+.role-delivery > span { flex: 1 1 15em; font-size: 13px; color: #546986; }
+.role-delivery strong { margin-right: .5em; }
+.role-prompt .ant-segmented { flex-shrink: 0; overflow-x: auto; }
+.role-prompt .ant-segmented-item { min-width: max-content; }
+.role-changed::after {
+  display: inline-block;
+  content: '';
+  vertical-align: middle;
+  margin-left: .35em;
+  width: .38em;
+  height: .38em;
+  border-radius: 50%;
+  background: #b26912;
+}
+.role-prompt textarea.role-prompt-source {
+  flex: 1 0 9em;
+  resize: none;
+  padding: .8em 1em;
+  line-height: 1.75;
+  tab-size: 2;
+}
+.role-prompt-actions { padding: 0 1px 2px; font-size: 13px; color: #546986; }
+.role-prompt-actions > .ant-flex { margin-left: auto; }
+.role-prompt-actions [role="status"] { color: #945710; }
+.role-preview-scope { color: #546986; font-size: 13px; }
+.role-preview {
+  margin: 1em 0 0;
+  padding: .9em 1em;
+  max-height: min(78vh, 100dvh - 10em);
+  overflow: auto;
+  background: #f6f8fb;
+  border-radius: 8px;
+  color: #243956;
+  font: inherit;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.role-section { padding-bottom: 10px; border-bottom: 1px solid #e1e8f2; }
 .role-tool-row { display: flex; align-items: center; gap: 6px; padding: 13px 0; border-bottom: 1px solid #edf1f6; }
 .role-tool-row > div:first-child { min-width: 0; flex: 1; }
 .role-tool-row p { margin: 4px 0 0; white-space: pre-line; }

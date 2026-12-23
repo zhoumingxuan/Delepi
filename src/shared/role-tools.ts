@@ -3,14 +3,44 @@ import { load, JSON_SCHEMA } from 'js-yaml';
 export type ToolFiles = { yaml: string; json: string; scripts: Record<string, string> };
 export type RoleTool = ToolFiles & { name: string; conditions: string; protocol?: Protocol };
 export type TeamRole = { id: number; name: string; builtin: boolean; members: string[]; toolCount?: number };
+export const roleSections = {
+  identity: '角色定义',
+  workflow: '任务执行逻辑',
+  analysis: '专业分析规则',
+  constraints: '全局执行约束',
+  writing: '表述规范',
+} as const;
+export type RolePrompt = Record<keyof typeof roleSections, string>;
+
+export function roleSectionText(prompt: RolePrompt, key: keyof RolePrompt): string {
+  const content = prompt[key].trim();
+  return content ? `# ${roleSections[key]}\n${content}` : '';
+}
+
+export type DeliveryType = {
+  id: number;
+  name: string;
+  description: string;
+  protocol: 'report' | 'direct';
+  prompt: string;
+};
+export type RoleConfiguration = { deliveryTypeId: number; defaults: RolePrompt; custom: Partial<RolePrompt> };
+export type RoleExecution = { prompt: RolePrompt; delivery: DeliveryType };
 export type RoleAction =
   | { action: 'list' }
   | { action: 'saveRole'; id?: number; name: string }
+  | { action: 'savePrompt'; id: number; deliveryTypeId: number; custom: Partial<RolePrompt> }
   | { action: 'deleteRole'; id: number }
   | { action: 'tools'; id: number }
   | { action: 'saveTool'; id: number; original?: string; files: ToolFiles }
   | { action: 'deleteTool'; id: number; name: string };
-export type RoleView = { roles: TeamRole[]; selected?: number; tools: ToolFiles[] };
+export type RoleView = {
+  roles: TeamRole[];
+  selected?: number;
+  tools: ToolFiles[];
+  configuration?: RoleConfiguration;
+  deliveries?: DeliveryType[];
+};
 export type RoleApi = (request: RoleAction) => Promise<RoleView>;
 
 type Parameter = { type: 'string' | 'integer' | 'number' | 'boolean'; required?: boolean; description?: string };

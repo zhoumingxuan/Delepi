@@ -1,10 +1,7 @@
 import { buildProjectInfoBlock, buildTargetEnvironmentBlock, localTarget, projectDirectory, type ExecutionTarget } from '../../../shared/project-ssh';
 import { formatCurrentDateTime } from '@main/utils/helper';
 import { resolveConversationDir } from '../../utils/storage-paths';
-import {
-  EXECUTOR_DELIVERY_TYPE,
-  TASK_TAGS,
-} from '../../constants';
+import { TASK_TAGS } from '../../constants';
 import { buildCommonWorkflowPrompt } from './workflow-prompt';
 import { ASK_USER_TOOL_NAME } from './ask-user';
 import { taskFields } from './delegate-batch';
@@ -116,7 +113,7 @@ ${buildCommonWorkflowPrompt(interactive)}
 export const MAIN_DELEGATE_TOOL_NAME = 'delegate_executor';
 
 
-export { EXECUTOR_DELIVERY_TYPE, TASK_TAGS };
+export { TASK_TAGS };
 
 function buildDelegateToolParameters(target: ExecutionTarget): ToolSchema {
   const task = {
@@ -146,11 +143,6 @@ function buildDelegateToolParameters(target: ExecutionTarget): ToolSchema {
         type: 'string',
         minLength: 1,
         description: '【任务专属上下文】只写本任务独有的输入及依据，引用前序成果时注明可复查位置。禁止重复公共信息，禁止指代性表述。无补充时省略。',
-      },
-      delivery_type: {
-        type: 'string',
-        enum: [EXECUTOR_DELIVERY_TYPE],
-        description: '交付物类型',
       },
       delivery_spec: {
         type: 'string',
@@ -197,7 +189,7 @@ function buildDelegateExecutorDescription(): string {
 - 【委派依据】按【最新状态】执行委派，禁止仅凭历史失败记录放弃任务。
 - 【意图传递】忠实传达【开放型要求】与【非开放型要求】。开放部分由【执行者】自主决策，禁止预设执行路径。
 - 【信息交接】各【执行者】仅接收【公共上下文】和本人的【任务书】。按时序交接关键事实、线索、前序成果及相关【已知记忆】，注明来源，区分已核实结论与待验证推断。
-- 【交付要求】仅在有明确证据表明【阻塞】导致无法继续执行时，允许保留【未完成项】。
+- 【交付要求】交付方式由人员所属角色决定。仅在有明确证据表明【阻塞】导致无法继续执行时，允许保留【未完成项】。
 `.trim();
 }
 

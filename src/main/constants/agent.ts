@@ -159,13 +159,6 @@ export type TaskTagName = string;
 /** 兼容别名（既有导出消费兼容；语义=内置只读标签集合） */
 export const TASK_TAGS = BUILTIN_TASK_TAGS;
 
-/** 执行子智能体交付类型（单值承载：当前唯一交付类型为「权威简报」，不再以数组形态承载） */
-export const EXECUTOR_DELIVERY_TYPE = DELIVERY_TYPE_AUTHORITATIVE_REPORT;
-
-/** 执行子智能体交付类型（由单值常量派生，取值恒等于 DELIVERY_TYPE_AUTHORITATIVE_REPORT） */
-export type ExecutorDeliveryType = typeof EXECUTOR_DELIVERY_TYPE;
-
-
 /** 内置任务标签集合（O(1) 查找；只读锁定=内置11项，用于自定义重名校验；TASK_TAG_SET 保持内置 11 项全集用于跨侧重名校验，放行集合按 owner 分组取值） */
 export const TASK_TAG_SET: ReadonlySet<string> = new Set<string>(BUILTIN_TASK_TAGS);
 
@@ -208,8 +201,6 @@ export function getAllTaskTags(
   return merged;
 }
 
-/** 已知交付类型集合（O(1) 查找；当前唯一成员为 EXECUTOR_DELIVERY_TYPE） */
-export const EXECUTOR_DELIVERY_TYPE_SET: ReadonlySet<string> = new Set<string>([EXECUTOR_DELIVERY_TYPE]);
 
 // ============================================================
 // 团队成员（team_members）

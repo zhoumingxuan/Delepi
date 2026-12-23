@@ -3,7 +3,7 @@ import { formatCurrentDateTime } from '../../utils/helper';
 import { nonStreamChatNoRetry, type ModelConfig } from '../llm/openai-client';
 
 /** 任务中途的执行摘要，与主智能体的会话总结相互独立。 */
-export function buildExecutorContextCompressionInstruction(): string {
+export function buildExecutorContextCompressionInstruction(protocol: ExecutorContextCompressorOptions['deliveryProtocol'] = 'report'): string {
   return `
 【上下文压缩指令】
 \`\`\`
@@ -14,9 +14,9 @@ export function buildExecutorContextCompressionInstruction(): string {
 1. 【上下文概要】围绕【任务目标】，按时序概括任务边界、关键决策及其依据、执行路径的变化和阶段性结论。
 2. 【执行位置】截至本段记录末尾的技能、流程节点、处理对象、最近一步操作及结果。
 3. 【阶段性成果】按【任务目标】列出实际变更和产物位置，区分【已执行】与【已核验】，注明核验方法、范围和结果。
-4. 【有效信息】保留【专业领域】的关键术语、各对象的差异与例外。关键数值保留原值、单位和计算口径。路径、参数、编号等按原文保留，区分【本机环境】与【目标环境】。若已成功读取【权威简报】，将最近一次返回的 data.current_report_id 原样保留为 report_id。
+4. 【有效信息】保留【专业领域】的关键术语、各对象的差异与例外。关键数值保留原值、单位和计算口径。路径、参数、编号等按原文保留，区分【本机环境】与【目标环境】。${protocol === 'report' ? '若已成功读取【权威简报】，将最近一次返回的 data.current_report_id 原样保留为 report_id。' : ''}
 5. 【执行阻塞】触发条件、关键报错、已尝试的方法及结果、是否解除。
-6. 【提示处理】按时序记录【用户提示】和【系统核验提示】中的要求、修正及落实情况。
+6. 【提示处理】按时序记录【用户提示】${protocol === 'report' ? '和【系统核验提示】' : ''}中的要求、修正及落实情况。
 7. 【待执行项】逐项列出未完成或未核验的要求、前置条件、下一步操作及验收依据。
 \`\`\`
 `.trim();
@@ -51,6 +51,7 @@ export interface ExecutorContextCompressionFacts {
 export type ExecutorContextCompressionBlock = string;
 
 export interface ExecutorContextCompressorOptions {
+  deliveryProtocol?: import('@shared/role-tools').DeliveryType['protocol'];
   signal?: AbortSignal;
   modelConfig: ModelConfig;
   onNotice: (payload: ExecutorCompressionNoticePayload) => void;
@@ -87,7 +88,7 @@ export class ExecutorContextCompressor {
       const result = await nonStreamChatNoRetry({
         modelConfig,
         signal,
-        messages: [...messages, { role: 'user', content: buildExecutorContextCompressionInstruction() }],
+        messages: [...messages, { role: 'user', content: buildExecutorContextCompressionInstruction(this.options.deliveryProtocol) }],
         thinking: modelConfig.model.toLowerCase().startsWith('glm')
           ? { enableThinking: true, reasoningEffort: 'low' }
           : undefined,

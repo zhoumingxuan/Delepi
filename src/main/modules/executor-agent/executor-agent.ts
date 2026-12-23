@@ -51,19 +51,17 @@ import {
   isRecord,
 } from '../../utils/index';
 import { formatCurrentDateTime } from '../../utils/helper';
-import { getTeamMemberByNickname, toolsForExecutor } from '../../db';
+import { getRoleExecution, getTeamMemberByNickname, toolsForExecutor } from '../../db';
+import type { RoleExecution } from '../../../shared/role-tools';
 import { mcpInventory } from '../../tools/role-mcp';
 import { buildExecutorSkillInventorySection, resolveMemberSkillsDir } from '../skill-system/role-skills';
 import {
   resolveExecutorToolProgressDisplayName,
-  EXECUTOR_DELIVERY_TYPE_SET,
-  EXECUTOR_DELIVERY_TYPE,
   DELIVERY_TYPE_AUTHORITATIVE_REPORT,
   DELIVERY_TYPE_AUTHORITATIVE_REPORT_LEGACY,
   EXECUTOR_INVALID_TOOL_CALL_NAME,
   ERR_DELEGATED_TASK_INVALID_INPUT,
   ERR_ABORTED,
-  type ExecutorDeliveryType
 } from '../../constants';
 import { resolveConversationDir, resolveConversationOutputDir } from '../../utils/storage-paths';
 import { isAbsoluteDirectory, projectDirectory, type ExecutionTarget } from '../../../shared/project-ssh';
@@ -99,11 +97,14 @@ type DelegateExecutorInput = {
 };
 
 type ExpectedDelivery = {
-  deliveryType: ExecutorDeliveryType;
+  deliveryType: string;
   deliveryDescription: string;
 };
 
 type ParsedDelegateExecutorInput = {
+  /** 在整批任务校验时取一次，后续修改角色不会影响运行中的任务。 */
+  roleExecution: RoleExecution;
+  member: ReturnType<typeof getTeamMemberByNickname>;
   taskName: string;
   memberNickname: string;
   taskTarget: string;
@@ -132,20 +133,6 @@ function extractAssistantReasoning(
   return typeof reasoning === 'string' ? reasoning : '';
 }
 
-function normalizeExpectedDeliveryType(value: unknown): ExecutorDeliveryType | '' {
-  const text = normalizeString(value);
-
-  // 交付类型归一化：历史入参「简报」在 Set 校验之前归一为「权威简报」；
-  // 只做别名→规范值的收窄映射，其余取值原样送入校验，不放宽对已删除类型与非法值的拒绝。
-  const normalized =
-    text === DELIVERY_TYPE_AUTHORITATIVE_REPORT_LEGACY
-      ? DELIVERY_TYPE_AUTHORITATIVE_REPORT
-      : text;
-
-  return EXECUTOR_DELIVERY_TYPE_SET.has(normalized)
-    ? normalized as ExecutorDeliveryType
-    : '';
-}
 function normalizeTaskTarget(value: DelegateExecutorInput): unknown {
   const taskTarget = normalizeString(value.task_target);
 
@@ -156,20 +143,6 @@ function normalizeTaskTarget(value: DelegateExecutorInput): unknown {
       : value.task_target;
 
   return mapped;
-}
-
-function collectExpectedDelivery(value: DelegateExecutorInput): ExpectedDelivery | null {
-  const deliveryType = normalizeExpectedDeliveryType(value.delivery_type);
-  const deliveryDescription = normalizeString(value.delivery_spec);
-
-  if (!deliveryType || !deliveryDescription) {
-    return null;
-  }
-
-  return {
-    deliveryType,
-    deliveryDescription,
-  };
 }
 
 function collectTaskBoundaryDescriptions(value: unknown): string[] {
@@ -184,7 +157,6 @@ function collectTaskBoundaryDescriptions(value: unknown): string[] {
 
 function collectDelegateExecutorInputIssues(parsed: DelegateExecutorInput): string[] {
   const issues: string[] = [];
-  const deliveryTypeAllowedValues = `[${EXECUTOR_DELIVERY_TYPE}]`;
 
   // 报错文案写法：精确指向失败的单个参数并输出其当前值——值缺失/为空时写“缺失（未提供）”，
   // 值非空时通过 formatParamCurrentValue 原样输出该参数当前值本身（不截断、不截取、不输出入参整体原文）
@@ -196,39 +168,12 @@ function collectDelegateExecutorInputIssues(parsed: DelegateExecutorInput): stri
     issues.push('task_target 缺失（未提供），期望为非空字符串（允许用同义字段 target 传入）');
   }
 
-  if (!normalizeExpectedDeliveryType(parsed.delivery_type)) {
-    issues.push(
-      !normalizeString(parsed.delivery_type)
-        ? `delivery_type 缺失（未提供），期望为以下之一：${deliveryTypeAllowedValues}`
-        : `delivery_type 当前值 ${formatParamCurrentValue(parsed.delivery_type)} 不在允许范围 ${deliveryTypeAllowedValues}`
-    );
-  }
-
   if (!normalizeString(parsed.delivery_spec)) {
     issues.push('delivery_spec 缺失（未提供），期望为非空字符串');
   }
 
   if (!normalizeString(parsed.context)) {
     issues.push('context 缺失（未提供），期望为非空字符串');
-  }
-
-  // 人员存在性校验：member_nickname 非空时必须命中人员库（数据源与后续注入同源：getTeamMemberByNickname），
-  // 查无此人直接判定本次委派失败，禁止向不存在的人员派发任务。
-  const memberNickname = normalizeString(parsed.member_nickname);
-  if (memberNickname) {
-    let memberExists = true;
-    try {
-      const member = getTeamMemberByNickname(memberNickname);
-      memberExists = !!member && member.enabled !== false;
-    } catch (error) {
-      // 查库异常不视为「不存在」（与人员注入段一致：仅告警不中止），存在性校验只对确定查无此人判失败
-      console.warn(`[executor-agent] 校验人员信息失败，跳过人员存在性校验: ${ensureErrorMessage(error)}`);
-    }
-    if (!memberExists) {
-      issues.push(
-        `member_nickname 当前值 ${formatParamCurrentValue(parsed.member_nickname)} 不在【可委派任务的人员清单】中`
-      );
-    }
   }
 
   return issues;
@@ -249,9 +194,7 @@ export function parseDelegateExecutorInput(rawArguments: string, target?: Execut
       ? (JSON.parse(rawArguments) as unknown)
       : {};
   } catch (error) {
-    // 纵深防御：rawArguments 非合法 JSON 时不再抛出 SyntaxError，
-//   纵深防御：与下方七项校验失败一致，返回 {input: null, issues} 失败形态，
-    // 使调用点（runDelegatedTask）之后的逻辑自然进入既有 INVALID_INPUT 失败路径
+    // 参数解析与字段校验失败均按 INVALID_INPUT 处理。
     if (error instanceof SyntaxError) {
       return {
         input: null,
@@ -290,22 +233,31 @@ export function parseDelegateExecutorInput(rawArguments: string, target?: Execut
   const contextData = normalizeString(parsed.context);
   const taskTarget = normalizeString(parsed.task_target);
   const taskBoundary = collectTaskBoundaryDescriptions(parsed.task_boundary);
-  const expectedDelivery = collectExpectedDelivery(parsed);
-
-  if (issues.length || !expectedDelivery) {
-    return {
-      input: null,
-      issues,
-    };
+  const member = memberNickname ? getTeamMemberByNickname(memberNickname) : null;
+  if (memberNickname && (!member || member.enabled === false)) {
+    issues.push(`member_nickname 当前值 ${formatParamCurrentValue(parsed.member_nickname)} 不在【可委派任务的人员清单】中`);
   }
+  if (issues.length) return { input: null, issues };
 
+  const roleExecution = getRoleExecution(member?.roleType);
+  // 旧任务书可以携带交付类型，实际交付始终采用当前分派时的角色配置。
+  if (parsed.delivery_type !== undefined && ![
+    DELIVERY_TYPE_AUTHORITATIVE_REPORT, DELIVERY_TYPE_AUTHORITATIVE_REPORT_LEGACY, '直接答复', roleExecution.delivery.name,
+  ].includes(normalizeString(parsed.delivery_type))) {
+    return { input: null, issues: ['delivery_type 不受支持，请省略该字段，由系统根据角色选择交付方式。'] };
+  }
   return {
     input: {
+      roleExecution,
+      member,
       taskName,
       memberNickname,
       taskTarget,
       taskBoundary,
-      expectedDelivery,
+      expectedDelivery: {
+        deliveryType: roleExecution.delivery.name,
+        deliveryDescription: normalizeString(parsed.delivery_spec),
+      },
       deliveryDir: deliveryDir || projectDirectory(target),
       contextData,
     },
@@ -817,45 +769,18 @@ ${skillTags.map((tag) => `- ${tag}`).join('\n')}
 `.trim();
 }
 
-/** 人员注入文本拆分结果：profileText 落在「# 角色定义」章节内部，skillSectionText 落在其后的独立章节 */
-type MemberInjectionParts = {
-  profileText: string;
-  skillSectionText: string;
-  roleType?: number | null;
-  skillTags: string[];
-};
-
-/**
- * 人员与技能注入文本（数据来源唯一：db.getTeamMemberByNickname）。
- * - 昵称：必须注入项（memberNickname 非空即注入原文，任何分支都不省略）；
- * - 职业：可省略项（NULL/空串/纯空白时仅省略职业这一行）；
- * - 技能：条件注入项（skillTags 为空数组时整段不注入）；
- * - 查库异常：仅注入昵称，不报错、不中止任务（查无此人已在委派入参校验阶段直接判失败，不会进入本函数）。
- */
-function buildMemberInjectionText(memberNickname: string): MemberInjectionParts {
-  const nickname = normalizeString(memberNickname);
-  if (!nickname) {
-    return { profileText: '', skillSectionText: '', skillTags: [] };
-  }
-
-  let profession = '';
-  let roleType: number | null | undefined;
-  let skillTags: string[] = [];
-
-  try {
-    const member = getTeamMemberByNickname(nickname);
-    roleType = member?.roleType;
-    profession = normalizeString(member?.profession);
-    skillTags = Array.isArray(member?.skillTags)
-      ? member.skillTags.map((tag) => normalizeString(tag)).filter(Boolean)
-      : [];
-  } catch (error) {
-    console.warn(`[executor-agent] 读取人员信息失败，仅注入昵称: ${ensureErrorMessage(error)}`);
-  }
+function buildMemberInjectionText({ memberNickname: nickname, member }: ParsedDelegateExecutorInput) {
+  const roleType = member?.roleType;
+  const profession = normalizeString(member?.profession);
+  const skillTags = member?.skillTags?.map(tag => normalizeString(tag)).filter(Boolean) ?? [];
 
   return {
     roleType,
-    profileText: buildMemberProfileSection(nickname, profession),
+    profileText: [
+      nickname && buildMemberProfileSection(nickname, profession),
+      member?.roleLabel && `- 角色：${member.roleLabel}`,
+      member?.duty && `- 职责：${member.duty}`,
+    ].filter(Boolean).join('\n'),
     skillSectionText: buildMemberSkillPrioritySection(skillTags),
     skillTags,
   };
@@ -873,11 +798,13 @@ export async function runDelegatedTask(
   const parseResult = options.parsedInput
     ? { input: options.parsedInput, issues: [] }
     : parseDelegateExecutorInput(options.rawArguments, options.toolContext?.executionTarget);
+  // 运行用的角色模板和人员快照不重复写入任务书日志。
+  const { roleExecution, member: _member, ...taskInput } = parseResult.input ?? {};
   const executionLog = createExecutorExecutionLog({
     conversationId: options.conversationId,
     taskId: options.taskId,
     rawArguments: options.rawArguments,
-    taskInput: parseResult.input,
+    taskInput: parseResult.input ? taskInput : null,
     inputIssues: parseResult.issues,
   });
 
@@ -888,7 +815,7 @@ export async function runDelegatedTask(
   //   saveExecutionLogOnError 复用唯一写盘点生成 executor_messages.json 快照，并把绝对
   //   路径挂载到 error.executionLogPath 后原样 rethrow（仅包装不吞错，上抛语义不变）。
   try {
-  if (!parseResult.input) {
+  if (!parseResult.input || !roleExecution) {
     const message = buildDelegateExecutorInputIssueMessage(parseResult.issues);
     const failedResult = buildToolResult({
       success: false,
@@ -908,10 +835,9 @@ export async function runDelegatedTask(
   const parsedInput = parseResult.input;
   const deliveryDir = parsedInput.deliveryDir || resolveConversationOutputDir(options.conversationId);
   if (!parsedInput.deliveryDir) await mkdir(deliveryDir, { recursive: true });
-  const deliveryType = parsedInput.expectedDelivery.deliveryType;
+  const { protocol } = roleExecution.delivery;
 
-  // 人员与技能注入（member_nickname 缺失或为空白 → 两段注入文本均为空串：不注入、不报错、不改走失败路径）
-  const memberInjection = buildMemberInjectionText(parsedInput.memberNickname);
+  const memberInjection = buildMemberInjectionText(parsedInput);
   const roleTools = toolsForExecutor(memberInjection.roleType);
   const hasMcp = roleTools.length > 0;
   // 系统提示词仅注入技能清单，维护规则和本机技能库路径由工具按需提供。
@@ -925,6 +851,7 @@ export async function runDelegatedTask(
   if (options.toolContext?.executionTarget?.kind === 'ssh') sshShell = new RunShellWithSsh();
   const toolContext: Partial<ToolRuntimeContext> = {
     ...options.toolContext,
+    deliveryProtocol: protocol,
     sshShell,
     conversationId: options.conversationId,
     signal: options.signal,
@@ -942,7 +869,7 @@ export async function runDelegatedTask(
   // executor-registry.executeToolCall）。
   // visionEnabled 改读本次 run 快照（原直读 configManager 全局，运行中他处切方案会实时改变工具集）
   const { executionTarget } = toolContext;
-  const delegatedExecutorTools = getExecutorOpenAITools(undefined, executionTarget, hasMcp)
+  const delegatedExecutorTools = getExecutorOpenAITools(undefined, executionTarget, hasMcp, protocol)
     .filter(tool => options.runtimeSettingsSnapshot.visionEnabled || tool.function.name !== 'inspect_media');
 
 // 构建消息
@@ -964,6 +891,7 @@ export async function runDelegatedTask(
     {
       role: 'system',
       content: buildExecutorSystemPrompt({
+        roleExecution,
         sessionDirectoryText: sessionDirectory,
         executionTarget,
         deliveryDir,
@@ -1054,6 +982,7 @@ export async function runDelegatedTask(
   };
 
   const executorCompression = createExecutorContextCompressionRunner({
+    deliveryProtocol: protocol,
     messages: runtimeMessages,
     adapter,
     finalOutputDir: options.finalOutputDir,
@@ -1109,18 +1038,24 @@ export async function runDelegatedTask(
     //   轮界 seal 思考条目）
     options.onTurnEnd?.({ reasoning: thinking, hasToolCalls: toolCalls.length > 0 });
 
-    // ② content：trim 为空 = 助手未回复，不动作；非空先抓取 ```json 围栏块并按既有
-    //   parseExecutorStructuredPayload 标准判定（语义不放宽）：合格 = 该输出实际为最终输出 →
-    //   停止执行任务（结构化落库于此完成；markTerminal/完成事件由本函数返回值经 main-agent
-    //   委派闭包既有路径触发——完结链路复用，仅触发点前移至 content 处理点）
-    if (assistantContent) {
-      const parseResultPayload = await parseExecutorStructuredPayload({
-        raw: assistantContent,
-        deliveryType,
-        finalOutputDir: options.finalOutputDir,
-      });
+    // 直接答复保留 Markdown 原文。含工具调用的正文是过程消息，即使内含 JSON 示例也不能提前结束。
+    if (protocol === 'direct' && !toolCalls.length) {
+      options.signal?.throwIfAborted();
+      if (!assistantContent) throw new Error('执行者未返回答复内容。');
+      structuredPayload = {
+        success: true, summary: turnContent, reportId: '', result: null,
+        warnings: [], errors: [], temporaryPaths: [],
+      };
+      break;
+    }
 
-      if (parseResultPayload.payload) {
+    if (assistantContent) {
+      const parseResultPayload = protocol === 'report' ? await parseExecutorStructuredPayload({
+        raw: assistantContent,
+        finalOutputDir: options.finalOutputDir,
+      }) : null;
+
+      if (parseResultPayload?.payload) {
         // 兜底：最终输出协议 JSON 解析之后，校验 JSON 中的 report_id 与最终输出目录 report.id 文件内容中的 ID 是否一致；
         //   一致 → 认定该输出为最终输出（正常结束任务）；
         //   不一致（含 report.id 不存在或不可读）→ 发送系统核验提示告知，不结束任务——继续循环，
@@ -1131,14 +1066,6 @@ export async function runDelegatedTask(
         );
         if (reportIdConsistent) {
           structuredPayload = parseResultPayload.payload;
-          setExecutionLogStructuredOutput(executionLog, {
-            success: structuredPayload.success,
-            summary: structuredPayload.summary,
-            reportId: structuredPayload.reportId,
-            result: structuredPayload.result,
-            warnings: structuredPayload.warnings,
-            errors: structuredPayload.errors,
-          });
           break;
         }
         sendFinalOutputReportIdMismatchSystemVerificationMessage();
@@ -1258,15 +1185,20 @@ export async function runDelegatedTask(
     }
   }
 
-  // 构建最终结果（循环唯一 break 点即最终输出判定命中处，structuredPayload 必已赋值非空）
-
   try {
+    setExecutionLogStructuredOutput(executionLog, {
+      success: structuredPayload.success,
+      summary: structuredPayload.summary,
+      ...(protocol === 'report' && { reportId: structuredPayload.reportId }),
+      result: structuredPayload.result,
+      warnings: structuredPayload.warnings,
+      errors: structuredPayload.errors,
+    });
     const metadataResultData = buildExecutorMetadataResultData(structuredPayload);
     let resultData: Record<string, unknown> | undefined =
       Object.keys(metadataResultData).length > 0 ? metadataResultData : undefined;
 
-    if (structuredPayload.success) {
-      // 交付类型收敛为唯一「权威简报」：结果数据不再做文件复制与 URL 注入，直接按载荷产出
+    if (structuredPayload.success && protocol === 'report') {
       resultData = buildExecutorResultData(structuredPayload);
     }
 

@@ -173,18 +173,14 @@ function buildWriteTaskLogDescription(): string {
 function buildAuthoritativeBriefWriteDescription(): string {
     return `
     「权威简报」写入工具
-     - **使用时机**：当任务完成时（无论成功还是失败，都视作任务完成），需要做最终整理并输出时。
-     - **使用方式**：逐个章节添加，若章节内容过长可以逐个段落添加。
-     - **建议**:尽力在使用之前先检查好章节内容，再进行添加以免需要反复调整。
+    - 按章节核对后写入，长章节可用同一标题分段追加。首次读取前须写完全部章节。
     `;
 }
 
 function buildAuthoritativeBriefReadDescription(): string {
     return `
     「权威简报」读取工具
-    - 调用本工具可读取【权威简报】全部内容进行核验。
-    - 读取【权威简报】之后，必须核对 data.markdown_content。
-    - 若需修正，直接依据 data.report_md_path 指向的文件，用Python工具直接修正。
+    - 必须核对 data.markdown_content 中的简报全文。若需修正，使用 Python 工具直接修改 data.report_md_path 指向的文件。
     `;
 }
 
@@ -256,14 +252,14 @@ export const EXECUTOR_TOOLS = {
                 chapter_title: {
                     type: 'string',
                     description:
-                        '章节名称，纯文本格式，必须能准确说明章节内容，例如：任务结论列表，任务文件产出清单等',
+                        '章节标题，用纯文本准确概括本节内容。',
                 },
                 chapter_content: {
                     type: 'string',
                     description:
                         `
-                        - 章节内容，纯文本格式，并且允许代码块、json块、mermaid流程图块存在；**章节内容，禁止任何属于【图片、视频、音频、等其他二进制文件】以bas64格式的内嵌**。
-                        - **必须注意**：若章节内容包含文件路径，则该文件路径必须为【文件绝对路径】，**禁止使用【文件相对路径】**。
+                        - 章节正文使用纯文本，允许代码块、JSON 块、Mermaid 流程图等。禁止以 Base64 内嵌二进制文件。
+                        - 文件路径必须使用【文件绝对路径】。
                         `,
                 },
             },

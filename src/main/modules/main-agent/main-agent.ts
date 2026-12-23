@@ -1014,11 +1014,19 @@ export async function runMainAgent(
         break;
       }
       toolCall.function.arguments = sanitizedArguments;
-      const { calls, issues } = splitDelegation(toolCall);
+      const batch = JSON.parse(sanitizedArguments);
+      const { calls, issues } = splitDelegation(toolCall, batch);
       for (const [index, task] of calls.entries()) {
-        const parsed = parseDelegateExecutorInput(task.function.arguments, options.executionTarget);
-        if (parsed.input) executionCalls.push({ ...task, input: parsed.input });
-        else issues.push(...parsed.issues.map(issue => `tasks[${index}].${issue}`));
+        const { input, issues: errors } = parseDelegateExecutorInput(task.function.arguments, options.executionTarget);
+        if (!input) {
+          issues.push(...errors.map(issue => `tasks[${index}].${issue}`));
+          continue;
+        }
+        // 在任务书和会话历史中记录分派时的交付类型，保留本轮模型的原始调用。
+        const delivery_type = input.expectedDelivery.deliveryType;
+        batch.tasks[index].delivery_type = delivery_type;
+        task.function.arguments = JSON.stringify({ ...JSON.parse(task.function.arguments), delivery_type });
+        executionCalls.push({ ...task, input });
       }
       if (issues.length) {
         invalidDelegateArgumentsDetail = `callId=${toolCall.id}，${issues.join('；')}`;
@@ -1039,7 +1047,8 @@ export async function runMainAgent(
         }))];
         break;
       }
-      groups.push({ call: toolCall, offset, count: calls.length });
+      const call = { ...toolCall, function: { ...toolCall.function, arguments: JSON.stringify(batch) } };
+      groups.push({ call, offset, count: calls.length });
     }
     if (invalidDelegateArgumentsDetail) {
       // 中止检查（对齐 633-635 既有检查，必须早于 sleep 与 continue）：已中止走既有中止逻辑
@@ -1134,7 +1143,7 @@ export async function runMainAgent(
       content: streamResult.content || '',
       thinking: toolCallAssistantThinking || undefined,
       segments: toolCallAssistantSegments,
-      tool_calls: callsToExecute.length > 0 ? callsToExecute : undefined,
+      tool_calls: groups.length > 0 ? groups.map(group => group.call) : undefined,
     };
     // tool_calls 到齐且参数校验通过后、委派闭包启动前，
     //   同 id 同 seq OR REPLACE 补落完整 payload（content/thinking/segments/tool_calls）——

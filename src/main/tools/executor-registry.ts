@@ -33,9 +33,12 @@ export type ExecutorToolRegistryItem = {
  * 声明（getExecutorOpenAITools）、可用名单（getDefaultEnabledExecutorToolNames）、
  * 执行查找（executeToolCall）统一从本视图派生；纯派生无副作用，每次调用重建。
  */
-export function getExecutorToolRegistry(target?: ExecutionTarget, hasMcp = false): Record<string, ExecutorToolRegistryItem> {
+export function getExecutorToolRegistry(
+  target?: ExecutionTarget, hasMcp = false, protocol: ToolRuntimeContext['deliveryProtocol'] = 'report',
+): Record<string, ExecutorToolRegistryItem> {
   const registry: Record<string, ExecutorToolRegistryItem> = {};
   for (const [name, tool] of Object.entries({ ...EXECUTOR_TOOLS, git: gitTool })) {
+    if (protocol !== 'report' && (name === 'authoritative_brief_write' || name === 'authoritative_brief_read')) continue;
     if (name === 'mcp' && !hasMcp) continue;
     if (name === 'git' && target?.kind === 'local' && !target.projectDirectory) continue;
     if (target?.kind === 'ssh' && localOnlyTools.has(name)) continue;
@@ -75,7 +78,9 @@ export function getDefaultEnabledExecutorToolNames(hasMcp = false): string[] {
   return Object.values(getExecutorToolRegistry(undefined, hasMcp)).map((item) => item.config.name);
 }
 
-export function getExecutorOpenAITools(requestedNames?: string[], target?: ExecutionTarget, hasMcp = false): Array<{
+export function getExecutorOpenAITools(
+  requestedNames?: string[], target?: ExecutionTarget, hasMcp = false, protocol?: ToolRuntimeContext['deliveryProtocol'],
+): Array<{
   type: 'function';
   function: {
     name: string;
@@ -83,7 +88,7 @@ export function getExecutorOpenAITools(requestedNames?: string[], target?: Execu
     parameters: ToolSchema;
   };
 }> {
-  const registry = getExecutorToolRegistry(target, hasMcp);
+  const registry = getExecutorToolRegistry(target, hasMcp, protocol);
   return (requestedNames?.length ? requestedNames : Object.keys(registry)).flatMap((toolName) => {
     const tool = registry[toolName];
 
@@ -106,7 +111,7 @@ export async function executeToolCall(
   context?: Partial<ToolRuntimeContext>,
 ): Promise<{ id: string; result: ToolResult }> {
   const normalizedToolName = toolName.trim();
-  const registry = getExecutorToolRegistry(context?.executionTarget, !!context?.roleTools?.length);
+  const registry = getExecutorToolRegistry(context?.executionTarget, !!context?.roleTools?.length, context?.deliveryProtocol);
   const availableToolNames = Object.keys(registry).join(', ');
 
   if (!normalizedToolName) {

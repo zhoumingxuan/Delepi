@@ -14,6 +14,7 @@ import type { WatchCommandContext } from '../modules/watch/watch-runtime-flag';
 
 export interface ToolRuntimeContext {
   executionTarget?: import('@shared/project-ssh').ExecutionTarget;
+  deliveryProtocol?: import('@shared/role-tools').DeliveryType['protocol'];
   /** 由当前远端委派任务独占，任务结束时释放。 */
   sshShell?: import('./run-shell-with-ssh').RunShellWithSsh;
   /** 对话 ID */
