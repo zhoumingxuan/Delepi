@@ -1,4 +1,7 @@
 'use strict';
+// 安装期由 electron.exe 以 ELECTRON_RUN_AS_NODE=1 运行：关闭 Electron 的 asar 拦截，
+// 否则对 resources/app.asar 的读取（digest/containsOrigin）会被当归档解析并报 ENOENT。
+process.noAsar = true;
 // This script runs in the installed Electron's Node mode, outside the application tree.
 // 更新包只有两种形态（plan.json 的 packageType）：
 //   full —— 含内置依赖（resources/python、resources/git）与全部应用文件；
