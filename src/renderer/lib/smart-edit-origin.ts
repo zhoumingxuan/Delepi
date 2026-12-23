@@ -29,9 +29,6 @@ export function createAssistantSession(project: EditorProject, openFiles: (id: s
   let active = '';
   let unsubscribe: (() => void) | undefined;
   let stopped = false;
-  // 报错保留思考（重试复位）：true = retry 事件后、新 attempt 首个思考增量到达前——
-  //   此区间保留上一 attempt 已产生的 thinking（不清空），首个思考增量到达时整体替换（防双份累积）。
-  let replaceThinkingOnNextDelta = false;
   const request = window.electronAPI.projectFiles.smartEdit;
   void request({ action: 'open', id, project });
   function flush() {
@@ -80,7 +77,6 @@ export function createAssistantSession(project: EditorProject, openFiles: (id: s
       const index = rows.length - 1;
       const row = rows[index];
       if (event.type === 'turn') {
-        replaceThinkingOnNextDelta = false;
         rows[index] = { content: event.content, thinking: event.thinking, final: !event.calls.length };
         if (event.calls.length) {
           const createdAt = new Date().toISOString();
@@ -91,17 +87,11 @@ export function createAssistantSession(project: EditorProject, openFiles: (id: s
         }
       } else if (event.type === 'retry') {
         // 报错保留思考：重试复位不清空已产生的思考（正文按原语义回退清空）；
-        //   新 attempt 首个思考增量到达时再整体替换保留值（防 attempt 间双份累积）。
+        //   此类重试不属于「结构性解析失败」，不清流——新 attempt 的思考增量在保留值之后继续累积。
         rows[index] = row.thinking ? { thinking: row.thinking } : {};
-        replaceThinkingOnNextDelta = true;
       } else {
         const key = event.type === 'content' ? 'content' : 'thinking';
-        if (key === 'thinking' && replaceThinkingOnNextDelta) {
-          rows[index] = { ...row, thinking: event.delta };
-          replaceThinkingOnNextDelta = false;
-        } else {
-          rows[index] = { ...row, [key]: (row[key] ?? '') + event.delta };
-        }
+        rows[index] = { ...row, [key]: (row[key] ?? '') + event.delta };
       }
     }
     if (state.expanded) update({ rows }, true);
@@ -124,7 +114,6 @@ export function createAssistantSession(project: EditorProject, openFiles: (id: s
     newConversation() {
       unsubscribeAnswer();
       void request({ action: 'newConversation', id });
-      replaceThinkingOnNextDelta = false;
       update({ input: '', busy: false, rows: [], pending: undefined });
     },
     setInput: (input: string) => update({ input }),

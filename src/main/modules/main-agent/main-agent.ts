@@ -631,9 +631,10 @@ export async function runMainAgent(
     thinking: '',
     segments: [],
   };
-  // 重试保留态（报错保留思考）：true = 处于重试复位之后、新 attempt 尚未产出思考增量的区间——
-  //   复位只回退 content，已产生的 thinking/segments 保留在 running/库行/前端展示（不清除）；
-  //   新 attempt 首个思考增量到达时再从本轮基线重建（等价原复位语义，保持前缀去重、不双份累积）。
+  // 清流态（仅「结构性解析失败」重试）：true = tool_calls 结构解析不出来（arguments 缺失或不是
+  //   合法 JSON）触发清流重试后的区间——下个 attempt 首个思考增量到达时按本轮基线重建（清空重来）。
+  //   其他重试（模型 API 重试、委派参数校验失败）不进入此状态：已产生的 thinking/segments 保留，
+  //   新 attempt 的思考增量在保留值之后继续累积（不清流、不丢）。
   let thinkingRetainedForRetry = false;
   // onChunk 消费函数体（现状 L703-757，零改动——仅事件源经适配器拆分映射接入）
   const adapterOnChunk = (chunk: { delta: string; content: string; finishReason: string | null }) => {
@@ -704,8 +705,8 @@ export async function runMainAgent(
     //   让 conv:get-messages 在流式过程中也能返回最新思考内容
     const running = getRunningAssistantMessage(conversationId);
     if (running) {
-      // 重试保留态：新 attempt 首个思考增量到达 → 从本轮基线重新起算（替换上一 attempt 保留的
-      //   思考，与改造前「重试复位后清零起算」等价：前缀去重仍成立、attempt 间不双份累积）
+      // 清流态（仅结构性解析失败重试）：新 attempt 首个思考增量到达 → 从本轮基线重新起算
+      //   （清空上一 attempt 已产生的思考，清流重来）
       const rebuildFromRetryBaseline = thinkingRetainedForRetry;
       if (rebuildFromRetryBaseline) {
         thinkingRetainedForRetry = false;
@@ -777,7 +778,8 @@ export async function runMainAgent(
       //   hooks.onStreamRetry 原时序承载——复位 running+DB 同步写回 → 矫正事件顺序不可乱；
       //   基线取 currentRetryBaseline（循环内每次 sendMessage 调用前捕获更新，时点不变）。
       //   报错保留思考：本时点只复位 content（正文去重仍需要）；已产生的 thinking/segments
-      //   不清除（running / 库行 / 前端展示保留），新 attempt 首个思考增量到达时再按基线重建。
+      //   不清除（running / 库行 / 前端展示保留）。此类重试不属于「结构性解析失败」，不清流——
+      //   新 attempt 的思考增量在保留值之后继续累积（不置清流态）。
       onStreamRetry: () => {
         const retryBaseline = currentRetryBaseline;
         // 重试前已产生的思考快照（保留不清除）
@@ -787,7 +789,6 @@ export async function runMainAgent(
           Array.isArray(retained?.segments) && retained.segments.length > 0
             ? retained.segments.map((segment) => ({ ...segment }))
             : retryBaseline.segments.map((segment) => ({ ...segment }));
-        thinkingRetainedForRetry = true;
         updateRunningAssistantMessage(conversationId, {
           content: retryBaseline.content,
         });
@@ -955,9 +956,9 @@ export async function runMainAgent(
     // 重试复位基线捕获（按轮捕获：每次 sendMessage 调用前）——轮内重试复位到本轮起点，
     //   跨轮累积保留（fullContent/fullThinking 取自最终 attempt 的 streamResult，DB 落库本就无重复，
     //   本协议仅修运行态与渲染态）；segments 深拷贝防引用共享。
-    //   重试保留态（thinkingRetainedForRetry）：上一 attempt 已产生的思考仍保留在 running 中、
-    //   不属于基线——基线仍取上次捕获的 currentRetryBaseline（复位前的本轮基线），
-    //   供新 attempt 首个思考增量按基线重建。
+    //   清流态（thinkingRetainedForRetry，仅结构性解析失败重试）：上一 attempt 的思考待清流、
+    //   不属于基线——基线仍取上次捕获的 currentRetryBaseline（本轮基线），
+    //   供新 attempt 首个思考增量按基线重建（清空重来）。
     const baselineRunning = getRunningAssistantMessage(conversationId);
     const retryBaseline = {
       content: baselineRunning?.content ?? '',
@@ -1016,6 +1017,8 @@ export async function runMainAgent(
     const executionCalls: Array<DelegationCall & { input?: TaskInput }> = [];
     const groups: Array<{ call: DelegationCall; offset: number; count: number }> = [];
     let invalidDelegateArgumentsDetail = '';
+    // 结构性解析失败（arguments 缺失 / 不是合法 JSON）：仅此类重试可「清流」
+    let delegateArgumentsStructureUnparsable = false;
     for (const toolCall of callsToExecute) {
       const offset = executionCalls.length;
       if (toolCall.function.name !== 'delegate_executor') {
@@ -1030,6 +1033,7 @@ export async function runMainAgent(
           ? '缺失（未提供），期望为 JSON 对象字符串'
           : '当前值不是合法 JSON 文本（无法解析），期望为合法 JSON 对象字符串';
         invalidDelegateArgumentsDetail = `callId=${toolCall.id}，arguments ${delegateArgumentsState}`;
+        delegateArgumentsStructureUnparsable = true;
         break;
       }
       toolCall.function.arguments = sanitizedArguments;
@@ -1087,15 +1091,20 @@ export async function runMainAgent(
       }
       delegateArgsRetryCount += 1;
     // 复位（同 onStreamRetry 复位模式 + retryBaseline 基线处理）：
-      //   报错保留思考——只把 content 回退到本轮基线（截断渲染端正文累积）；
-      //   已产生的 thinking/segments 不清除（running / 库行 / 前端展示保留，新 attempt 首个思考增量再按基线重建）
+      //   只把 content 回退到本轮基线（截断渲染端正文累积）；已产生的 thinking/segments 不清除。
+      //   清流口径：仅「结构性解析失败」（arguments 缺失 / 不是合法 JSON）才置清流态——
+      //   下个 attempt 首个思考增量按本轮基线重建（清空重来）；
+      //   参数校验失败（字段缺失/错误等可修正的校验错误）不清流——已产生的思考保留，
+      //   新 attempt 的思考增量在保留值之后继续累积。
       const retainedBeforeRetry = getRunningAssistantMessage(conversationId);
       const retainedThinking = retainedBeforeRetry?.thinking ?? retryBaseline.thinking;
       const retainedSegments: AssistantMessageSegment[] =
         Array.isArray(retainedBeforeRetry?.segments) && retainedBeforeRetry.segments.length > 0
           ? retainedBeforeRetry.segments.map((segment) => ({ ...segment }))
           : retryBaseline.segments.map((segment) => ({ ...segment }));
-      thinkingRetainedForRetry = true;
+      if (delegateArgumentsStructureUnparsable) {
+        thinkingRetainedForRetry = true;
+      }
       updateRunningAssistantMessage(conversationId, {
         content: retryBaseline.content,
       });
@@ -1146,8 +1155,10 @@ export async function runMainAgent(
     turnMessages.push(assistantMsgForHistory);
 
     const runningToolCallAssistant = getRunningAssistantMessage(conversationId);
+    // 思考过程以 running 的累积值为准：重试场景 running 保留了此前 attempt 的思考并继续累积，
+    //   streamResult.reasoning 仅为最后一次 attempt 的思考，直接采用会把此前已产生的思考丢掉。
     const toolCallAssistantThinking =
-      streamResult.reasoning || runningToolCallAssistant?.thinking || '';
+      runningToolCallAssistant?.thinking || streamResult.reasoning || '';
     const toolCallAssistantSegments =
       Array.isArray(runningToolCallAssistant?.segments) && runningToolCallAssistant.segments.length > 0
         ? runningToolCallAssistant.segments.map((segment) => ({ ...segment }))
@@ -1767,6 +1778,9 @@ export async function runMainAgent(
   //   持久化分段结构到 messages.payload_json，历史消息读取时
   //   listRendererMessages 能直接返回 segments[]，仅存量旧消息在渲染端走私有 buildLegacySegments 兜底
   const runningFinal = getRunningAssistantMessage(conversationId);
+  // 思考过程以 running 的累积值为准：重试场景 running 保留了此前 attempt 的思考并继续累积，
+  //   fullThinking（streamResult.reasoning）仅为最后一次 attempt 的思考。
+  const finalThinking = runningFinal?.thinking || fullThinking;
   const assistantMessage = insertMessage({
     conversationId,
     id: assistantMessageId,
@@ -1781,7 +1795,7 @@ export async function runMainAgent(
     role: 'assistant',
     payload: {
       content: fullContent,
-      thinking: fullThinking || undefined,
+      thinking: finalThinking || undefined,
 // 持久化分段结构
       //   仅在 segments 非空时写入；undefined 时 payload_json 不会包含此字段
       segments: Array.isArray(runningFinal?.segments) && runningFinal.segments.length > 0
@@ -1795,7 +1809,7 @@ export async function runMainAgent(
       id: assistantMessage.id,
       role: 'assistant',
       content: fullContent,
-      thinking: fullThinking || '',
+      thinking: finalThinking || '',
       toolCalls: [],
       status: 'success' as const,
       createdAt: assistantMessage.createdAt,
@@ -1808,8 +1822,8 @@ export async function runMainAgent(
       role: 'assistant',
       content: fullContent || null,
 // 压缩最终轮思考回填：
-      ...(fullThinking
-        ? ({ reasoning_content: fullThinking } as { reasoning_content?: string })
+      ...(finalThinking
+        ? ({ reasoning_content: finalThinking } as { reasoning_content?: string })
         : {}),
     },
   ];
