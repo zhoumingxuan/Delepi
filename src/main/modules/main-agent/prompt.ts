@@ -6,6 +6,8 @@ import {
   TASK_TAGS,
 } from '../../constants';
 import { COMMON_WORKFLOW_PROMPT } from './workflow-prompt';
+import { taskFields } from './delegate-batch';
+import { listMemberRoleSkills } from '../skill-system/role-skills';
 import { isWatchRuntimeRunning } from '../watch/watch-runtime-flag';
 import { ACTIVE_MEMORY_LIMIT, listActiveMemories, listEnabledTeamMembers } from '../../db';
 import {
@@ -44,7 +46,11 @@ function buildLivePrompt(): string {
 `;
 }
 
-function buildSystemPromptBody(target: ExecutionTarget, conversationDir: string): string {
+async function buildSystemPromptBody(target: ExecutionTarget, conversationDir: string): Promise<string> {
+  const members = await Promise.all(listEnabledTeamMembers().map(async member => {
+    const skills = member.人员昵称 ? await listMemberRoleSkills(member.人员昵称) : [];
+    return { ...member, 扩展技能: [...new Set(skills.map(skill => skill.name))].join(',') };
+  }));
 
   return `
 # 基本信息
@@ -97,9 +103,10 @@ ${buildLivePrompt()}
 - f.需核对已有纯文本文件的改动时，在【交付物描述】中注明需提供差异补丁。
 \`\`\`
 
-# 可委派任务的人员清单（** 委派任务选择优先级从高到低，依次是：【职责】、【职业】、【角色身份】 **）
+# 可委派任务的人员清单
+按【职责】、【职业】、【角色类型】依次匹配，结合【扩展技能】判断专业适配性。
 \`\`\`json
-${JSON.stringify(listEnabledTeamMembers())}
+${JSON.stringify(members)}
 \`\`\`
 ${COMMON_WORKFLOW_PROMPT}
 `;
@@ -111,87 +118,86 @@ export const MAIN_DELEGATE_TOOL_NAME = 'delegate_executor';
 export { EXECUTOR_DELIVERY_TYPE, TASK_TAGS };
 
 function buildDelegateToolParameters(target: ExecutionTarget): ToolSchema {
-  return {
+  const task = {
     type: 'object',
     properties: {
       task_name: {
         type: 'string',
-        description: '精简且严谨的任务中文名称',
+        description: '【任务名称】用简短中文概括处理对象与目标，区分同组任务。',
       },
       member_nickname: {
         type: 'string',
-        description: '人员昵称，单选，必须从系统提示【可委派任务的人员清单】中已存在的人员昵称中选择，不得自造',
+        description: '【执行者】从【可委派任务的人员清单】中选取一人，原样填写【人员昵称】。',
+      },
+      task_target: {
+        type: 'string',
+        description: '【任务目标】写明处理对象和预期结果。必须自包含，禁止指代性表述。',
+      },
+      task_boundary: {
+        type: 'array',
+        description: '【任务边界】仅提取【用户最新意图】中明确限定的【非开放型要求】，禁止自行扩写。无限定时填空数组。',
+        items: {
+          type: 'string',
+          description: '逐条写明约束及判定越界的具体条件。',
+        },
+      },
+      task_context: {
+        type: 'string',
+        minLength: 1,
+        description: '【任务专属上下文】只写本任务独有的输入及依据，引用前序成果时注明可复查位置。禁止重复公共信息，禁止指代性表述。无补充时省略。',
       },
       delivery_type: {
         type: 'string',
         enum: [EXECUTOR_DELIVERY_TYPE],
-        description:
-          '交付物类型',
+        description: '交付物类型',
       },
       delivery_spec: {
         type: 'string',
-        description:
-          '依据【用户最新意图】和【任务目标】描述交付物，逐项写明可供验收的【可观察项】。',
-      },
-      task_target: {
-        type: 'string',
-        description:
-          `任务目标，必须【自包含】，不得出现任何上下文指代性表述`,
-      },
-      task_boundary: {
-        type: 'array',
-        description:
-          '任务执行边界，仅依据【用户最新意图】中的【非开放型要求】填写，禁止自行补充或扩写。无明确限定时传空数组。',
-        items: {
-          type: 'string',
-          description:
-            '单条任务执行边界，同时必须明确说明【判定为执行越界】的具体场景',
-        },
-      },
-      context: {
-        type: 'string',
-        minLength: 1,
-        description: `
-        用于任务的【关键上下文】信息承接，必须使用【自包含】式表述，禁止有任何指代性表述，并且至少包含：
-        - 从【中间存储信息变量】按【时间顺序】提取的**与当前【任务目标】相关的所有【结论、线索、信息等】以及交付物产出**，并标记【时序】和【来源】。
-        - 所有【已知记忆】中包含的与【用户最新意图】相关的所有【关键信息】。
-        `
+        description: '【交付物描述】逐项对应【任务目标】，写明交付内容、可供验收的【可观察项】及判定标准。',
       },
       delivery_dir: {
         type: 'string',
-        description: '产生的【任务成果】以及【任务交付物】期望放置的目录' +
+        description: '【交付目录】存放本任务成果的目录' +
           (target.kind === 'ssh' ? '（支持绝对路径、~ 或 ~/ 开头的路径）' : '') +
-          (projectDirectory(target) ? '；【优先推荐】使用【项目主目录】' : ''),
+          (projectDirectory(target) ? '，优先使用【项目主目录】' : ''),
       },
     },
-    required: [
-      'task_name',
-      'member_nickname',
-      'delivery_type',
-      'delivery_spec',
-      'task_target',
-      'task_boundary',
-      'context',
-    ],
+    required: taskFields,
     additionalProperties: false,
-  } satisfies ToolSchema;
+  };
+  return {
+    type: 'object',
+    properties: {
+      common_context: {
+        type: 'string',
+        minLength: 1,
+        description: '【公共上下文】只写每项任务都需要的背景，单项独有的数据放在对应的 task_context。必须自包含，写明主体、对象及其关系，禁止任何指代性表述。时间照录原文，不得推定缺失的年份或日期。单项委派时写入完整背景。',
+      },
+      group_name: {
+        type: 'string',
+        minLength: 1,
+        description: '【任务组名称】概括多项任务的共同目标。单项委派时省略。',
+      },
+      tasks: {
+        type: 'array',
+        minItems: 1,
+        description: '【任务书】一次提交本轮可并行的全部任务。单项任务也使用数组。',
+        items: task,
+      },
+    },
+    required: ['common_context', 'tasks'],
+    additionalProperties: false,
+  };
 }
 
 function buildDelegateExecutorDescription(): string {
   return `
-# 工具说明
-  - 编写【任务书】，并且按照不同人员委派任务并执行。
-  - 各【执行者】的对话上下文相互独立。通过 context 传递本任务所需的事实、依据及前序成果。
-
-# 注意事项
-\`\`\`
- 1. **已判定需要委派时，必须依据【最新状态】执行委派，不得仅因【历史记忆】中的失败记录放弃。**
- 2. 【交付物描述】不得为空，须详尽覆盖验收所需的细节。
- 3. 【用户最新意图】中的【开放型要求】和【非开放型要求】必须原意透传。【开放型要求】由【执行者】自主决策和创新，禁止预设执行方向。
- 4. **【任务边界】的来源仅依据【用户最新意图】，有明确含义则加，否则不加；禁止自行补全【任务边界】**。
- 5. **当任务出现【阻塞】无法继续执行，并且有明确依据，则允许出现【未完成项】；除了【阻塞】之外其他情况，禁止出现任何【未完成项】**。
-\`\`\`
-`;
+# 任务委派
+- 【委派依据】按【最新状态】执行委派，禁止仅凭历史失败记录放弃任务。
+- 【意图传递】忠实传达【开放型要求】与【非开放型要求】。开放部分由【执行者】自主决策，禁止预设执行路径。
+- 【信息交接】各【执行者】仅接收【公共上下文】和本人的【任务书】。按时序交接关键事实、线索、前序成果及相关【已知记忆】，注明来源，区分已核实结论与待验证推断。
+- 【交付要求】仅在有明确证据表明【阻塞】导致无法继续执行时，允许保留【未完成项】。
+`.trim();
 }
 
 /**
@@ -292,7 +298,7 @@ export function refreshMainTools(): void {
 /**
  * 主智能体系统提示工厂：SYSTEM_PROMPT 主体 + 活跃的记忆章节。
  */
-export function buildMainSystemPrompt(target: ExecutionTarget = localTarget, conversationId: string): string {
+export async function buildMainSystemPrompt(target: ExecutionTarget = localTarget, conversationId: string): Promise<string> {
   const activeMemories = listActiveMemories(ACTIVE_MEMORY_LIMIT, { projectId: target.projectId, conversationId })
     .map(record => toMemoryDisplayItem(record, conversationId));
   const activeMemorySection = activeMemories.length
@@ -303,5 +309,6 @@ ${JSON.stringify(activeMemories)}
 \`\`\`
 `
     : '';
-  return `${buildSystemPromptBody(target, resolveConversationDir(conversationId))}${activeMemorySection}`;
+  const body = await buildSystemPromptBody(target, resolveConversationDir(conversationId));
+  return body + activeMemorySection;
 }

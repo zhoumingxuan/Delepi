@@ -1752,6 +1752,20 @@ const scheduleProjection = useCallback(() => {
     });
     cleanups.push(unsubToolResult);
 
+    // 回复终态先于会话列表更新到达，输入框与侧栏须在同一次更新中退出运行态。
+    const finishReply = (id: string) => {
+      setConversationStreaming(id, false);
+      setConversationSending(id, false);
+      setConversationPendingSend(id, false);
+      setConversations(rows => {
+        const index = rows.findIndex(row => row.id === id && row.isRunning);
+        if (index === -1) return rows;
+        const next = [...rows];
+        next[index] = { ...rows[index], isRunning: false };
+        return next;
+      });
+    };
+
     // chat:done → 对话完成
     const unsubDone = window.electronAPI.on('chat:done', (payload: unknown) => {
       const data = payload as DonePayload;
@@ -1776,10 +1790,7 @@ const scheduleProjection = useCallback(() => {
         entry.messages = nextMsgs;
       });
 
-// per-conversation 状态清理（不受活跃对话过滤影响）
-      setConversationStreaming(data.conversationId, false);
-      setConversationSending(data.conversationId, false);
-      setConversationPendingSend(data.conversationId, false);
+      finishReply(data.conversationId);
 
 // 活跃对话才 silent 重载（后台会话无需拉取：DB 已完整，切回时对账）
       if (data.conversationId === conversationIdRef.current) {
@@ -1817,10 +1828,7 @@ const scheduleProjection = useCallback(() => {
         }
       });
 
-      // 每个会话独立结束发送，即使界面已切走。
-      setConversationStreaming(data.conversationId, false);
-      setConversationPendingSend(data.conversationId, false);
-      setConversationSending(data.conversationId, false);
+      finishReply(data.conversationId);
       if (data.conversationId === conversationIdRef.current) {
         assistantMessageIdRef.current = null;
       }
@@ -2061,10 +2069,7 @@ const scheduleProjection = useCallback(() => {
           });
         }
 
-// per-conversation：总是清理对应对话的 streaming/pending/sending 状态
-        setConversationStreaming(data.conversationId, false);
-        setConversationSending(data.conversationId, false);
-        setConversationPendingSend(data.conversationId, false);
+        finishReply(data.conversationId);
         // ：终态时机 opportunistic 驱逐
         sweepRuntimeStore();
       },

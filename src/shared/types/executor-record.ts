@@ -53,7 +53,7 @@ export interface ExecutorNoticeRecord {
   seq: number;
   /** 通知类型：目前仅 'stop'（任务级手动停止）；未来同类静态通知在此扩联合 */
   type: 'stop';
-  /** 展示文本（如“{任务名} 已停止，用户手动取消。”——模板既有，逐字保留） */
+  /** 展示文本（如“{任务名} 已由用户取消。”——模板既有，逐字保留） */
   text: string;
   /** 通知产生时刻（ISO；渲染头部时钟 formatEntryClock 取此字段） */
   createdAt: string;
@@ -142,7 +142,7 @@ export type ExecutorTaskRecordStatus = 'running' | 'completed' | 'failed' | 'abo
  */
 export interface ExecutorTaskRecordSignal {
   conversationId: string;
-  /** 委派工具调用 id（= 主智能体 delegate_executor 的 toolCall.id，前端寻址主键） */
+  /** 单项委派使用原调用 ID，多项委派使用组内任务 ID。 */
   delegateCallId: string;
   /** 委派任务 uuid（main-agent 委派闭包生成） */
   taskId: string;
@@ -167,7 +167,7 @@ export type ExecutorTaskRecordQueryResult = {
   reset?: boolean;
 } & (
   | { found: false }
-  | { found: true; createdAt: string; finishedAt?: string }
+  | { found: true; createdAt: string; finishedAt?: string; result?: string }
 );
 
 

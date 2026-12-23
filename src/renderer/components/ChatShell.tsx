@@ -25,7 +25,8 @@ import { useProjectRoot } from '../hooks/useProjectRoot';
 import { App as AntApp } from 'antd';
 import { CloudServerOutlined, DisconnectOutlined, LoadingOutlined, ReloadOutlined } from '@ant-design/icons';
 import { WorkspaceStatus } from './DockLayout';
-import { ChatArea } from './ChatArea';
+import { ChatArea, mergeVirtualMessagesIntoTimeline } from './ChatArea';
+import { groupDelegateBatches } from '../lib/delegate-timeline';
 import { ChatHeader, QuickOpen, type Panel } from './ChatHeader';
 import { useViewerBindings } from './FileViewer';
 import { WorkspaceInspector } from './WorkspaceInspector';
@@ -873,6 +874,12 @@ const { check } = useConfigReadiness();
     onOpenPanel: (id: string) => { setPanel(null); openTask(id); },
     activeDelegateCallId,
   }), [activeDelegateCallId, openTask]);
+  // 对话与会话任务使用同一份时间线，先用落库结果替换运行快照，再按委派批次归组。
+  const records = EXECUTOR_RECORD_PANEL_ENABLED ? executorRecords.executorTaskMessages : undefined;
+  const timeline = useMemo(() => groupDelegateBatches(
+    mergeVirtualMessagesIntoTimeline(messages, records ?? []), records,
+  ), [messages, records]);
+  const runningTask = showCancel && Object.values(executorRecords.taskViews).some(task => task.status === 'running');
   const openSearch = useCallback(async () => {
     try { setQuick(await window.electronAPI.conversations.list()); }
     catch { messageApi.error('无法读取对话列表，请重试'); }
@@ -937,12 +944,11 @@ const { check } = useConfigReadiness();
         <ChatHeader title={activeConversation?.title || '新对话'} project={activeConversation?.projectName ?? project?.name ?? ''}
           onOpenTerminal={openTerminal}
           onProject={() => project && browseProject(project.id, !project.isLocal && target?.kind !== 'local')}
-          isRunning={showCancel} collapsed={collapsed} panel={recordOpen ? 'tasks' : panel}
+          runState={showCancel ? runningTask ? '执行中' : '正在回复' : null} collapsed={collapsed} panel={recordOpen ? 'tasks' : panel}
           model={conversationReadiness?.profileName || (conversationModelReady && configConfigured ? '模型方案' : '配置模型')}
           onMenuClick={toggleSidebar} onPanel={togglePanel} onSearch={openSearch} onNewChat={handleNewChat}
           onSettingsClick={() => handleGoToConfig('model')} />
-        {!welcome && <ChatArea key={conversationId} messages={messages}
-          executorTaskMessages={EXECUTOR_RECORD_PANEL_ENABLED ? executorRecords.executorTaskMessages : undefined}
+        {!welcome && <ChatArea key={conversationId} messages={timeline}
           executorPanel={executorPanel} conversationId={conversationId} messageListRef={messageListRef}
           stickToBottomRef={stickToBottomRef} scrollSettleTick={scrollSettleTick}
           showScrollToBottom={showScrollToBottom} onShowScrollToBottomChange={setShowScrollToBottom}
@@ -956,14 +962,14 @@ const { check } = useConfigReadiness();
           } }}
           directoryOpen={directoryOpen} onToggleDirectory={() => directoryOpen ? showHistory() : project && browseProject(project.id, true)}
           value={inputValue} onChange={setInputValue} onSend={handleSend} onCancel={handleAbort}
-          showCancel={showCancel} onBlocked={handleSendBlocked} canSend={canSend}
+          showCancel={showCancel} runningTask={runningTask} onBlocked={handleSendBlocked} canSend={canSend}
           directoryProblem={viewingTarget && !collapsed ? access.problem : undefined}
           pendingFiles={pendingFiles} onAddFiles={addPendingFiles} onRemoveFile={removePendingFile} />
       </main>
       {panel && !recordOpen && <PaneDivider pane="inspector" />}
       {panel === 'tasks' && !recordOpen && <WorkspaceInspector
-        conversationId={conversationId} messages={messages} taskViews={executorRecords.taskViews}
-        onOpen={executorPanel.onOpenPanel} onClose={dismissPanel} />}
+        conversationId={conversationId} messages={timeline} taskViews={executorRecords.taskViews}
+        executorPanel={executorPanel} onClose={dismissPanel} />}
       {quick && <QuickOpen conversations={quick}
         onSelect={reveal} onClose={() => setQuick(null)}
         commands={[

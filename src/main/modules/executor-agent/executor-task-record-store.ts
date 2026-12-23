@@ -113,7 +113,7 @@ function nowIso(): string {
  */
 export interface ExecutorTaskRecordSession {
   readonly conversationId: string;
-  /** 委派工具调用 id = 主智能体 delegate_executor 的 toolCall.id（前端寻址主键） */
+  /** 前端按任务寻址，单项使用原调用 ID，多项使用组内任务 ID。 */
   readonly delegateCallId: string;
   /** 委派任务 uuid */
   readonly taskId: string;
@@ -145,7 +145,7 @@ export interface ExecutorTaskRecordSession {
 /** onStreamRetry 复位 + 立即信号 */
   resetThinkingDraft(): void;
 /** 终态收敛（running 工具条目处置）+ 冲刷节流 + 立即终态信号 + 冻结 */
-  markTerminal(status: 'completed' | 'failed' | 'aborted'): void;
+  markTerminal(status: 'completed' | 'failed' | 'aborted', result?: string): void;
   /** 任务级停止通知条目（kind='notice'/type='stop'；冻结/终态守卫 no-op；stopExecutorTask 冻结前写入；push + 立即信号走增量下发） */
   appendStopNotice(text: string): void;
   /** 停止请求写入冻结（stopExecutorTask 内部调用；置位后除 markTerminal 外全部写入 API no-op；幂等） */
@@ -191,6 +191,7 @@ class ExecutorTaskRecordSessionImpl implements ExecutorTaskRecordSession {
   readonly records: ExecutorRecordEntry[] = [];
   status: ExecutorTaskRecordStatus = 'running';
   finishedAt?: string;
+  result?: string;
   latestSeq = 0;
 
   /** 草稿未截断原文累积器（显示文本由其截断派生；终态/seal 时清空） */
@@ -441,7 +442,7 @@ class ExecutorTaskRecordSessionImpl implements ExecutorTaskRecordSession {
     this.emitSignal(true);
   }
 
-  markTerminal(status: 'completed' | 'failed' | 'aborted'): void {
+  markTerminal(status: 'completed' | 'failed' | 'aborted', result?: string): void {
 // 豁免 stopRequested：终态收敛为停止请求冻结后唯一合法写入（mutatedSeqs / 终态信号）。
     if (this.terminal) {
       return;
@@ -489,6 +490,8 @@ class ExecutorTaskRecordSessionImpl implements ExecutorTaskRecordSession {
     }
     this.pendingUserMessages.length = 0;
     this.status = status;
+    // 终态信号可能立即触发拉取。先让本项输出随快照可见，不等待同组慢任务。
+    this.result = result;
     this.finishedAt = finishedAt;
     this.terminal = true;
     // 终态冲刷：作废挂起 trailing（clearTimeout 模式）后立即发终态信号（保证为该任务最后一条）
@@ -499,11 +502,11 @@ class ExecutorTaskRecordSessionImpl implements ExecutorTaskRecordSession {
   }
 
   /**
-   * 任务级停止通知条目（kind='notice'/type='stop'；{任务名} 已停止，用户手动取消。）：
+   * 任务级停止通知条目（kind='notice'/type='stop'；{任务名} 已由用户取消。）：
    * 冻结守卫 no-op（stopRequested 停止请求冻结 / terminal 终态收敛冻结——stopExecutorTask 时序
    * 保证通知在冻结前写入，冻结后任何二次通知 no-op）；
    * notice 为静态单时刻事件条目：无 running/草稿语义、无 status/startedAt/finishedAt，
-   * 渲染层按 kind='notice' 独立分发（头部“已停止 · HH:mm:ss”），不再冒充思考条目。
+   * 渲染层按 kind='notice' 独立分发（头部“已取消 · HH:mm:ss”），不再冒充思考条目。
    */
   appendStopNotice(text: string): void {
     if (this.stopRequested || this.terminal) {
@@ -805,7 +808,7 @@ export function stopExecutorTask(
   if (!controller || controller.signal.aborted) {
     return { stopped: false, taskName: session.taskName };
   }
-  session.appendStopNotice(`${session.taskName || '子智能体任务'} 已停止，用户手动取消。`);
+  session.appendStopNotice(`${session.taskName || '子智能体任务'} 已由用户取消。`);
   session.freezeForStop();
 // 停止入口直接收敛终态（不等执行链路响应 abort）：终态信号立即下发，且早于任何
   //   abort 触发的迟到回调；随后 main-agent catch 的同态 markTerminal 受 terminal 守卫幂等 no-op。
@@ -929,6 +932,7 @@ export function queryExecutorTaskRecord(params: {
     taskName: session.taskName,
     createdAt: session.createdAt,
     finishedAt: session.finishedAt,
+    ...(session.result && { result: session.result }),
     status: session.status,
     latestSeq: session.latestSeq,
     entries,

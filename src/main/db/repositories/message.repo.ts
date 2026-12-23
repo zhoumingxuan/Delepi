@@ -5,6 +5,7 @@
 
 import { v4 as uuidv4 } from 'uuid';
 import { getDb } from '../sqlite-adapter';
+import { expandDelegationRecord } from '../../modules/main-agent/delegate-batch';
 import {
   nowIso,
   parseJsonObject,
@@ -191,7 +192,7 @@ function sanitizeAssistantSegments(
 }
 
 export function listRendererMessages(conversationId: string): RendererChatMessage[] {
-  return listStoredMessages(conversationId).map((message) => {
+  return listStoredMessages(conversationId).flatMap(expandDelegationRecord).map((message) => {
     const payload = message.payload;
     const toolCallId =
       typeof payload.toolCallId === 'string'
@@ -353,18 +354,10 @@ export function listStoredExecutionLogPaths(): string[] {
     if (!parsed || typeof parsed !== 'object') {
       continue;
     }
-    const currentTaskExecutionResult =
-      (parsed as { current_task_execution_result?: unknown }).current_task_execution_result;
-    if (!currentTaskExecutionResult || typeof currentTaskExecutionResult !== 'object') {
-      continue;
-    }
-    const data = (currentTaskExecutionResult as { data?: unknown }).data;
-    if (!data || typeof data !== 'object') {
-      continue;
-    }
-    const logPath = (data as { execution_log_path?: unknown }).execution_log_path;
-    if (typeof logPath === 'string' && logPath) {
-      paths.push(logPath);
+    const batch = (parsed as { task_results?: unknown }).task_results;
+    for (const item of Array.isArray(batch) ? batch : [parsed]) {
+      const logPath = item?.current_task_execution_result?.data?.execution_log_path;
+      if (typeof logPath === 'string' && logPath) paths.push(logPath);
     }
   }
   return paths;

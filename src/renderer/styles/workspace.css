@@ -198,6 +198,7 @@
 .workspace-inspector .task-heading { font-weight: 600; font-size: 15px; }
 .task-heading > button:last-child { margin-left: auto; }
 .inspector-scroll { overflow: auto; padding: 18px 15px; }
+.inspector-scroll > .delegate-batch { padding-block: .5em; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .task-row { border-bottom: 1px solid var(--line); padding: 12px 4px; overflow-wrap: anywhere; }
 .task-row > div { display: flex; gap: 8px; align-items: center; justify-content: space-between; color: #62728a; font-size: 13px; margin-top: 6px; }
 .task-row [data-status=执行中] { color: #00886d; }
@@ -288,6 +289,42 @@
 .message-avatar.delegate { color: #187594; background: #e3f6fa; }
 .delegated-result { max-width: 100%; padding: 4px 0; }
 .delegated-result strong { font-weight: 600; color: #20304b; }
+.chat-message-list .delegate-batch-bubble .ant-bubble-body { flex: 1; }
+.chat-message-list .delegate-batch-bubble .ant-bubble-content { width: 100%; }
+.delegate-batch { container-type: inline-size; color: #20304b; }
+.delegate-heading, .delegate-counts, .delegate-detail, .delegate-actions {
+  display: flex; align-items: center; min-width: 0; gap: .75em;
+}
+.delegate-heading { justify-content: space-between; flex-wrap: wrap; row-gap: .15em; }
+.delegate-heading strong { min-width: 0; max-width: 100%; font-size: 1.06em; font-weight: 600; }
+.delegate-counts, .delegate-detail, .delegate-actions {
+  color: #61718b; font-size: 13px; font-variant-numeric: tabular-nums;
+}
+.delegate-counts { flex-wrap: wrap; row-gap: 0; }
+.delegate-list { margin: .3em 0 0; padding: 0; list-style: none; }
+.delegate-list li {
+  display: grid; align-items: center; grid-template-columns: auto minmax(0,1fr) auto;
+  gap: 0 .7em; padding-block: .65em; border-top: 1px solid #e8edf4;
+}
+.delegate-icon { align-self: start; color: #61718b; }
+.delegate-batch [data-state=running] .delegate-icon { color: #1466db; }
+.delegate-batch [data-state=completed] .delegate-icon { color: #087766; }
+.delegate-batch [data-state=failed] :is(.delegate-icon, .delegate-state),
+.delegate-counts [data-state=failed] { color: #bc342e; }
+.delegate-name { display: block; font-weight: 500; }
+.delegate-name, .delegate-detail span, .delegate-heading strong {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.delegate-detail { margin-top: .12em; }
+.delegate-detail .delegate-state { flex: none; }
+.delegate-detail > :first-child:not(.delegate-state) { flex-shrink: 0; max-width: 45%; }
+.delegate-actions .ant-btn { padding: 0; font-size: inherit; }
+.delegate-actions [aria-pressed=true] { text-decoration: underline; }
+@container (max-width: 28em) {
+  .delegate-list li { grid-template-columns: auto minmax(0,1fr); }
+  .delegate-actions { grid-column: 2; flex-wrap: wrap; row-gap: 0; }
+  .delegate-name { white-space: normal; }
+}
 .result-meta, .memory-action button, .task-composer-heading, .profile-line { display: flex; align-items: center; gap: 10px; }
 .result-meta, .memory-action button, .task-time, .task-composer-heading { color: #61718b; font-size: 13px; }
 .task-time { font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 12px; }

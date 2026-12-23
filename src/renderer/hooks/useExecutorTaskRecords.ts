@@ -113,13 +113,13 @@ export function useExecutorTaskRecords(options: {
           // 记录已随轮末/会话删除清理：保留元数据（右栏归档空态），清空条目，卸载入口
           return {
             ...prev,
-            [key]: { ...existing, entries: [], hasRecords: false },
+            [key]: { ...existing, entries: [], result: undefined, hasRecords: false },
           };
         }
 
         // 心跳没有增量时保持引用，避免重建整条任务时间线。
         if (existing?.hasRecords && !result.reset && result.latestSeq === existing.latestSeq &&
-            existing.status === result.status && existing.finishedAt === result.finishedAt &&
+            existing.status === result.status && existing.finishedAt === result.finishedAt && existing.result === result.result &&
             !result.entries.length && !existing.entries.some(item => item.kind === 'thinking' && item.status === 'running')) {
           return prev;
         }
@@ -156,6 +156,7 @@ export function useExecutorTaskRecords(options: {
           // 后台任务可能在切回对话时才首次拉取，计时以主进程的任务记录为准。
           createdAt: result.createdAt,
           finishedAt: result.finishedAt,
+          result: result.result,
           hasRecords: true,
         };
         return { ...prev, [key]: nextView };

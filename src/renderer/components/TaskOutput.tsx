@@ -39,7 +39,7 @@ export function OutputButton({ output, title }: { output: ReturnType<typeof task
     {open && <Modal title={title} open width="min(840px,90vw)" centered onCancel={() => setOpen(false)}
       footer={<Button icon={<CopyOutlined />} onClick={() => copyText(output.body || output.raw)}>复制输出</Button>}>
       <div className="result-info">
-        {output.failed && <Alert type="error" title="任务执行失败" />}
+        {output.failed && !output.aborted && <Alert type="error" title="任务执行失败" />}
         {output.warnings && <Alert type="warning" title={output.warnings} />}
         {output.body && <FilePreviewOrigin onLeave={() => setOpen(false)}>
           <RichMarkdown content={output.body} />
@@ -56,7 +56,7 @@ export function DelegatedResult({ call, recordedAt, aborted }: {
   const output = taskOutput(call);
   const title = output.title || '委派任务';
   const active = call.status === 'loading' && !aborted;
-  const status = aborted ? '已停止' : active ? '执行中' : output.failed ? '失败' : '已完成';
+  const status = aborted || output.aborted ? '已取消' : active ? '执行中' : output.failed ? '失败' : '已完成';
   return <div className="delegated-result">
     <strong>{title}</strong>
     <div className="result-meta">

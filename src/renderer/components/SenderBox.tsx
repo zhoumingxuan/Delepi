@@ -49,6 +49,7 @@ interface SenderBoxProps {
   onToggleDirectory: () => void;
   execution: ReturnType<typeof useExecutionTarget>;
   showCancel?: boolean | undefined;
+  runningTask: boolean;
   /** ：提交被拦截时的反馈回调（组件内 300ms 节流，避免高频提示） */
   onBlocked?: ((reason: 'locked' | 'empty') => void) | undefined;
   canSend?: boolean | undefined;
@@ -84,6 +85,7 @@ export const SenderBox = memo(function SenderBox({
   onCancel,
   ref, welcome, projectPath, execution, directoryOpen, onToggleDirectory,
   showCancel = false,
+  runningTask,
   onBlocked,
   canSend = false,
   directoryProblem,
@@ -224,7 +226,8 @@ export const SenderBox = memo(function SenderBox({
   const suggestions = suggestedDrafts(pendingFiles.map(f => f.file.name));
   const saving = pendingFiles.some(f => f.uploadStatus === 'saving');
   const sendable = !directoryProblem && canSend && (!!value.trim() || pendingFiles.some(f => f.uploadStatus === 'ready'));
-  const hint = showCancel ? '停止当前对话的执行' : saving ? '正在保存附件' :
+  const cancelLabel = runningTask ? '停止当前对话' : '停止回复';
+  const hint = showCancel ? cancelLabel : saving ? '正在保存附件' :
     directoryProblem || (!target ? '请选择执行环境' : sendable ? '发送 (Enter)' : '输入内容或添加可用附件后发送');
 
   return (
@@ -284,8 +287,8 @@ export const SenderBox = memo(function SenderBox({
                 <Button className="insert-project" type="text" title={`插入本机目录 ${projectPath}`}
                   onClick={() => insert(projectPath)}>引用项目目录</Button>}
             <span className="compose-tip">{saving ? '正在保存附件' : 'Shift + Enter 换行'}</span>
-            <Button className="send-action" shape="circle" type="primary" danger={showCancel}
-              aria-label={showCancel ? '停止当前对话' : '发送'} title={hint}
+            <Button className="send-action" shape="circle" type="primary" danger={runningTask}
+              aria-label={showCancel ? cancelLabel : '发送'} title={hint}
               disabled={!showCancel && !sendable} onClick={showCancel ? onCancel : handleSubmit}
               icon={showCancel ? <span className="stop-square" /> : <ArrowUpOutlined />} />
           </div>

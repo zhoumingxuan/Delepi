@@ -41,7 +41,8 @@ import {
 } from '../../tools/memory-tools';
 import { getLatestCompletedContextCompression, runContextCompressionIfNeeded } from './context-compression-task';
 import { generateConversationTitle, truncateConversationTitle } from './title-generation';
-import { runDelegatedTask, computeTaskDurationSeconds, type RuntimeSettingsSnapshot } from '../executor-agent/executor-agent';
+import { runDelegatedTask, parseDelegateExecutorInput, computeTaskDurationSeconds, type RuntimeSettingsSnapshot } from '../executor-agent/executor-agent';
+import { expandDelegationRecord, mergeDelegation, splitDelegation, type DelegationCall, type ToolPayload } from './delegate-batch';
 import { buildToolResult, stringifyToolResult, type ToolResult } from '../../tools/result';
 import { executeSendEmailTool } from '../../tools/send-email';
 import { ensureErrorMessage } from '../../utils';
@@ -94,7 +95,6 @@ import {
   TOOL_MESSAGE_CREATED_EVENT,
   TOOL_BATCH_COMPLETED_EVENT,
   USER_MESSAGE_CREATED_EVENT,
-  ERROR_TYPE_EXECUTOR_ERROR,
 } from '../../constants';
 
 // ============================================================
@@ -391,6 +391,7 @@ function loadHistoryMessages(
 function stringifyDelegatedTaskResultForMainAgent(
   result: {
     success: boolean;
+    code?: string;
     message: string;
     startAt?: string;
     finishedAt?: string;
@@ -402,6 +403,7 @@ function stringifyDelegatedTaskResultForMainAgent(
     {
       current_task_execution_result: {
         success: result.success,
+        ...(!result.success && result.code ? { code: result.code } : {}),
         message: result.message,
         ...(typeof result.startAt === 'string' ? { startAt: result.startAt } : {}),
         ...(typeof result.finishedAt === 'string' ? { finishedAt: result.finishedAt } : {}),
@@ -523,7 +525,7 @@ export async function runMainAgent(
   const conversationId = options.conversationId;
 
   // 1. 构建 system prompt
-  const systemPrompt = buildMainSystemPrompt(options.executionTarget, conversationId);
+  const systemPrompt = await buildMainSystemPrompt(options.executionTarget, conversationId);
 
   // 2. 准备当前用户消息内容
   const currentSeq = getNextMessageSeq(conversationId);
@@ -894,6 +896,7 @@ export async function runMainAgent(
 // 委派参数校验重试计数（当轮重生成）：校验失败自增、通过清零；
   //   每次 runMainAgent 调用（新对话轮次）自然从 0 开始，禁止跨轮次累积
   let delegateArgsRetryCount = 0;
+  let retryMessages: OpenAI.Chat.ChatCompletionMessageParam[] | undefined;
 
   try {
 // 协议选择：主智能体协议经 AppSettings.mainModelProtocol 的本次 run 快照
@@ -954,7 +957,7 @@ export async function runMainAgent(
     //   StreamChatResult，await 后后处理代码直接可用）；onChunk/onThinking 消费
     //   函数体为 adapterOnChunk/adapterOnThinking，事件源经适配器拆分映射。
     const streamResult = await adapter.sendMessage(
-      turnMessages as unknown as Array<Record<string, unknown>>,
+      (retryMessages ?? turnMessages) as unknown as Array<Record<string, unknown>>,
       { multimodal: multimodalEnabled, signal: options.signal },
     );
 
@@ -983,21 +986,21 @@ export async function runMainAgent(
           arguments: tc.function.arguments,
         },
       }));
-// 委派参数校验门禁（五层入库门禁唯一咽喉点）：
-    //   delegate_executor 条目统一 sanitizeDelegateArguments（直解 → 首/尾{}截取重试）；
-    //   非 null 回写干净 arguments（A 内存 / B 运行态 / C SQLite / D IPC / E executor_messages.json 五层均记录干净版）；
-    //   任一 null → 整轮拒绝（不构建、不 push、不 emit、不落库），当轮重生成重试
-    let hasInvalidDelegateArguments = false;
-    // 报错信息定位信息：记录首个校验失败的 delegate_executor 调用（callId + arguments 当前状态说明），
-    // 仅用于超限报错文案补充失败位置，不影响校验判定与重试流程
+    retryMessages = undefined;
+    // 模型调用与执行项分开。整轮校验通过前，不启动任何任务。
+    type TaskInput = NonNullable<ReturnType<typeof parseDelegateExecutorInput>['input']>;
+    const executionCalls: Array<DelegationCall & { input?: TaskInput }> = [];
+    const groups: Array<{ call: DelegationCall; offset: number; count: number }> = [];
     let invalidDelegateArgumentsDetail = '';
     for (const toolCall of filteredToolCalls) {
+      const offset = executionCalls.length;
       if (toolCall.function.name !== 'delegate_executor') {
+        executionCalls.push(toolCall);
+        groups.push({ call: toolCall, offset, count: 1 });
         continue;
       }
       const sanitizedArguments = sanitizeDelegateArguments(toolCall.function.arguments);
       if (sanitizedArguments === null) {
-        hasInvalidDelegateArguments = true;
         const rawDelegateArguments = toolCall.function.arguments;
         const delegateArgumentsState = !rawDelegateArguments || !rawDelegateArguments.trim()
           ? '缺失（未提供），期望为 JSON 对象字符串'
@@ -1006,8 +1009,34 @@ export async function runMainAgent(
         break;
       }
       toolCall.function.arguments = sanitizedArguments;
+      const { calls, issues } = splitDelegation(toolCall);
+      for (const [index, task] of calls.entries()) {
+        const parsed = parseDelegateExecutorInput(task.function.arguments, options.executionTarget);
+        if (parsed.input) executionCalls.push({ ...task, input: parsed.input });
+        else issues.push(...parsed.issues.map(issue => `tasks[${index}].${issue}`));
+      }
+      if (issues.length) {
+        invalidDelegateArgumentsDetail = `callId=${toolCall.id}，${issues.join('；')}`;
+        // 仅将字段错误反馈给下一次生成。未执行的调用不进入会话历史，也不创建任务卡。
+        const rejected: OpenAI.Chat.ChatCompletionMessageParam = {
+          role: 'assistant', content: streamResult.content || null, tool_calls: filteredToolCalls,
+          ...(streamResult.reasoning ? { reasoning_content: streamResult.reasoning } : {}),
+        };
+        streamResult.bindHistoryMessage?.(rejected);
+        retryMessages = [...turnMessages, rejected, ...filteredToolCalls.map(call => ({
+          role: 'tool' as const, tool_call_id: call.id,
+          content: JSON.stringify({
+            success: false,
+            message: call === toolCall
+              ? `委派参数错误，整轮调用均未执行。请修正后重新提交本轮调用。\n${issues.join('\n')}`
+              : '同轮委派参数错误，本次调用未执行。',
+          }),
+        }))];
+        break;
+      }
+      groups.push({ call: toolCall, offset, count: calls.length });
     }
-    if (hasInvalidDelegateArguments) {
+    if (invalidDelegateArgumentsDetail) {
       // 中止检查（对齐 633-635 既有检查，必须早于 sleep 与 continue）：已中止走既有中止逻辑
       if (options.signal?.aborted) {
         throw new Error(ERR_ABORTED);
@@ -1090,15 +1119,12 @@ export async function runMainAgent(
         ? runningToolCallAssistant.segments.map((segment) => ({ ...segment }))
         : undefined;
 
-    // 批次收口前置：批次级暂存结构
-    //   声明消息与全部 tool 消息改为批次末经 insertMessages 单事务配对落库
-    const pendingToolMessagePayloads: Array<{ role: 'tool'; payload: Record<string, unknown> }> = [];
+    // 每个执行项只写自己的位置，全部收尾后按原始调用顺序配对落库。
+    const slotResults: ToolPayload[] = [];
     const batchResults: Array<{ callId: string; status: 'success' | 'failed' | 'aborted' }> = [];
     // 事件 createdAt 用 draft 时间（事件与 DB created_at 允许不同源）
     const toolCallTurnStartedAt = new Date().toISOString();
 
-    // 声明消息内存化（批次末统一落库）
-    //   assistantPayload 暂存批次局部；running map 快照批次期间存活=中途重开会话可见 assistant 消息
     const assistantPayload = {
       content: streamResult.content || '',
       thinking: toolCallAssistantThinking || undefined,
@@ -1130,7 +1156,7 @@ export async function runMainAgent(
       content: streamResult.content || '',
       thinking: toolCallAssistantThinking,
       segments: toolCallAssistantSegments,
-      toolCalls: filteredToolCalls.map((toolCall) => ({
+      toolCalls: executionCalls.map((toolCall) => ({
         callId: toolCall.id,
         name: toolCall.function.name,
         arguments: toolCall.function.arguments,
@@ -1153,7 +1179,7 @@ export async function runMainAgent(
         content: streamResult.content || '',
         thinking: toolCallAssistantThinking,
         segments: toolCallAssistantSegments,
-        toolCalls: filteredToolCalls.map((toolCall) => ({
+        toolCalls: executionCalls.map((toolCall) => ({
           callId: toolCall.id,
           name: toolCall.function.name,
           arguments: toolCall.function.arguments,
@@ -1170,8 +1196,7 @@ export async function runMainAgent(
     //   批次末 await Promise.allSettled(toolCallTasks) 聚合（见本批循环体收尾处）——同批多个
     //   delegate_executor 各自立即启动并独立记录 toolStartedAt / 发送 init 快照，
     //   后续任务不排队等待前序任务收尾（并行任务即时显示，取消即收口、计时准确）。
-    const toolSlotPaired = filteredToolCalls.map(() => false);
-    const toolCallTasks = filteredToolCalls.map((toolCall,slotIndex) => (async () => {
+    const toolCallTasks = executionCalls.map((toolCall,slotIndex) => (async () => {
       if (!toolCall.id) return { toolCall, status: 'skipped' as const };
       const toolStartedAt = new Date().toISOString();
       const isDelegatedExecutor = toolCall.function.name === 'delegate_executor';
@@ -1217,18 +1242,7 @@ export async function runMainAgent(
           delegateCallId: toolCall.id,
           taskId,
           messageId: assistantMessageId,
-          taskName: (() => {
-            try {
-              const parsedRecordArguments = JSON.parse(toolCall.function.arguments) as {
-                task_name?: unknown;
-              };
-              return typeof parsedRecordArguments.task_name === 'string'
-                ? parsedRecordArguments.task_name.trim()
-                : '';
-            } catch {
-              return '';
-            }
-          })(),
+          taskName: toolCall.input!.taskName,
         });
 
         // 协议文件与任务交付物分开存放。
@@ -1242,26 +1256,17 @@ export async function runMainAgent(
           const failureResult = buildDelegatedTaskFailureResult(undefined, true, delegatedTaskStartedAt);
           const failureResultText = stringifyDelegatedTaskResultForMainAgent(failureResult);
           const toolFinishedAt = new Date().toISOString();
-          toolSlotPaired[slotIndex] = true;
-          pendingToolMessagePayloads.push({
-            role: 'tool',
-            payload: {
-              toolCallId: toolCall.id,
-              name: toolCall.function.name,
-              arguments: toolCall.function.arguments,
-              result: failureResultText,
-              isError: true,
-              startedAt: toolStartedAt,
-              finishedAt: toolFinishedAt,
-            },
-          });
-          turnMessages.push({
-            role: 'tool',
-            tool_call_id: toolCall.id,
-            content: failureResultText,
-          });
+          slotResults[slotIndex] = {
+            toolCallId: toolCall.id,
+            name: toolCall.function.name,
+            arguments: toolCall.function.arguments,
+            result: failureResultText,
+            isError: true,
+            startedAt: toolStartedAt,
+            finishedAt: toolFinishedAt,
+          };
           // 未启动即中止 → 记录会话终态收敛（aborted；records 仅含创建信号）
-          recordSession.markTerminal('aborted');
+          recordSession.markTerminal('aborted', failureResultText);
           batchResults.push({ callId: toolCall.id, status: 'aborted' });
           return { toolCall, status: 'aborted' as const };
         }
@@ -1293,6 +1298,7 @@ export async function runMainAgent(
             // 六键 run 快照透传 executor（运行期读快照，不直读全局）
             runtimeSettingsSnapshot: options.runtimeSettingsSnapshot,
             rawArguments: toolCall.function.arguments,
+            parsedInput: toolCall.input,
             conversationId,
             taskId,
             finalOutputDir,
@@ -1350,24 +1356,13 @@ export async function runMainAgent(
             },
           });
 
-          // 使用 stringifyDelegatedTaskResultForMainAgent 包装为 { current_task_execution_result: ... } 协议格式
-          // 主智能体收到的 tool message content 包含 success/message/data 三段结构
-
-
+          taskStopController.signal.throwIfAborted();
           const toolResultContent = stringifyDelegatedTaskResultForMainAgent(execResult);
           const toolFinishedAt = new Date().toISOString();
           // 任务终态标记（execResult.success → completed / failed；
           //   草稿强制 seal、running 工具条目收敛、records 冻结、终态信号立即冲刷）
-          recordSession.markTerminal(execResult.success ? 'completed' : 'failed');
+          recordSession.markTerminal(execResult.success ? 'completed' : 'failed', toolResultContent);
 
-          // 添加 tool 消息到对话
-          turnMessages.push({
-            role: 'tool',
-            tool_call_id: toolCall.id,
-            content: toolResultContent,
-          });
-
-          // 发送 tool-result 事件
           eventBus.emit(MAIN_AGENT_TOOL_RESULT_EVENT, {
             conversationId,
             callId: toolCall.id,
@@ -1376,28 +1371,19 @@ export async function runMainAgent(
             success: execResult.success,
           });
 
-// tool 消息批次暂存（批次末 insertMessages 单事务配对落库）
-          toolSlotPaired[slotIndex] = true;
-          pendingToolMessagePayloads.push({
-            role: 'tool',
-            payload: {
-              toolCallId: toolCall.id,
-              name: toolCall.function.name,
-              arguments: toolCall.function.arguments,
-              result: toolResultContent,
-              isError: !execResult.success,
-              startedAt: toolStartedAt,
-              finishedAt: toolFinishedAt,
-            },
-          });
+          slotResults[slotIndex] = {
+            toolCallId: toolCall.id,
+            name: toolCall.function.name,
+            arguments: toolCall.function.arguments,
+            result: toolResultContent,
+            isError: !execResult.success,
+            startedAt: toolStartedAt,
+            finishedAt: toolFinishedAt,
+          };
           batchResults.push({
             callId: toolCall.id,
             status: execResult.success ? 'success' : 'failed',
           });
-          // TOOL_MESSAGE_CREATED 事件批次末统一 emit（消除消息未落库但事件已发的状态漂移）；
-          //   seq 采样（contextCompressionMaxMessageSeq）收敛批次末
-
-
           return { toolCall, status: 'success' as const };
         } catch (error) {
           // catch 内中止不上抛中止错误——中止与非中止失败统一走下方失败消息化路径
@@ -1412,13 +1398,8 @@ export async function runMainAgent(
           const toolFinishedAt = new Date().toISOString();
 
           // 中止 → aborted；其余失败 → failed（草稿强制 seal、running 工具条目 → failed）
-          recordSession.markTerminal(taskStopController.signal.aborted ? 'aborted' : 'failed');
+          recordSession.markTerminal(taskStopController.signal.aborted ? 'aborted' : 'failed', failureResultText);
 
-          turnMessages.push({
-            role: 'tool',
-            tool_call_id: toolCall.id,
-            content: failureResultText,
-          });
 
           eventBus.emit(MAIN_AGENT_TOOL_RESULT_EVENT, {
             conversationId,
@@ -1428,38 +1409,20 @@ export async function runMainAgent(
             success: false,
           });
 
-// 失败 tool 消息批次暂存（批次末 insertMessages 配对落库）；事件移批次末 emit
-          toolSlotPaired[slotIndex] = true;
-          pendingToolMessagePayloads.push({
-            role: 'tool',
-            payload: {
-              toolCallId: toolCall.id,
-              name: toolCall.function.name,
-              arguments: toolCall.function.arguments,
-              result: failureResultText,
-              isError: true,
-              startedAt: toolStartedAt,
-              finishedAt: toolFinishedAt,
-            },
-          });
+          slotResults[slotIndex] = {
+            toolCallId: toolCall.id,
+            name: toolCall.function.name,
+            arguments: toolCall.function.arguments,
+            result: failureResultText,
+            isError: true,
+            startedAt: toolStartedAt,
+            finishedAt: toolFinishedAt,
+          };
           batchResults.push({
             callId: toolCall.id,
             status: taskStopController.signal.aborted ? 'aborted' : 'failed',
           });
-
-
-// 发送错误事件（取消去重：用户取消场景（taskStopController.signal.aborted=true，
-          //   含会话级取消桥接与任务级单独停止双来源，与上方 buildDelegatedTaskFailureResult
-          //   aborted 判定同源）不再 emit——取消提示已由 chat:abort → MAIN_AGENT_ABORTED_EVENT
-          //   先行时序 + 渲染层归一化气泡（tool-result 覆盖'执行子智能体任务已取消。'）单独
-          //   承担，不再叠加 chat:error toast；仅失败（非取消）场景保留 toast 职责不变）
-          if (!taskStopController.signal.aborted) {
-            eventBus.emit(MAIN_AGENT_ERROR_EVENT, {
-              conversationId,
-              error: failureResult.message,
-              errorType: ERROR_TYPE_EXECUTOR_ERROR,
-            });
-          }
+          // 单项异常由任务结果呈现，chat:error 会终止整个会话的运行态。
           return { toolCall, status: 'failed' as const };
         } finally {
 // 任务级隔离停止生命周期：任务收敛（成功收口 / catch 收口 / 异常上抛均经此公共路径）——
@@ -1496,15 +1459,6 @@ export async function runMainAgent(
         }
         const sendEmailResultText = stringifyToolResult(sendEmailResult);
         const sendEmailFinishedAt = new Date().toISOString();
-        // 直接工具分支“四件事”（全部 toolCall 均须有配对消息）——
-        //   ① push role:'tool' 消息（供下一轮模型上下文）；
-        turnMessages.push({
-          role: 'tool',
-          tool_call_id: toolCall.id,
-          content: sendEmailResultText,
-        });
-        //   ② emit MAIN_AGENT_TOOL_RESULT_EVENT（渲染层工具结果通道；isDelegatedExecutor 恒 false，
-        //      通用分支渲染，不进入委派任务卡链路）
         eventBus.emit(MAIN_AGENT_TOOL_RESULT_EVENT, {
           conversationId,
           callId: toolCall.id,
@@ -1512,21 +1466,15 @@ export async function runMainAgent(
           result: sendEmailResultText,
           success: sendEmailResult.success,
         });
-        //   ③ 配对标记（批次末 insertMessages 单事务落库的契约依据）
-        toolSlotPaired[slotIndex] = true;
-        //   ④ pendingToolMessagePayloads / batchResults 收集（批次末统一落库与批次收口）
-        pendingToolMessagePayloads.push({
-          role: 'tool',
-          payload: {
-            toolCallId: toolCall.id,
-            name: toolCall.function.name,
-            arguments: toolCall.function.arguments,
-            result: sendEmailResultText,
-            isError: !sendEmailResult.success,
-            startedAt: toolStartedAt,
-            finishedAt: sendEmailFinishedAt,
-          },
-        });
+        slotResults[slotIndex] = {
+          toolCallId: toolCall.id,
+          name: toolCall.function.name,
+          arguments: toolCall.function.arguments,
+          result: sendEmailResultText,
+          isError: !sendEmailResult.success,
+          startedAt: toolStartedAt,
+          finishedAt: sendEmailFinishedAt,
+        };
         batchResults.push({
           callId: toolCall.id,
           status: sendEmailResult.success ? 'success' : 'failed',
@@ -1548,11 +1496,6 @@ export async function runMainAgent(
         const memoryToolResultText = stringifyToolResult(memoryToolResult);
         const memoryToolFinishedAt = new Date().toISOString();
 
-        turnMessages.push({
-          role: 'tool',
-          tool_call_id: toolCall.id,
-          content: memoryToolResultText,
-        });
 
         eventBus.emit(MAIN_AGENT_TOOL_RESULT_EVENT, {
           conversationId,
@@ -1562,20 +1505,15 @@ export async function runMainAgent(
           success: memoryToolResult.success,
         });
        
-        toolSlotPaired[slotIndex] = true;
-       
-        pendingToolMessagePayloads.push({
-          role: 'tool',
-          payload: {
-            toolCallId: toolCall.id,
-            name: toolCall.function.name,
-            arguments: toolCall.function.arguments,
-            result: memoryToolResultText,
-            isError: !memoryToolResult.success,
-            startedAt: toolStartedAt,
-            finishedAt: memoryToolFinishedAt,
-          },
-        });
+        slotResults[slotIndex] = {
+          toolCallId: toolCall.id,
+          name: toolCall.function.name,
+          arguments: toolCall.function.arguments,
+          result: memoryToolResultText,
+          isError: !memoryToolResult.success,
+          startedAt: toolStartedAt,
+          finishedAt: memoryToolFinishedAt,
+        };
         batchResults.push({
           callId: toolCall.id,
           status: memoryToolResult.success ? 'success' : 'failed',
@@ -1587,26 +1525,15 @@ export async function runMainAgent(
       } else {
         // 未知工具调用 → 返回错误
         const errorMsg = `未知工具调用：${toolCall.function.name}`;
-        turnMessages.push({
-          role: 'tool',
-          tool_call_id: toolCall.id,
-          content: JSON.stringify({ success: false, message: errorMsg }),
-        });
-// 未知工具补配对 tool 消息（消除该分支 tool_call 无配对消息的悬空，
-        //   ）
-        toolSlotPaired[slotIndex] = true;
-          pendingToolMessagePayloads.push({
-          role: 'tool',
-          payload: {
-            toolCallId: toolCall.id,
-            name: toolCall.function.name,
-            arguments: '',
-            result: JSON.stringify({ success: false, message: errorMsg }),
-            isError: true,
-            startedAt: toolStartedAt,
-            finishedAt: new Date().toISOString(),
-          },
-        });
+        slotResults[slotIndex] = {
+          toolCallId: toolCall.id,
+          name: toolCall.function.name,
+          arguments: '',
+          result: JSON.stringify({ success: false, message: errorMsg }),
+          isError: true,
+          startedAt: toolStartedAt,
+          finishedAt: new Date().toISOString(),
+        };
         batchResults.push({ callId: toolCall.id, status: 'failed' });
         return { toolCall, status: 'failed' as const };
 
@@ -1627,17 +1554,15 @@ export async function runMainAgent(
       if(result.status !== 'rejected') continue;
       if(!rejectedSlot) rejectedReason=result.reason;
       rejectedSlot=true;
-      const toolCall=filteredToolCalls[index];
-      if(toolSlotPaired[index] || !toolCall.id) continue;
+      const toolCall=executionCalls[index];
+      if(slotResults[index] || !toolCall.id) continue;
       const finishedAt=new Date().toISOString();
       const failure=stringifyDelegatedTaskResultForMainAgent(buildToolResult({success:false,
         code:'DELEGATED_TASK_RUNTIME_UNCONFIRMED',
         message:'任务运行记录未能确认，当前执行已中断。已发生的操作或文件需核实，未自动重试。',data:{}}));
-      turnMessages.push({role:'tool',tool_call_id:toolCall.id,content:failure});
-      pendingToolMessagePayloads.push({role:'tool',payload:{toolCallId:toolCall.id,name:toolCall.function.name,
-        arguments:toolCall.function.arguments,result:failure,isError:true,startedAt:toolCallTurnStartedAt,finishedAt}});
+      slotResults[index]={toolCallId:toolCall.id,name:toolCall.function.name,
+        arguments:toolCall.function.arguments,result:failure,isError:true,startedAt:toolCallTurnStartedAt,finishedAt};
       batchResults.push({callId:toolCall.id,status:'failed'});
-      toolSlotPaired[index]=true;
     }
 
     // ============================================================
@@ -1651,19 +1576,22 @@ export async function runMainAgent(
     //   时序=先于全中止 throw（含全中止批次也先发事件，前端兜底收口残余 loading 快照）
     eventBus.emit(TOOL_BATCH_COMPLETED_EVENT, {
       conversationId,
-      toolCallIds: filteredToolCalls.map((toolCall) => toolCall.id),
+      toolCallIds: executionCalls.map((toolCall) => toolCall.id),
     });
 
     // 批次末单事务落库：仅全部 tool 消息——assistant 声明已在
     //   执行委派前同 id 幂等落库，此处不重复插入（insertMessages
     //   只对 tool 消息连号取号，取号基点=已落库 assistant 行 seq 之后，顺序保持 assistant→tool）；
     //   seq 事务内一次取号连号、created_at 同值（insertMessages 入口）
-    const pairedMessages = insertMessages({
-      conversationId,
-      messages: [
-        ...pendingToolMessagePayloads,
-      ],
+    // 原始调用 ID 仅回传一次，不能把任务卡 ID 作为工具调用 ID 发送给模型。
+    const pending = groups.map(({ call, offset, count }) => {
+      const payload = call.function.name === 'delegate_executor'
+        ? mergeDelegation(call, slotResults.slice(offset, offset + count))
+        : slotResults[offset];
+      turnMessages.push({ role: 'tool', tool_call_id: call.id, content: payload.result });
+      return { role: 'tool' as const, payload };
     });
+    const pairedMessages = insertMessages({ conversationId, messages: pending });
 
 // seq 批次末统一采样；空数组防御：全部 toolCall 无 id 被过滤、
     //   闭包全 skipped 的极值下回退 assistantPersistSeq（即本轮已落库最大 seq，语义正确）
@@ -1674,7 +1602,7 @@ export async function runMainAgent(
 // TOOL_MESSAGE_CREATED 批次末统一 emit：载荷从 insertMessages 返回记录构造，
     //   结构与成功/失败路径一致（前端 useChat 消费不变）；
     //   isDelegatedExecutor 按工具名重推导（未知工具分支为 false）
-    for (const pairedMessage of pairedMessages) {
+    for (const pairedMessage of pairedMessages.flatMap(expandDelegationRecord)) {
       const toolPayload = pairedMessage.payload as {
         toolCallId: string;
         name: string;

@@ -218,14 +218,15 @@ function collectDelegateExecutorInputIssues(parsed: DelegateExecutorInput): stri
   if (memberNickname) {
     let memberExists = true;
     try {
-      memberExists = getTeamMemberByNickname(memberNickname) !== null;
+      const member = getTeamMemberByNickname(memberNickname);
+      memberExists = !!member && member.enabled !== false;
     } catch (error) {
       // 查库异常不视为「不存在」（与人员注入段一致：仅告警不中止），存在性校验只对确定查无此人判失败
       console.warn(`[executor-agent] 校验人员信息失败，跳过人员存在性校验: ${ensureErrorMessage(error)}`);
     }
     if (!memberExists) {
       issues.push(
-        `member_nickname 当前值 ${formatParamCurrentValue(parsed.member_nickname)} 在人员库中不存在，期望为【可委派任务的人员清单】内已存在的【人员昵称】`
+        `member_nickname 当前值 ${formatParamCurrentValue(parsed.member_nickname)} 不在【可委派任务的人员清单】中`
       );
     }
   }
@@ -241,7 +242,7 @@ function buildDelegateExecutorInputIssueMessage(issues: string[]): string {
   return `委派任务必填字段缺失或填写错误：${issues.join('；')}。`;
 }
 
-function parseDelegateExecutorInput(rawArguments: string, target?: ExecutionTarget): ParsedDelegateExecutorInputResult {
+export function parseDelegateExecutorInput(rawArguments: string, target?: ExecutionTarget): ParsedDelegateExecutorInputResult {
   let rawParsed: unknown;
   try {
     rawParsed = rawArguments
@@ -674,6 +675,8 @@ export type RunDelegatedTaskOptions = {
   runtimeSettingsSnapshot: RuntimeSettingsSnapshot;
   /** 委派任务参数（来自 MainAgent 的 delegate_executor 工具调用） */
   rawArguments: string;
+  /** 批量委派在第一项启动前已完成全部校验。 */
+  parsedInput?: ParsedDelegateExecutorInput;
   /** 对话 ID */
   conversationId: string;
   /** 工具运行时上下文 */
@@ -867,7 +870,9 @@ export async function runDelegatedTask(
   const jobList = createTaskJobList(options.taskId);
 
   // 解析委派任务输入
-  const parseResult = parseDelegateExecutorInput(options.rawArguments, options.toolContext?.executionTarget);
+  const parseResult = options.parsedInput
+    ? { input: options.parsedInput, issues: [] }
+    : parseDelegateExecutorInput(options.rawArguments, options.toolContext?.executionTarget);
   const executionLog = createExecutorExecutionLog({
     conversationId: options.conversationId,
     taskId: options.taskId,
@@ -1161,8 +1166,9 @@ export async function runDelegatedTask(
       invalidToolCallResults.map((item) => [item.id, item]),
     );
 
-    // 同批多条日志按模型调用顺序追加，避免更正记录先于原记录落盘。其他工具仍可并发。
+    // 同一任务的日志和简报分别按调用顺序处理，避免多章并写覆盖，或读取抢在写入前完成。
     let lastLogWrite: Promise<unknown> | undefined;
+    let lastBriefOperation: Promise<unknown> | undefined;
     for (const toolCall of toolCalls) {
       if (options.signal?.aborted) {
         throw options.signal.reason ?? new Error(ERR_ABORTED);
@@ -1194,10 +1200,18 @@ export async function runDelegatedTask(
         toolCall.id,
         toolContext,
       );
-      const isLogWrite = toolCall.function.name === 'write_task_log';
-      const executionThread = isLogWrite && lastLogWrite ? lastLogWrite.then(execute) : execute();
-      if (isLogWrite) lastLogWrite = executionThread;
-      threads.push(executionThread);
+      const name = toolCall.function.name;
+      if (name === 'write_task_log') {
+        const write = lastLogWrite ? lastLogWrite.then(execute) : execute();
+        lastLogWrite = write;
+        threads.push(write);
+      } else if (name === 'authoritative_brief_write' || name === 'authoritative_brief_read') {
+        const operation = lastBriefOperation ? lastBriefOperation.then(execute) : execute();
+        lastBriefOperation = operation;
+        threads.push(operation);
+      } else {
+        threads.push(execute());
+      }
     }
 
     const toolCallResults = await Promise.all(threads);

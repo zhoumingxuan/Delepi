@@ -259,6 +259,16 @@ export async function authoritativeBriefWrite(
     });
   }
 
+  // 首次读取后 report.md 是唯一成品，再开临时章节会让后续读取静默漏掉新增内容。
+  const reportMdPath = path.resolve(finalOutputDir, AUTHORITATIVE_BRIEF_REPORT_MD_FILENAME);
+  if (await pathExists(reportMdPath)) {
+    return buildToolResult({
+      success: false,
+      code: 'AUTHORITATIVE_BRIEF_ALREADY_ASSEMBLED',
+      message: '权威简报已生成，本次内容未写入。请直接修改 data.report_md_path 指向的 report.md，再重新读取核验。',
+      data: { report_md_path: reportMdPath },
+    });
+  }
   const taskTempDir = await ensureAuthoritativeBriefTaskTempDir(finalOutputDir);
   const chapterFileNames = await listAuthoritativeBriefChapterFileNames(taskTempDir);
 

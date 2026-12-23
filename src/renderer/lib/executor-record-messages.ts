@@ -26,6 +26,7 @@ export interface ExecutorTaskView {
   entries: ExecutorRecordEntry[];
   createdAt: string;
   finishedAt?: string;
+  result?: string;
   /** 主进程记录是否存续（false=已随轮末清理归档：图标按钮卸载、右栏转归档空态） */
   hasRecords: boolean;
 }
@@ -113,6 +114,7 @@ export function buildExecutorTaskMessages(
           callId: view.delegateCallId,
           name: view.taskName || '子智能体任务',
           arguments: '',
+          result: view.result,
           status:
             view.status === 'running'
               ? ('loading' as const)

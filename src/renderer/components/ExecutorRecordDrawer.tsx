@@ -397,8 +397,8 @@ function ToolRecordItem(options: { record: ExecutorToolRecord }): ReactElement {
  *   completed/failed 同 seq 原位更新；正文后端预构建全文，渲染层零拼接逻辑保持不变）；
  * - 头部不使用“思考 #seq”字样（停止语义与思考语义在数据层解耦后，
  *   渲染层按 kind 独立分发，本组件天然不出现“思考 #N”头部）——停止文案不再冒充思考；
- * - 头部行与思考/工具条目头部行同构（12px/18px colorTextTertiary），语义标识“已停止”
- *   （与文案模板“…已停止，用户手动取消。”动词一致；标题 Tag“已取消”表达任务终态，互补不冲突）；
+ * - 头部行与思考/工具条目头部行同构（12px/18px colorTextTertiary），语义标识“已取消”
+ *   （与任务标题和任务列表的状态一致）；
  * - 压缩进行中态：头部前置 LoadingOutlined（colorPrimary，同工具条目“执行中”徽标）+
  *   标题“上下文压缩（压缩中） · HH:mm:ss”，正文=后端“上下文正在压缩中…”全文（信息条观感不变）；
  * - 正文为纯文本信息条（非 markdown；单条固定文案，无折叠/展开需求，量级确定），
@@ -413,7 +413,7 @@ function NoticeRecordItem(options: { record: ExecutorNoticeLikeRecord }): ReactE
     record.type === 'context-compression' && record.status === 'in-progress';
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
-      {/* 头部行：按 record.type 分支——stop → “已停止 · HH:mm:ss”（不显示“思考 #seq”，语义解耦的可观察落点）；
+      {/* 头部行：按 record.type 分支——stop → “已取消 · HH:mm:ss”（不显示“思考 #seq”，语义解耦的可观察落点）；
           context-compression → “上下文压缩（压缩中/失败可选）· HH:mm:ss”（进行中态前置 LoadingOutlined） */}
       <div
         style={{
@@ -432,7 +432,7 @@ function NoticeRecordItem(options: { record: ExecutorNoticeLikeRecord }): ReactE
         <span style={{ overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', minWidth: 0 }}>
           {record.type === 'context-compression'
             ? `上下文压缩${compressionRunning ? '（压缩中）' : record.status === 'failed' ? '（失败）' : ''} · ${formatEntryClock(record.createdAt)}`
-            : `已停止 · ${formatEntryClock(record.createdAt)}`}
+            : `已取消 · ${formatEntryClock(record.createdAt)}`}
         </span>
       </div>
       {/* 正文信息条：文案全文（模板既有，逐字展示） */}

@@ -19,6 +19,8 @@ import {
   ToolOutlined,
 } from '@ant-design/icons';
 import { ChatMessageContent } from './ChatMessageContent';
+import { DelegateBatch } from './DelegateBatch';
+import { delegateTaskOutput, type TimelineMessage } from '../lib/delegate-timeline';
 import { isDelegatedExecutorToolCall, isMemoryAction } from '../lib/task-output';
 import type { ToolSummary } from './ChatMessageContent';
 import { ToolCallGroupCard, resolveToolGroupStatus } from './ToolCallGroupCard';
@@ -179,13 +181,7 @@ export function buildToolCallRenderUnits(messages: ChatMessage[]): ToolCallRende
 }
 
 interface ChatAreaProps {
-  messages: ChatMessage[];
-  /**
-   * executor 任务记录虚拟消息（useExecutorTaskRecords →
-   * buildExecutorTaskMessages 产物，已按当前会话过滤），按时间戳合并到 messages 时间线；
-   * 真实 tool 消息到达后由 existingToolCallIds 去重替换
-   */
-  executorTaskMessages?: ChatMessage[];
+  messages: TimelineMessage[];
   /**
    * executor 任务卡面板上下文透传（onOpenPanel 打开右栏 +
    * activeDelegateCallId 判定按钮激活态）；不传时 ChatMessageContent 内任务卡按钮
@@ -222,8 +218,7 @@ interface ChatAreaProps {
 }
 
 export const ChatArea = memo(function ChatArea({
-  messages,
-  executorTaskMessages,
+  messages: mergedMessages,
   executorPanel,
   conversationId,
   messageListRef,
@@ -344,20 +339,6 @@ export const ChatArea = memo(function ChatArea({
     [scrollRef],
   );
 
-  /**
-    * 合并虚拟消息（executor 任务记录）到 messages 时间线
-   * - 合并后用于 bubbleItems 渲染和 showEmpty 判定
-   * - useMemo 缓存避免每次重渲染都重新合并
-   */
-  const mergedMessages = useMemo(
-    () =>
-      mergeVirtualMessagesIntoTimeline(
-        messages,
-        executorTaskMessages ?? [],
-      ),
-    [messages, executorTaskMessages],
-  );
-
   // 阅读历史时，离开最新一页或离开视口底部均可跳到最新消息。
   const pageSize = 48;
   const [anchor, setAnchor] = useState<{ id: string; index: number } | null>(null);
@@ -395,6 +376,10 @@ export const ChatArea = memo(function ChatArea({
       const index = ((anchor ? start : backwards ? count : -1) + (backwards ? -i : i) + count) % count;
       const m = mergedMessages[index]!;
       if (m.content?.toLocaleLowerCase().includes(term) ||
+          m.batch?.some(task => {
+            const { title, group, member, body } = delegateTaskOutput(task);
+            return [title, group, member, body, task.message?.content].some(text => text?.toLocaleLowerCase().includes(term));
+          }) ||
           m.attachments?.some(a => a.name.toLocaleLowerCase().includes(term))) {
         showPage(index);
         return;
@@ -640,8 +625,10 @@ export const ChatArea = memo(function ChatArea({
         variant: 'borderless' as const,
         contentRender: (
           _content: unknown,
-          info: { extraInfo?: { message?: ChatMessage } },
+          info: { extraInfo?: { message?: TimelineMessage } },
         ) => (
+          info.extraInfo?.message?.batch ?
+          <DelegateBatch items={info.extraInfo.message.batch} executorPanel={executorPanel} /> :
           <ChatMessageContent
             message={info.extraInfo?.message as ChatMessage}
             toolSummaries={toolSummaries}
@@ -696,7 +683,8 @@ export const ChatArea = memo(function ChatArea({
         }
         const item: BubbleItemType = {
           key: msg.id,
-          ...(msg.role === 'tool' && msg.toolCall && isMemoryAction(msg.toolCall.name)
+          ...((msg as TimelineMessage).batch ? { className: 'delegate-batch-bubble' } :
+            msg.role === 'tool' && msg.toolCall && isMemoryAction(msg.toolCall.name)
             ? { className: 'memory-bubble' } : {}),
           role: (msg.role === 'assistant'
             ? 'ai'

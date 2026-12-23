@@ -77,7 +77,7 @@ export function ExecutorTaskCard(options: {
   const running = badge.status === 'running';
   const hasThinkingLine = Boolean(badge.latestThinkingLine);
   const lineText = badge.latestThinkingLine || (running ? '执行中' :
-    badge.status === 'completed' ? '已完成' : badge.status === 'aborted' ? '已停止' : '执行失败');
+    badge.status === 'completed' ? '已完成' : badge.status === 'aborted' ? '已取消' : '执行失败');
   const lineColor = hasThinkingLine
     ? running
       ? token.colorTextSecondary

@@ -42,10 +42,12 @@ export function taskOutput(call: ToolCallInfo) {
   const args = parse(call.arguments);
   return {
     title: pickTaskTitleFromArguments(call.arguments) ?? '',
+    group: typeof args?.group_name === 'string' ? args.group_name.trim() : '',
     member: typeof args?.member_nickname === 'string' ? args.member_nickname : '',
     startedAt: call.startedAt ?? (typeof result?.startAt === 'string' ? result.startAt : undefined),
     finishedAt: call.finishedAt ?? (typeof result?.finishedAt === 'string' ? result.finishedAt : undefined),
     seconds: Number.isFinite(result?.durationSeconds) && result.durationSeconds >= 0 ? Number(result.durationSeconds) : undefined,
+    aborted: result?.code === 'DELEGATED_TASK_ABORTED',
     failed: call.isError || call.status === 'error' || result?.success === false,
     warnings: Array.isArray(data?.warnings) ? data.warnings.map(String).join(' · ') : '',
     body, raw,
