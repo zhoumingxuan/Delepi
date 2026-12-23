@@ -74,7 +74,7 @@ export interface ExecutorContextCompressionNoticeRecord {
   createdAt: string;
   /** 压缩前消息总数 */
   beforeMessageCount: number;
-  /** 压缩后消息数（completed 恒 2；failed=beforeMessageCount；in-progress=0 未定） */
+  /** 压缩后消息数（成功时包含固定前缀和保留的原文，失败时不变，进行中为 0） */
   afterMessageCount: number;
   /** 压缩前可计字符数（slice(2) 口径） */
   beforeChars: number;

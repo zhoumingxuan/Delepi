@@ -11,6 +11,7 @@
 }
 .editor-heading .ant-btn-text:enabled { color: #526787; }
 .editor-heading strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor-heading > strong:first-child { margin-inline-start: .625em; }
 .editor-heading-spacer, .editor-heading .editor-language { margin-inline-end: auto; }
 
 .editor-workspace {
