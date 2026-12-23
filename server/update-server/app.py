@@ -151,6 +151,8 @@ def check_update(request: Request) -> Response:
             "updateNotes": release["notes"], "hasPackage": True,
             "package": {k: chosen[k] for k in fields},
         }
+        if platform == "win10" and release["schemaVersion"] == 3 and chosen is release["update"]:
+            payload["package"]["packageType"] = chosen["type"]
         delta = release.get("update")
         if (platform != "win10" and delta and version == delta["baseVersion"]
                 and releases.resolve(SETTINGS, release, delta["sha256"])):

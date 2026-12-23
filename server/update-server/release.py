@@ -56,8 +56,9 @@ def sha(path):
 def validate(record):
     v = record["version"]
     platform, arch = release_target(record)
+    schema = record["schemaVersion"]
     check(record["channel"] in CHANNELS and VERSION.fullmatch(v) and arch in TARGETS.get(platform, ())
-          and record["schemaVersion"] == 2 and SHA.fullmatch(record["id"]), "发行信息无效")
+          and schema in (2, 3) and SHA.fullmatch(record["id"]), "发行信息无效")
     if platform != "win10":
         ext = "dmg" if platform == "mac" else "AppImage"
         file_arch = "x86_64" if platform == "linux" and arch == "x64" else arch
@@ -65,11 +66,21 @@ def validate(record):
         items = [(record["setup"], name)]
         check(record.get("arch") == arch and record["id"] == record["setup"]["sha256"], "安装包标识无效")
         patch = record.get("update")
+        if schema == 3:
+            check(patch is None, "macOS 和 Linux 的新版清单只接受完整安装包")
         if patch:
             check(VERSION.fullmatch(patch["baseVersion"]) and SHA.fullmatch(patch["baseSha256"])
                   and tuple(map(int, patch["baseVersion"].split("."))) < tuple(map(int, v.split(".")))
                   and patch["size"] < record["setup"]["size"], "差分来源无效")
             items.append((patch, name + ".delta"))
+    elif schema == 3:
+        # v3 的 Git 和 Python 由包型决定，不再单独发布组件压缩包。
+        dependencies = record.get("dependencies")
+        check(isinstance(dependencies, list) and len(dependencies) == 2
+              and "python" in dependencies and "git" in dependencies, "内置依赖声明无效")
+        update = record.get("update")
+        check(isinstance(update, dict) and update.get("type") in ("slim", "full"), "Windows 更新包类型无效")
+        items = [(record["setup"], f"Delepi-Setup-{v}.exe"), (update, f"Delepi-Update-{v}.exe")]
     else:
         check(set(record["components"]) == {"git", "python"}, "缺少组件")
         items = [(record["setup"], f"Delepi-Setup-{v}.exe")]
@@ -139,12 +150,13 @@ def select(record, version, build_id):
     """按客户端 version 阈值选包。
 
     - version < 1.0.2（含无法解析的遗留写法）：只下发全量安装包 Delepi-Setup-<v>.exe；
-    - version >= 1.0.2 且 buildId 命中 update.sources：升级包 Delepi-Update-<v>.exe；
-    - 版本达到阈值但缺 buildId、buildId 不在 sources 或没有 update：回退全量安装包。
+    - v2：version >= 1.0.2 且 buildId 命中 update.sources 时下发升级包。
+    - v3：version >= 1.0.2 且携带 buildId 时下发升级包，无需匹配来源版本。
+    - 未满足对应条件或没有升级包时回退全量安装包。
     """
     patch = record.get("update")
     if (record["platform"] == "win10" and patch and allows_update_package(version)
-            and build_id and build_id in patch["sources"]):
+            and build_id and (record["schemaVersion"] == 3 or build_id in patch["sources"])):
         return patch
     return record["setup"]
 
