@@ -41,6 +41,7 @@ const electronAPI = {
   } satisfies ScreenLockApi,
   chat: {
     send: (params: unknown) => ipcRenderer.invoke(IPC_CHAT.SEND, params),
+    answerQuestion: (params: unknown) => ipcRenderer.invoke(IPC_CHAT.ANSWER_QUESTION, params),
     abort: (conversationId: string) => ipcRenderer.send(IPC_CHAT.ABORT, conversationId),
   },
   conversations: {

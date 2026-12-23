@@ -105,20 +105,6 @@
 .assistant-waiting .ant-badge-status-text { font-size: .92em; color: #88500a; }
 .ant-btn.assistant-resume { flex: 1; min-width: 0; text-align: left; }
 .assistant-resume .ant-typography { flex: 1; color: #334e72; }
-.assistant-choices {
-  display: grid; grid-template-columns: minmax(0, 1fr); gap: .55em; margin-block: 1em .35em;
-}
-.assistant-prompt .chat-rich-markdown { font-weight: 600; }
-.assistant-prompt .chat-rich-markdown > :first-child { margin-block-start: 0; }
-.assistant-prompt .chat-rich-markdown > :last-child { margin-block-end: 0; }
-.assistant-choices .ant-radio-group { gap: .3em; font-size: inherit; }
-.assistant-choices .ant-radio-wrapper {
-  padding: .6em .8em; margin: 0; background: white; border-radius: .6em; color: inherit;
-  font-size: inherit; white-space: pre-wrap; overflow-wrap: anywhere;
-}
-.assistant-choices .ant-radio-wrapper:hover { background: #edf3fd; }
-.assistant-choices .ant-radio-wrapper-checked { background: #e3edff; color: #174e9e; }
-.assistant-choices textarea.ant-input { font-size: inherit; resize: none; }
 .assistant-answer-actions { flex: none; padding: .65em 1.1em .9em; }
 .assistant-memory-actions { margin-inline-start: auto; }
 .assistant-memory-request .assistant-prompt .anticon { color: #396ac1; }

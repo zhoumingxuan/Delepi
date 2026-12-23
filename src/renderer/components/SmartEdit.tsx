@@ -1,5 +1,5 @@
 import { Fragment, memo, useCallback, useContext, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
-import { Badge, Button, Collapse, Flex, Input, Radio, Tag, Typography, type InputRef } from 'antd';
+import { Badge, Button, Collapse, Flex, Input, Tag, Typography, type InputRef } from 'antd';
 import { ArrowUpOutlined, ArrowDownOutlined, UpOutlined, DownOutlined, PlusOutlined, InfoCircleOutlined,
   CopyOutlined, CheckOutlined, DatabaseOutlined, FileTextOutlined, HistoryOutlined, ArrowRightOutlined, LoadingOutlined } from '@ant-design/icons';
 import { fileLocation } from '@shared/project-location';
@@ -8,6 +8,7 @@ import { memoryChoices, type AssistantMemory } from '@shared/smart-edit';
 import { AssistantContext, selectedAnswer, type AssistantRow, type AssistantSession, type PendingQuestion } from '../lib/smart-edit-origin';
 import { fileKind, type WorkspaceFile } from '../lib/workspace-files';
 import { ChatMessageContent } from './ChatMessageContent';
+import { QuestionChoices } from './QuestionChoices';
 import { RichMarkdown, STREAMING_ACTIVE, STREAMING_FLUSHED } from './RichMarkdown';
 import { SmartEditIcon } from './SmartEditIcon';
 import '../styles/smart-edit.css';
@@ -189,24 +190,8 @@ function Question({ session, pending }: { session: AssistantSession; pending: Pe
     <MemoryList entries={memories} />
     {pending.error && <Typography.Text type="danger" role="alert">{pending.error}</Typography.Text>}
   </div>;
-  return <div className="assistant-choices"
-    onKeyDown={e => {
-      if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
-      if (!(e.target as HTMLElement).matches('input, textarea')) return;
-      e.preventDefault();
-      if (!e.repeat) void session.answer(pending.questionId);
-    }}>
-    <div id={title} className="assistant-prompt" aria-live="polite"><RichMarkdown content={question} /></div>
-    <Radio.Group orientation="vertical" aria-labelledby={title} value={choice} disabled={!!submitted}
-      onChange={event => session.choose(event.target.value)}>
-      {options.map((option, i) => <Radio key={i} value={i}>{option}</Radio>)}
-      <Radio value="custom">自行填写</Radio>
-    </Radio.Group>
-    {choice === 'custom' && <Input.TextArea autoFocus disabled={!!submitted} aria-label="自行填写答案"
-      placeholder="输入你的答案…" autoSize={{ minRows: 2, maxRows: 5 }} value={customAnswer}
-      onChange={e => session.choose('custom', e.target.value)} />}
-    {pending.error && <Typography.Text type="danger" role="alert">{pending.error}</Typography.Text>}
-  </div>;
+  return <QuestionChoices question={question} options={options} choice={choice} customAnswer={customAnswer}
+    disabled={!!submitted} error={pending.error} onChoose={session.choose} onSubmit={() => session.answer(pending.questionId)} />;
 }
 
 const Transcript = memo(function Transcript({ rows, busy, onInspect }: {

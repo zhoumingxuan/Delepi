@@ -84,6 +84,7 @@ export const Sidebar = memo(function Sidebar({
   const selectMode = useCallback((remote: boolean) => { if (filter) onBrowse(filter, remote); }, [filter, onBrowse]);
   const [limit, setLimit] = useState(50);
   const running = conversations.filter(c => c.isRunning).length;
+  const activity = conversations.some(c => c.isRunning && c.awaitingAnswer) ? '进行中' : '执行中';
   const { groups, more } = useMemo(() => {
     const today = dayNumber(new Date());
     const result = groupNames.map(() => [] as SidebarConversation[]);
@@ -106,8 +107,8 @@ export const Sidebar = memo(function Sidebar({
       <div className="history-heading">
         {!project && <span>历史对话</span>}
         <button aria-pressed={runningOnly} onClick={() => setRunningOnly(v => !v)}
-          title={runningOnly ? '显示全部对话' : '只看执行中的对话'}>
-          <i className="state-dot" />执行中 {running}
+          title={runningOnly ? '显示全部对话' : `只看${activity}的对话`}>
+          <i className="state-dot" />{activity} {running}
         </button>
         <Button size="small" type="text" icon={<ClearOutlined />} title="清理对话"
           aria-label="清理对话" onClick={onCleanupClick} />
@@ -122,13 +123,20 @@ export const Sidebar = memo(function Sidebar({
             {items.map(item => {
               const name = item.title?.trim() || '未命名对话';
               const group = !filter && item.projectName;
+              const waiting = item.isRunning && item.awaitingAnswer;
               return (
                 <div key={item.id} className="conversation-row" data-active={activeConversationId === item.id}>
                   <button className="conversation-open" title={group ? name + ' · ' + group : name}
                     aria-current={activeConversationId === item.id ? 'page' : undefined}
                     onClick={() => onSwitchConversation(item.id)}>
-                    {item.isRunning ? <i className="state-dot active" aria-label="执行中" /> : <MessageOutlined />}
-                    <span>{name}{group && <small className="conversation-project">{group}</small>}</span>
+                    {waiting ? <i className="state-dot waiting" /> :
+                      item.isRunning ? <i className="state-dot active" aria-label="执行中" /> : <MessageOutlined />}
+                    <span className="conversation-label">{name}
+                      {(group || waiting) && <small className="conversation-project">
+                        {group && <span>{group}</span>}
+                        {waiting && <span className="conversation-waiting">等待确认</span>}
+                      </small>}
+                    </span>
                   </button>
                   <Dropdown trigger={['click']} menu={{
                     items: [

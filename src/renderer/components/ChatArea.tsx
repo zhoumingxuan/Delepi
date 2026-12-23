@@ -7,7 +7,7 @@
  * - 切换会话时 useChat.switchConversation 已重置 stickToBottomRef=true
  */
 
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 import { Actions, Bubble } from '@ant-design/x';
 import type { BubbleItemType } from '@ant-design/x';
@@ -16,9 +16,11 @@ import {
   BranchesOutlined,
   SearchOutlined,
   ArrowDownOutlined,
+  QuestionCircleOutlined,
   ToolOutlined,
 } from '@ant-design/icons';
 import { ChatMessageContent } from './ChatMessageContent';
+import { ChatQuestion } from './ChatQuestion';
 import { DelegateBatch } from './DelegateBatch';
 import { delegateTaskOutput, type TimelineMessage } from '../lib/delegate-timeline';
 import { isDelegatedExecutorToolCall, isMemoryAction } from '../lib/task-output';
@@ -142,6 +144,7 @@ function isSmallToolMessage(message: ChatMessage): boolean {
   if (message.role !== 'tool') return false;
   if ((message as ExecutorTaskChatMessage).executorTask) return false; // 运行中/存续委派任务卡
   if (!message.toolCall) return false;
+  if (message.toolCall.name === 'ask_user') return false;
   if (isMemoryAction(message.toolCall.name) || isDelegatedExecutorToolCall(message.toolCall)) return false;     // 委派任务（两态）
   return true;
 }
@@ -172,6 +175,10 @@ export function buildToolCallRenderUnits(messages: ChatMessage[]): ToolCallRende
     run = [];
   };
   for (const message of messages) {
+    // 提问及回答由对应的工具消息呈现，纯调用声明不再占一个空头像。
+    if (message.role === 'assistant' && message.toolCalls?.length && message.toolCalls.every(call => call.name === 'ask_user') &&
+        !message.content.trim() && !message.thinking?.trim() &&
+        !message.segments?.some(segment => segment?.type === 'reasoning' && segment.text?.trim())) continue;
     if (TOOL_CALL_GROUP_ENABLED && isSmallToolMessage(message)) { run.push(message); continue; }
     flush();
     units.push({ kind: 'single', key: message.id, message });
@@ -182,6 +189,8 @@ export function buildToolCallRenderUnits(messages: ChatMessage[]): ToolCallRende
 
 interface ChatAreaProps {
   messages: TimelineMessage[];
+  activeQuestionId?: string;
+  questionRef?: React.RefObject<(() => void) | null>;
   /**
    * executor 任务卡面板上下文透传（onOpenPanel 打开右栏 +
    * activeDelegateCallId 判定按钮激活态）；不传时 ChatMessageContent 内任务卡按钮
@@ -219,6 +228,8 @@ interface ChatAreaProps {
 
 export const ChatArea = memo(function ChatArea({
   messages: mergedMessages,
+  activeQuestionId,
+  questionRef,
   executorPanel,
   conversationId,
   messageListRef,
@@ -363,6 +374,24 @@ export const ChatArea = memo(function ChatArea({
       else scrollRef.current?.scrollTo({ top: 0 });
     });
   }, [mergedMessages, onShowScrollToBottomChange, scrollRef, scrollToBottom, stickRef]);
+  useImperativeHandle(questionRef, () => () => {
+    if (!activeQuestionId) return;
+    // 同步提问始终在最新一页，沿用历史翻页的贴底校正，避免离屏消息重新测高后偏移。
+    showPage(null);
+    requestAnimationFrame(() => {
+      const list = scrollRef.current;
+      const form = list?.querySelector('.chat-question[data-state="pending"]');
+      if (!list || !form) return;
+      if (form.clientHeight > list.clientHeight) {
+        scrollSettleIntentRef.current = false;
+        stickRef.current = false;
+        form.scrollIntoView({ block: 'start' });
+      }
+      const field = form.querySelector<HTMLElement>('textarea') ?? form.querySelector<HTMLElement>('input:checked')
+        ?? form.querySelector<HTMLElement>('input');
+      field?.focus({ preventScroll: true });
+    });
+  }, [activeQuestionId, showPage, scrollRef, stickRef]);
   // 主动发送会重新置位贴底意图。浏览历史期间的普通增量不能移动阅读窗口。
   useLayoutEffect(() => {
     if (anchor && stickRef.current && !showScrollToBottom) setAnchor(null);
@@ -603,6 +632,15 @@ export const ChatArea = memo(function ChatArea({
           />
         ),
       },
+      question: {
+        placement: 'start' as const,
+        avatar: <span className="message-avatar"><QuestionCircleOutlined /></span>,
+        variant: 'borderless' as const,
+        contentRender: (_: unknown, info: { extraInfo?: { message?: ChatMessage } }) => (
+          <ChatQuestion message={info.extraInfo?.message as ChatMessage}
+            conversationId={conversationId} activeId={activeQuestionId} />
+        ),
+      },
       'tool-group': {
         placement: 'start' as const,
         variant: 'borderless' as const,
@@ -640,7 +678,7 @@ export const ChatArea = memo(function ChatArea({
     }),
 // roleConfig 依赖：useMemo 体内仅引用 toolSummaries/conversationId/renderUserMessageFooter/executorPanel；
     //   虚拟消息仍经 props 参与 mergedMessages（投影链零改动），仅不再无谓重建 roleConfig
-    [toolSummaries, conversationId, renderUserMessageFooter, executorPanel],
+    [toolSummaries, conversationId, renderUserMessageFooter, executorPanel, activeQuestionId],
   );
 
   // 
@@ -681,12 +719,14 @@ export const ChatArea = memo(function ChatArea({
         if (cached && (cached.extraInfo as { message?: ChatMessage } | undefined)?.message === msg) {
           return cached;   // 消息对象引用未变 → 整 item 复用（key/role/content/extraInfo/status/streaming 全部未变）
         }
+        const question = msg.role === 'tool' && msg.toolCall?.name === 'ask_user';
         const item: BubbleItemType = {
           key: msg.id,
-          ...((msg as TimelineMessage).batch ? { className: 'delegate-batch-bubble' } :
+          ...(question ? { className: 'chat-question-bubble' } :
+            (msg as TimelineMessage).batch ? { className: 'delegate-batch-bubble' } :
             msg.role === 'tool' && msg.toolCall && isMemoryAction(msg.toolCall.name)
             ? { className: 'memory-bubble' } : {}),
-          role: (msg.role === 'assistant'
+          role: (question ? 'question' : msg.role === 'assistant'
             ? 'ai'
             : isDelegatedToolMessage(msg) ? 'delegate' : msg.role) as BubbleItemType['role'],
           content: msg.role === 'user' ? msg.content : msg.content || ' ',

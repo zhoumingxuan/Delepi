@@ -57,6 +57,10 @@ export interface RunningAssistantMessage {
  * 执行中非委派工具调用占位（寄生在流式 Assistant 消息快照条目上；纯内存，不持久化）
  */
 export interface RunningToolPlaceholder {
+  /** 同批任务仍在执行时保留提问或已提交的答复，切回会话可恢复。 */
+  questionId?: string;
+  result?: string;
+  status?: 'success' | 'error';
   /** 工具调用 ID（渲染端占位 id = `running-tool:` + callId 的推导依据） */
   callId: string;
   /** 工具名（如 fs_list / read_file） */

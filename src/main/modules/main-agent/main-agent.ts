@@ -19,7 +19,8 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { app } from '../task-server/desktop';
 import { streamChat, type ModelConfig } from '../llm/openai-client';
-import type { WatchCommandContext } from '../watch/watch-runtime-flag';
+import { isWatchRuntimeRunning, type WatchCommandContext } from '../watch/watch-runtime-flag';
+import { ASK_USER_TOOL_NAME, askMainUser, selectMainQuestion } from './ask-user';
 import { initAdapterWithFallback, warnCodingPlanMismatch } from '../llm/adapters/adapter-factory';
 import type { ProtocolAdapter, AdapterInitConfig } from '../llm/adapters/protocol-adapter';
 import { isModelApiAbortError } from '../llm/model-retry';
@@ -525,7 +526,8 @@ export async function runMainAgent(
   const conversationId = options.conversationId;
 
   // 1. 构建 system prompt
-  const systemPrompt = await buildMainSystemPrompt(options.executionTarget, conversationId);
+  const interactive = !options.watchCommandContext && !isWatchRuntimeRunning();
+  const systemPrompt = await buildMainSystemPrompt(options.executionTarget, conversationId, interactive);
 
   // 2. 准备当前用户消息内容
   const currentSeq = getNextMessageSeq(conversationId);
@@ -758,7 +760,7 @@ export async function runMainAgent(
     thinkingLevel: () => options.runtimeSettingsSnapshot.mainThinkingLevel,
     systemMessage: systemPrompt,
     // 按本轮项目生成委派说明，避免并行会话改写全局工具声明。
-    tools: () => options.executionTarget ? buildMainTools(options.executionTarget) : MAIN_TOOLS,
+    tools: () => options.executionTarget || !interactive ? buildMainTools(options.executionTarget, interactive) : MAIN_TOOLS,
     hooks: {
       // 重试复位：model-retry 重试边界（onRetry）经适配器
       //   hooks.onStreamRetry 原时序承载——复位 running+DB 同步写回 → 双矫正事件顺序不可乱；
@@ -987,12 +989,15 @@ export async function runMainAgent(
         },
       }));
     retryMessages = undefined;
+    // 提问独占本轮。答复可能改变任务边界，同批其他调用不创建执行项，也不在答复后重放。
+    const questionCall = interactive ? selectMainQuestion(filteredToolCalls) : undefined;
+    const callsToExecute = questionCall ? [questionCall] : filteredToolCalls;
     // 模型调用与执行项分开。整轮校验通过前，不启动任何任务。
     type TaskInput = NonNullable<ReturnType<typeof parseDelegateExecutorInput>['input']>;
     const executionCalls: Array<DelegationCall & { input?: TaskInput }> = [];
     const groups: Array<{ call: DelegationCall; offset: number; count: number }> = [];
     let invalidDelegateArgumentsDetail = '';
-    for (const toolCall of filteredToolCalls) {
+    for (const toolCall of callsToExecute) {
       const offset = executionCalls.length;
       if (toolCall.function.name !== 'delegate_executor') {
         executionCalls.push(toolCall);
@@ -1129,7 +1134,7 @@ export async function runMainAgent(
       content: streamResult.content || '',
       thinking: toolCallAssistantThinking || undefined,
       segments: toolCallAssistantSegments,
-      tool_calls: filteredToolCalls.length > 0 ? filteredToolCalls : undefined,
+      tool_calls: callsToExecute.length > 0 ? callsToExecute : undefined,
     };
     // tool_calls 到齐且参数校验通过后、委派闭包启动前，
     //   同 id 同 seq OR REPLACE 补落完整 payload（content/thinking/segments/tool_calls）——
@@ -1201,11 +1206,22 @@ export async function runMainAgent(
       const toolStartedAt = new Date().toISOString();
       const isDelegatedExecutor = toolCall.function.name === 'delegate_executor';
       const taskId = isDelegatedExecutor ? uuidv4() : '';
+      const isQuestion = toolCall.function.name === ASK_USER_TOOL_NAME;
+      const question = isQuestion && interactive && !isWatchRuntimeRunning()
+        ? askMainUser(conversationId, toolCall.function.arguments, options.signal) : undefined;
+      const placeholder = {
+        callId: toolCall.id, name: toolCall.function.name,
+        arguments: toolCall.function.arguments, startedAt: toolStartedAt,
+      };
+      if (!isDelegatedExecutor) {
+        registerRunningToolPlaceholder(conversationId, { ...placeholder, questionId: question?.questionId });
+      }
 
       // 发送 tool-call 事件
       eventBus.emit(MAIN_AGENT_TOOL_CALL_EVENT, {
         conversationId,
         callId: toolCall.id,
+        questionId: question?.questionId,
         name: toolCall.function.name,
         arguments: toolCall.function.arguments,
         // 标识该工具调用为主智能体对执行子智能体的委派
@@ -1213,17 +1229,25 @@ export async function runMainAgent(
         isDelegatedExecutor,
       });
 
-      // 非委派直调工具调用登记执行中占位——会话切走再切回时 conv:get-messages
-      //   据此合成 running-tool: 占位恢复执行中视图；委派工具不登记
-      //   （任务卡过程恢复由 useExecutorTaskRecords 独立链路承载）。
-      //   startedAt 取 toolStartedAt（与上方事件同源的真实工具启动时刻，占位计时起点）。
-      if (!isDelegatedExecutor) {
-        registerRunningToolPlaceholder(conversationId, {
-          callId: toolCall.id,
-          name: toolCall.function.name,
-          arguments: toolCall.function.arguments,
-          startedAt: toolStartedAt,
+      if (isQuestion) {
+        const response = question ? await question.result : buildToolResult({
+          success: false, code: 'QUESTION_UNAVAILABLE',
+          message: '邮件值守不支持交互式提问。',
         });
+        const result = JSON.stringify(response);
+        const status = response.success ? 'success' : 'error';
+        registerRunningToolPlaceholder(conversationId, { ...placeholder, result, status });
+        slotResults[slotIndex] = {
+          toolCallId: toolCall.id, name: toolCall.function.name, arguments: toolCall.function.arguments,
+          result, isError: !response.success, startedAt: toolStartedAt, finishedAt: new Date().toISOString(),
+        };
+        eventBus.emit(MAIN_AGENT_TOOL_RESULT_EVENT, {
+          conversationId, callId: toolCall.id, questionId: question?.questionId,
+          name: toolCall.function.name, result, success: response.success,
+        });
+        const outcome = response.success ? 'success' : response.code === 'ASK_USER_CANCELLED' ? 'aborted' : 'failed';
+        batchResults.push({ callId: toolCall.id, status: outcome });
+        return { toolCall, status: outcome };
       }
 
       if (isDelegatedExecutor) {
@@ -1588,9 +1612,15 @@ export async function runMainAgent(
       const payload = call.function.name === 'delegate_executor'
         ? mergeDelegation(call, slotResults.slice(offset, offset + count))
         : slotResults[offset];
-      turnMessages.push({ role: 'tool', tool_call_id: call.id, content: payload.result });
       return { role: 'tool' as const, payload };
     });
+    // 模型续接必须按原始调用逐一配对。未执行项只回传给模型，不写入会话与任务记录。
+    for (const [index, call] of filteredToolCalls.entries()) {
+      const content = questionCall && call !== questionCall
+        ? JSON.stringify({ success: false, code: 'NOT_EXECUTED', message: '同轮有提问，本次调用未执行。请根据用户答复重新决策。' })
+        : pending[questionCall ? 0 : index].payload.result;
+      turnMessages.push({ role: 'tool', tool_call_id: call.id, content });
+    }
     const pairedMessages = insertMessages({ conversationId, messages: pending });
 
 // seq 批次末统一采样；空数组防御：全部 toolCall 无 id 被过滤、

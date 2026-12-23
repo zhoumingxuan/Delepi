@@ -4,6 +4,7 @@ import { configManager } from '../config/config-manager';
 import { eventBus, type EventName } from '../event-bus/event-bus';
 import { abortTitleGeneration, runMainAgent, type MainAgentOptions } from '../main-agent/main-agent';
 import { getRunningAssistantMessage } from '../main-agent/running-assistant-message-map';
+import { answerMainQuestion } from '../main-agent/ask-user';
 import { refreshMainTools } from '../main-agent/prompt';
 import {
   clearExecutorTaskRecords, countRunningExecutorTasks, queryExecutorTaskRecord, sendTaskUserMessage,
@@ -58,6 +59,7 @@ const commands = {
     const result = stopExecutorTask(conversationId, delegateCallId);
     return { result, last: result.stopped && countRunningExecutorTasks(conversationId) === 0, id: active.get(conversationId)?.id };
   },
+  answerQuestion: answerMainQuestion,
   record: queryExecutorTaskRecord,
   message: sendTaskUserMessage,
   cancelTitle: abortTitleGeneration,

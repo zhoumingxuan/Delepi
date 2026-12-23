@@ -713,7 +713,7 @@ export const ChatMessageContent = memo(function ChatMessageContent({
           return null;
         }
 
-        if (isDelegatedExecutorToolCall(toolCall)) {
+        if (toolCall.name === 'ask_user' || isDelegatedExecutorToolCall(toolCall)) {
           return null;
         }
 

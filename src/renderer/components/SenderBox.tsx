@@ -50,6 +50,7 @@ interface SenderBoxProps {
   execution: ReturnType<typeof useExecutionTarget>;
   showCancel?: boolean | undefined;
   runningTask: boolean;
+  waiting?: boolean;
   /** ：提交被拦截时的反馈回调（组件内 300ms 节流，避免高频提示） */
   onBlocked?: ((reason: 'locked' | 'empty') => void) | undefined;
   canSend?: boolean | undefined;
@@ -86,6 +87,7 @@ export const SenderBox = memo(function SenderBox({
   ref, welcome, projectPath, execution, directoryOpen, onToggleDirectory,
   showCancel = false,
   runningTask,
+  waiting,
   onBlocked,
   canSend = false,
   directoryProblem,
@@ -226,7 +228,7 @@ export const SenderBox = memo(function SenderBox({
   const suggestions = suggestedDrafts(pendingFiles.map(f => f.file.name));
   const saving = pendingFiles.some(f => f.uploadStatus === 'saving');
   const sendable = !directoryProblem && canSend && (!!value.trim() || pendingFiles.some(f => f.uploadStatus === 'ready'));
-  const cancelLabel = runningTask ? '停止当前对话' : '停止回复';
+  const cancelLabel = waiting ? '取消本轮' : runningTask ? '停止当前对话' : '停止回复';
   const hint = showCancel ? cancelLabel : saving ? '正在保存附件' :
     directoryProblem || (!target ? '请选择执行环境' : sendable ? '发送 (Enter)' : '输入内容或添加可用附件后发送');
 
@@ -254,7 +256,7 @@ export const SenderBox = memo(function SenderBox({
           </div>}
           <Input.TextArea ref={textRef} aria-label="任务内容" value={value} variant="borderless"
             onChange={event => onChange?.(event.target.value)} onPaste={handlePaste}
-            placeholder={showCancel ? '可先写下下一条消息…' : welcome ? '描述任务，或粘贴、拖入文件…' : '继续对话…'}
+            placeholder={waiting ? '请先回答上方的问题' : showCancel ? '可先写下下一条消息…' : welcome ? '描述任务，或粘贴、拖入文件…' : '继续对话…'}
             autoSize={{ minRows: welcome ? 3 : 2, maxRows: 7 }}
             onKeyDown={e => {
               if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return;

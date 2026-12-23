@@ -107,6 +107,7 @@ export interface ConversationListItem {
   projectName: string | null;
   title: string;
   isRunning: boolean;
+  awaitingAnswer?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -197,6 +198,7 @@ interface ThinkingPayload {
 interface ToolCallPayload {
   conversationId: string;
   callId: string;
+  questionId?: string;
   name: string;
   arguments: string;
   isDelegatedExecutor?: boolean;
@@ -205,6 +207,7 @@ interface ToolCallPayload {
 interface ToolResultPayload {
   conversationId: string;
   callId: string;
+  questionId?: string;
   name: string;
   result: string;
   success: boolean;
@@ -349,12 +352,15 @@ function sanitizeSegmentsForRender(segments: unknown): AssistantMessageSegment[]
 }
 
 function collectCompletedToolCallIds(messages: ChatMessage[]): Set<string> {
-  return new Set(
-    messages
-      .filter((message) => message.role === 'tool')
-      .map((message) => message.toolCall?.callId)
-      .filter((callId): callId is string => Boolean(callId)),
-  );
+  const ids = new Set<string>();
+  for (const message of messages) {
+    const call = message.toolCall;
+    if (message.role !== 'tool' || !call?.callId) continue;
+    // 恢复会话时，待答问题可能复用早先的模型调用 ID，后到的结果必须更新当前占位。
+    if (call.name === 'ask_user' && call.questionId && call.status === 'loading') ids.delete(call.callId);
+    else ids.add(call.callId);
+  }
+  return ids;
 }
 
 function resolveActiveAssistantMessageId(messages: ChatMessage[]): string | null {
@@ -1468,6 +1474,27 @@ const scheduleProjection = useCallback(() => {
     }
   }, [setConversationSending, applyConversationEvent]);
 
+  const markWaiting = useCallback((id: string, waiting: boolean) => {
+    setConversations(rows => {
+      const index = rows.findIndex(row => row.id === id);
+      if (index < 0 || !rows[index].isRunning || !!rows[index].awaitingAnswer === waiting) return rows;
+      const next = [...rows];
+      next[index] = { ...rows[index], awaitingAnswer: waiting };
+      return next;
+    });
+  }, []);
+
+  const expireQuestion = useCallback((id: string, questionId: string) => {
+    applyConversationEvent(id, entry => {
+      const index = entry.messages.findIndex(m => m.toolCall?.questionId === questionId && m.status === 'loading');
+      if (index < 0) return;
+      const next = [...entry.messages];
+      next[index] = { ...next[index], status: 'error', toolCall: { ...next[index].toolCall!, status: 'error' } };
+      entry.messages = next;
+      markWaiting(id, false);
+    });
+  }, [applyConversationEvent, markWaiting]);
+
   // ============================================================
   // IPC 事件订阅
   // ============================================================
@@ -1617,12 +1644,17 @@ const scheduleProjection = useCallback(() => {
       if (!data || !data.conversationId) return;
 
       applyConversationEvent(data.conversationId, (entry) => {
-        // 防重复：如果该 callId 已完成，跳过（防止重复创建工具调用消息）
+        // 提问以主进程生成的 questionId 区分轮次，模型的 callId 可能重复。
+        if (data.name === 'ask_user' && data.questionId) {
+          entry.completedToolCallIds.delete(data.callId);
+          markWaiting(data.conversationId, true);
+        }
         if (entry.completedToolCallIds.has(data.callId)) return;
 
         const startedAt = new Date().toISOString();
         const newToolCall: ToolCallInfo = {
           callId: data.callId,
+          questionId: data.questionId,
           name: data.name,
           arguments: data.arguments,
           status: 'loading',
@@ -1643,10 +1675,7 @@ const scheduleProjection = useCallback(() => {
               status: 'loading',
               toolCall: {
                 ...occupied[placeholderIdx].toolCall,
-                callId: data.callId,
-                name: data.name,
-                arguments: data.arguments,
-                status: 'loading',
+                ...newToolCall,
                 startedAt: occupied[placeholderIdx].toolCall?.startedAt ?? startedAt,
                 createdAt: occupied[placeholderIdx].toolCall?.createdAt ?? startedAt,
                 isDelegatedExecutor: false,
@@ -1662,11 +1691,7 @@ const scheduleProjection = useCallback(() => {
             createdAt: startedAt,
             status: 'loading',
             toolCall: {
-              callId: data.callId,
-              name: data.name,
-              arguments: data.arguments,
-              status: 'loading',
-              startedAt,
+              ...newToolCall,
               createdAt: startedAt,
               isDelegatedExecutor: false,
             },
@@ -1703,6 +1728,14 @@ const scheduleProjection = useCallback(() => {
       applyConversationEvent(data.conversationId, (entry) => {
         // 防重复：如果该 callId 已完成，跳过（防止重复处理工具结果）
         if (entry.completedToolCallIds.has(data.callId)) return;
+        const placeholderId = `running-tool:${data.callId}`;
+        const placeholderIdx = entry.messages.findIndex((m) => m.id === placeholderId);
+        const placeholderToolCall = entry.messages[placeholderIdx]?.toolCall;
+        if (data.name === 'ask_user') {
+          // 同批无效问题及重用 callId 的迟到结果均不能结束当前确认。
+          if (placeholderToolCall?.questionId && placeholderToolCall.questionId !== data.questionId) return;
+          if (data.questionId) markWaiting(data.conversationId, false);
+        }
 
         const finishedAt = new Date().toISOString();
         // 目标 id 查找于 per-conversation 运行态条目
@@ -1727,10 +1760,6 @@ const scheduleProjection = useCallback(() => {
           }
         }
 // 同步收口运行态占位消息（字段与 assistant 侧 toolCall 结果保持一致）
-        const placeholderId = `running-tool:${data.callId}`;
-        const placeholderIdx = entry.messages.findIndex((m) => m.id === placeholderId);
-        const placeholderToolCall =
-          placeholderIdx === -1 ? undefined : entry.messages[placeholderIdx].toolCall;
         if (placeholderToolCall) {
           const withPlaceholder = [...entry.messages];
           withPlaceholder[placeholderIdx] = {
@@ -1758,10 +1787,10 @@ const scheduleProjection = useCallback(() => {
       setConversationSending(id, false);
       setConversationPendingSend(id, false);
       setConversations(rows => {
-        const index = rows.findIndex(row => row.id === id && row.isRunning);
+        const index = rows.findIndex(row => row.id === id && (row.isRunning || row.awaitingAnswer));
         if (index === -1) return rows;
         const next = [...rows];
-        next[index] = { ...rows[index], isRunning: false };
+        next[index] = { ...rows[index], isRunning: false, awaitingAnswer: false };
         return next;
       });
     };
@@ -2087,7 +2116,7 @@ const scheduleProjection = useCallback(() => {
       }
       projectionDirtyRef.current = false;
     };
-  }, [reportChatError, switchConversation]);
+  }, [reportChatError, switchConversation, markWaiting]);
 
   // 初始加载对话列表 + v2恢复方案：自动恢复上次活跃对话
   useEffect(() => {
@@ -2182,12 +2211,13 @@ const scheduleProjection = useCallback(() => {
             (c) => c.id === conversationId,
           );
           const fingerprint = authoritativeActive
-            ? `${conversationId}|${String(authoritativeActive.isRunning)}|${String(authoritativeActive.updatedAt)}`
+            ? `${conversationId}|${authoritativeActive.isRunning}|${!!authoritativeActive.awaitingAnswer}|${authoritativeActive.updatedAt}`
             : `${conversationId}|absent-in-authority`;
           const localMatchesAuthority = Boolean(
             localActive
               && authoritativeActive
               && localActive.isRunning === authoritativeActive.isRunning
+              && !!localActive.awaitingAnswer === !!authoritativeActive.awaitingAnswer
               && localActive.updatedAt === authoritativeActive.updatedAt,
           );
           // 去重①（权威化）：权威指纹与上次对账一致 且 本地态与权威一致 → 无偏差跳过
@@ -2195,7 +2225,8 @@ const scheduleProjection = useCallback(() => {
           if (current.length !== authoritativeList.length || authoritativeList.some((row, i) => {
             const previous = current[i];
             return row.id !== previous.id || row.projectId !== previous.projectId || row.projectName !== previous.projectName ||
-              row.title !== previous.title || row.isRunning !== previous.isRunning || row.updatedAt !== previous.updatedAt;
+              row.title !== previous.title || row.isRunning !== previous.isRunning ||
+              !!row.awaitingAnswer !== !!previous.awaitingAnswer || row.updatedAt !== previous.updatedAt;
           })) setConversations(authoritativeList);
           if (fingerprint === state.fingerprint && localMatchesAuthority) return;
           state.fingerprint = fingerprint;
@@ -2260,6 +2291,7 @@ const scheduleProjection = useCallback(() => {
     error,
     sendMessage,
     abortChat,
+    expireQuestion,
     /** 取消待收口标记查询（取消已发起、前序 chat:send promise 尚未 settle） */
     isConversationCancelPendingSettle,
     /** 订阅取消待收口"可重发"通知（参数=已收口会话 ID，返回退订函数） */

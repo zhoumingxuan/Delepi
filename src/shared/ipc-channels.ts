@@ -11,6 +11,7 @@ export const IPC_CHAT = {
   REVEAL: 'chat:reveal',
   /** 发送消息并启动流式对话 */
   SEND: 'chat:send',
+  ANSWER_QUESTION: 'chat:answer-question',
   /** 中止当前对话 */
   ABORT: 'chat:abort',
   /** 思考内容推送（主→渲染） */

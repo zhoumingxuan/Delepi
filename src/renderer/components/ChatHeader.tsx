@@ -15,7 +15,8 @@ interface HeaderProps {
   onProject: () => void;
   onOpenTerminal?: () => void;
   model: string;
-  runState: '执行中' | '正在回复' | null;
+  runState: '执行中' | '正在回复' | '等待确认' | null;
+  onQuestion: () => void;
   collapsed: boolean;
   panel: Panel | null;
   onMenuClick: () => void;
@@ -39,7 +40,11 @@ export function ChatHeader(props: HeaderProps) {
       {project && <><button className="project-link" title={'查看项目文件 · ' + project}
         onClick={props.onProject}>{project}</button><span> / </span></>}{title}
     </div>
-    {props.runState && <span className="run-state" role="status"><i className="state-dot active" />{props.runState}</span>}
+    {props.runState === '等待确认' ?
+      <Button className="run-state waiting" type="text" size="small" title="查看待确认的问题" onClick={props.onQuestion}>
+        <i className="state-dot" />{props.runState}
+      </Button> :
+      props.runState && <span className="run-state" role="status"><i className="state-dot active" />{props.runState}</span>}
     {model && <Button className="model-switch" type="text" title={'模型方案 · ' + model}
       onClick={props.onSettingsClick}><span>{model}</span><DownOutlined /></Button>}
     <div className="panel-actions">

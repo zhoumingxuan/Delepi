@@ -57,6 +57,7 @@ export interface MainAgentEvents {
   'main-agent:tool-call': {
     conversationId: string;
     callId: string;
+    questionId?: string;
     name: string;
     arguments: string;
     /**
@@ -70,6 +71,7 @@ export interface MainAgentEvents {
   'main-agent:tool-result': {
     conversationId: string;
     callId: string;
+    questionId?: string;
     name: string;
     result: string;
     success: boolean;

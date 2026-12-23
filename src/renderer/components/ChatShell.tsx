@@ -26,6 +26,7 @@ import { App as AntApp } from 'antd';
 import { CloudServerOutlined, DisconnectOutlined, LoadingOutlined, ReloadOutlined } from '@ant-design/icons';
 import { WorkspaceStatus } from './DockLayout';
 import { ChatArea, mergeVirtualMessagesIntoTimeline } from './ChatArea';
+import { pendingQuestionId, QuestionDrafts } from './ChatQuestion';
 import { groupDelegateBatches } from '../lib/delegate-timeline';
 import { ChatHeader, QuickOpen, type Panel } from './ChatHeader';
 import { useViewerBindings } from './FileViewer';
@@ -112,6 +113,7 @@ export function ChatShell() {
     isStreaming,
     sendMessage,
     abortChat,
+    expireQuestion,
     createConversation: createChat,
     renameConversation,
     prepareNewConversation,
@@ -413,6 +415,14 @@ const { check } = useConfigReadiness();
   const activeConversationSending = isConversationSending(conversationId);
 // uploading 经 useEffect 块从 useFileUpload.fileSavingCount 计算
   const showCancel = activeConversationSending || activeConversationRunning;
+  const questionRef = useRef<(() => void) | null>(null);
+  const activeQuestionId = useMemo(() => {
+    if (!showCancel) return;
+    for (let i = messages.length - 1; i >= 0 && messages[i].role === 'tool'; i--) {
+      const id = pendingQuestionId(messages[i]);
+      if (id) return id;
+    }
+  }, [messages, showCancel]);
   // ============================================================
   //  配置完成性校验
   // 检查 mainModelApiKey 和 mainModelName 是否已填写
@@ -746,10 +756,14 @@ const { check } = useConfigReadiness();
   const handleSendBlocked = useCallback(
     (reason: 'locked' | 'empty') => {
       if (reason === 'locked') {
+        if (activeQuestionId) {
+          questionRef.current?.();
+          return;
+        }
         messageApi.warning('当前会话正在回复中，请先停止或等待完成后再发送');
       }
     },
-    [messageApi],
+    [messageApi, activeQuestionId],
   );
 
   const handleSwitchConversation = useCallback(
@@ -944,15 +958,20 @@ const { check } = useConfigReadiness();
         <ChatHeader title={activeConversation?.title || '新对话'} project={activeConversation?.projectName ?? project?.name ?? ''}
           onOpenTerminal={openTerminal}
           onProject={() => project && browseProject(project.id, !project.isLocal && target?.kind !== 'local')}
-          runState={showCancel ? runningTask ? '执行中' : '正在回复' : null} collapsed={collapsed} panel={recordOpen ? 'tasks' : panel}
+          runState={activeQuestionId ? '等待确认' : showCancel ? runningTask ? '执行中' : '正在回复' : null}
+          onQuestion={() => questionRef.current?.()}
+          collapsed={collapsed} panel={recordOpen ? 'tasks' : panel}
           model={conversationReadiness?.profileName || (conversationModelReady && configConfigured ? '模型方案' : '配置模型')}
           onMenuClick={toggleSidebar} onPanel={togglePanel} onSearch={openSearch} onNewChat={handleNewChat}
           onSettingsClick={() => handleGoToConfig('model')} />
-        {!welcome && <ChatArea key={conversationId} messages={timeline}
-          executorPanel={executorPanel} conversationId={conversationId} messageListRef={messageListRef}
-          stickToBottomRef={stickToBottomRef} scrollSettleTick={scrollSettleTick}
-          showScrollToBottom={showScrollToBottom} onShowScrollToBottomChange={setShowScrollToBottom}
-          isStreaming={isStreaming} messageLoading={messageLoading} />}
+        <QuestionDrafts conversationId={conversationId} activeId={activeQuestionId} onExpired={expireQuestion}>
+          {!welcome && <ChatArea key={conversationId} messages={timeline}
+            activeQuestionId={activeQuestionId} questionRef={questionRef}
+            executorPanel={executorPanel} conversationId={conversationId} messageListRef={messageListRef}
+            stickToBottomRef={stickToBottomRef} scrollSettleTick={scrollSettleTick}
+            showScrollToBottom={showScrollToBottom} onShowScrollToBottomChange={setShowScrollToBottom}
+            isStreaming={isStreaming} messageLoading={messageLoading} />}
+        </QuestionDrafts>
         <SenderBox ref={draftActions} welcome={welcome} projectPath={project?.path ?? ''} execution={{ ...execution, target, select: next => {
             if (sendInFlightConversationIdsRef.current.has(draftKey)) return;
             select(next);
@@ -962,7 +981,7 @@ const { check } = useConfigReadiness();
           } }}
           directoryOpen={directoryOpen} onToggleDirectory={() => directoryOpen ? showHistory() : project && browseProject(project.id, true)}
           value={inputValue} onChange={setInputValue} onSend={handleSend} onCancel={handleAbort}
-          showCancel={showCancel} runningTask={runningTask} onBlocked={handleSendBlocked} canSend={canSend}
+          showCancel={showCancel} runningTask={runningTask} waiting={!!activeQuestionId} onBlocked={handleSendBlocked} canSend={canSend}
           directoryProblem={viewingTarget && !collapsed ? access.problem : undefined}
           pendingFiles={pendingFiles} onAddFiles={addPendingFiles} onRemoveFile={removePendingFile} />
       </main>

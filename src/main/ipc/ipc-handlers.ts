@@ -18,6 +18,7 @@ import { GET_LAST_ACTIVE_CONVERSATION } from '@shared/last-active-conversation';
 
 import type {
   ChatSendFileInput,
+  ChatAnswerParams,
   ChatSendParams,
   ChatSendResult,
   ChatUploadedFile,
@@ -207,6 +208,12 @@ import {
 
 let lastActiveConversationId: string | null = null;
 
+function withQuestionState(conversation: ConversationListItem): ConversationListItem {
+  return conversation.isRunning
+    ? { ...conversation, awaitingAnswer: tasks.awaitingAnswer(conversation.id) }
+    : conversation;
+}
+
 function emitConversationUpdated(
   conversation: ConversationListItem | null | undefined,
 ): void {
@@ -214,7 +221,7 @@ function emitConversationUpdated(
     return;
   }
 
-  sendToWorkspace(IPC_CONV.UPDATED, { conversation });
+  sendToWorkspace(IPC_CONV.UPDATED, { conversation: withQuestionState(conversation) });
 }
 
 function resolveLocalOpenPath(target: unknown): string {
@@ -409,9 +416,9 @@ export function registerIpcHandlers(openResult: (id: string) => void): void {
   // 聊天处理器
   // ================================================================
 
-  /**
-   * chat:send — 发送消息并启动流式对话
-   */
+  ipcMain.handle(IPC_CHAT.ANSWER_QUESTION, (_event, params: ChatAnswerParams) => tasks.answerQuestion(params));
+
+  /** chat:send — 发送消息并启动流式对话 */
   ipcMain.handle(IPC_CHAT.SEND, async (_event, params: ChatSendParams): Promise<ChatSendResult> => {
     const conversationId = params.conversationId;
     const executionTarget = snapshotTarget(params.executionTarget);
@@ -1704,7 +1711,7 @@ export function registerIpcHandlers(openResult: (id: string) => void): void {
   // ================================================================
 
   ipcMain.handle(IPC_CONV.LIST, async (_event, projectId?: string | null): Promise<ConversationListItem[]> => {
-    return listConversations(projectId);
+    return listConversations(projectId).map(withQuestionState);
   });
 
   ipcMain.handle(
@@ -1847,20 +1854,23 @@ export function registerIpcHandlers(openResult: (id: string) => void): void {
         if (list.some((item) => item.id === runningToolPlaceholderId)) {
           continue; // 防御：同 id 占位已在列表（幂等跳过）
         }
+        const status = placeholder.status ?? 'loading';
         list.push({
           id: runningToolPlaceholderId,
           role: 'tool',
-          content: '',
+          content: placeholder.result ?? '',
           toolCall: {
             callId: placeholder.callId,
             name: placeholder.name,
             arguments: placeholder.arguments,
-            status: 'loading',
+            questionId: placeholder.questionId,
+            result: placeholder.result,
+            status,
             startedAt: placeholder.startedAt,
             createdAt: placeholder.startedAt,
             isDelegatedExecutor: false,
           },
-          status: 'loading',
+          status,
           createdAt: placeholder.startedAt,
           source: 'main',
         } as unknown as typeof list[number]);

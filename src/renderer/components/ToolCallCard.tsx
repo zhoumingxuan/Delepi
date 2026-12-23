@@ -45,6 +45,7 @@ function renderResultContent(value: string): string {
 
 export interface ToolCallInfo {
   callId: string;
+  questionId?: string;
   name: string;
   arguments: string;
   result?: string;

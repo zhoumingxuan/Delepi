@@ -5,7 +5,8 @@ import {
   EXECUTOR_DELIVERY_TYPE,
   TASK_TAGS,
 } from '../../constants';
-import { COMMON_WORKFLOW_PROMPT } from './workflow-prompt';
+import { buildCommonWorkflowPrompt } from './workflow-prompt';
+import { ASK_USER_TOOL_NAME } from './ask-user';
 import { taskFields } from './delegate-batch';
 import { listMemberRoleSkills } from '../skill-system/role-skills';
 import { isWatchRuntimeRunning } from '../watch/watch-runtime-flag';
@@ -46,7 +47,7 @@ function buildLivePrompt(): string {
 `;
 }
 
-async function buildSystemPromptBody(target: ExecutionTarget, conversationDir: string): Promise<string> {
+async function buildSystemPromptBody(target: ExecutionTarget, conversationDir: string, interactive: boolean): Promise<string> {
   const members = await Promise.all(listEnabledTeamMembers().map(async member => {
     const skills = member.人员昵称 ? await listMemberRoleSkills(member.人员昵称) : [];
     return { ...member, 扩展技能: [...new Set(skills.map(skill => skill.name))].join(',') };
@@ -108,7 +109,7 @@ ${buildLivePrompt()}
 \`\`\`json
 ${JSON.stringify(members)}
 \`\`\`
-${COMMON_WORKFLOW_PROMPT}
+${buildCommonWorkflowPrompt(interactive)}
 `;
 }
 
@@ -259,8 +260,44 @@ function buildMainSendEmailTool() {
   };
 }
 
+function buildAskUserTool() {
+  return {
+    type: 'function' as const,
+    function: {
+      name: ASK_USER_TOOL_NAME,
+      description: `
+# 向用户提问
+用于补齐【关键信息缺口】或获取【用户决策】。
+
+## 提问条件（必须同时满足）
+1. 依据【已知信息】无法确定，且无法通过自主调研核实。
+2. 不同答复将实质性影响【执行方向】、【执行边界】、【交付深度】或【执行成本】等。
+3. 超出【自主决策】范围，必须由用户决定。
+
+## 提问约束
+1. 每次仅确认一个独立事项，禁止重复提问。
+2. 选项须含义互斥，明确各自对执行结果的影响。
+3. 用户自行填写答复时，忠实保留原意，禁止强行归入预设选项。
+`.trim(),
+      parameters: {
+        type: 'object',
+        properties: {
+          question: { type: 'string', minLength: 1, description: '【题干】写明决策对象和具体分歧，禁止重复列举选项。' },
+          options: {
+            type: 'array', minItems: 2,
+            items: { type: 'string', minLength: 1 },
+            description: '【选项】从同一角度直接回答题干。界面已提供自行填写入口。',
+          },
+        },
+        required: ['question', 'options'],
+        additionalProperties: false,
+      },
+    },
+  };
+}
+
 /** 主智能体工具声明，按项目环境和值守状态构建。 */
-export function buildMainTools(target: ExecutionTarget = localTarget) {
+export function buildMainTools(target: ExecutionTarget = localTarget, interactive = true) {
   const tools = [
     {
       type: 'function' as const,
@@ -270,6 +307,7 @@ export function buildMainTools(target: ExecutionTarget = localTarget) {
         parameters: buildDelegateToolParameters(target),
       },
     },
+    ...(interactive && !isWatchRuntimeRunning() ? [buildAskUserTool()] : []),
     buildMainMemoryRecordTool(),
     buildMainMemoryQueryTool(),
     buildMainMemoryDeleteTool(),
@@ -298,7 +336,7 @@ export function refreshMainTools(): void {
 /**
  * 主智能体系统提示工厂：SYSTEM_PROMPT 主体 + 活跃的记忆章节。
  */
-export async function buildMainSystemPrompt(target: ExecutionTarget = localTarget, conversationId: string): Promise<string> {
+export async function buildMainSystemPrompt(target: ExecutionTarget = localTarget, conversationId: string, interactive = !isWatchRuntimeRunning()): Promise<string> {
   const activeMemories = listActiveMemories(ACTIVE_MEMORY_LIMIT, { projectId: target.projectId, conversationId })
     .map(record => toMemoryDisplayItem(record, conversationId));
   const activeMemorySection = activeMemories.length
@@ -309,6 +347,6 @@ ${JSON.stringify(activeMemories)}
 \`\`\`
 `
     : '';
-  const body = await buildSystemPromptBody(target, resolveConversationDir(conversationId));
+  const body = await buildSystemPromptBody(target, resolveConversationDir(conversationId), interactive);
   return body + activeMemorySection;
 }

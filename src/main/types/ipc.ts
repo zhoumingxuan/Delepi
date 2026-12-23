@@ -5,6 +5,15 @@
 import type { ChatAttachment } from '@shared/types/chat';
 
 
+/** 仅提交当前会话的待答问题。 */
+export interface ChatAnswerParams {
+  conversationId: string;
+  questionId: string;
+  answer: string;
+  /** 选项的原始下标。null 表示自行填写。 */
+  optionIndex?: number | null;
+}
+
 /** 聊天发送参数 */
 export interface ChatSendParams {
   executionTarget?: import('@shared/project-ssh').ExecutionTarget;
@@ -40,6 +49,7 @@ export interface ConversationListItem {
   projectName: string | null;
   title: string;
   isRunning: boolean;
+  awaitingAnswer?: boolean;
   createdAt: string;
   updatedAt: string;
 }

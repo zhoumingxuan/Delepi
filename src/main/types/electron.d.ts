@@ -14,6 +14,7 @@ export interface ElectronAPI {
   roles: import('@shared/role-tools').RoleApi;
   chat: {
     send: (params: import('./ipc').ChatSendParams) => Promise<import('./ipc').ChatSendResult>;
+    answerQuestion: (params: import('./ipc').ChatAnswerParams) => Promise<void>;
     abort: (conversationId: string) => void;
   };
   conversations: {

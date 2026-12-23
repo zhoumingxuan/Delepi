@@ -1,6 +1,6 @@
 import { app, dialog, utilityProcess } from 'electron';
 import { join } from 'node:path';
-import { EXECUTOR_RECORD_SIGNAL_EVENT } from '../../constants/events';
+import { EXECUTOR_RECORD_SIGNAL_EVENT, MAIN_AGENT_TOOL_CALL_EVENT, MAIN_AGENT_TOOL_RESULT_EVENT } from '../../constants/events';
 import { ERR_CONVERSATION_RUNNING } from '../../constants';
 import { eventBus } from '../event-bus/event-bus';
 import type { MainAgentOptions } from '../main-agent/main-agent';
@@ -18,6 +18,11 @@ const host: DesktopServices = {
   sentMail: entry => { registerOutboundMail(entry); },
   event: (name, payload) => {
     if (name === EXECUTOR_RECORD_SIGNAL_EVENT && 'conversationId' in payload) recorded.add(payload.conversationId);
+    if ('questionId' in payload && payload.questionId) {
+      const job = jobs.get(payload.conversationId);
+      if (job && name === MAIN_AGENT_TOOL_CALL_EVENT) job.questionId = payload.questionId;
+      if (job && name === MAIN_AGENT_TOOL_RESULT_EVENT && job.questionId === payload.questionId) delete job.questionId;
+    }
     eventBus.emit(name, payload);
   },
 };
@@ -67,7 +72,7 @@ let server: ReturnType<typeof startServer> | undefined;
 // 只为有委派记录或正在运行的会话读取快照，普通历史对话直接读库。
 const recorded = new Set<string>();
 let serial = 0;
-const jobs = new Map<string, number>();
+const jobs = new Map<string, { id: number; questionId?: string }>();
 let closing = false;
 
 // 所有对话和邮件值守共享一个执行进程。异常退出后由下次启动补记取消结果。
@@ -81,7 +86,7 @@ export async function runTask({ signal, ...options }: MainAgentOptions) {
   const id = ++serial;
   const { conversationId } = options;
   if (jobs.has(conversationId)) throw Error(ERR_CONVERSATION_RUNNING);
-  jobs.set(conversationId, id);
+  jobs.set(conversationId, { id });
   const cancel = () => instance.channel.notify('cancel', conversationId, id);
   signal?.addEventListener('abort', cancel, { once: true });
   try {
@@ -93,11 +98,16 @@ export async function runTask({ signal, ...options }: MainAgentOptions) {
     return response.result;
   } finally {
     signal?.removeEventListener('abort', cancel);
-    if (jobs.get(conversationId) === id) jobs.delete(conversationId);
+    if (jobs.get(conversationId)?.id === id) jobs.delete(conversationId);
   }
 }
 
 export const tasks = {
+  awaitingAnswer: (id: string) => !!jobs.get(id)?.questionId,
+  async answerQuestion(params: Parameters<TaskCommands['answerQuestion']>[0]) {
+    if (!server || !jobs.has(params.conversationId)) throw Error('问题已失效。');
+    await server.channel.call('answerQuestion', params);
+  },
   configure() {
     if (server?.started && !closing) server.channel.notify('configure', isWatchRuntimeRunning(), pythonManager.getStatus());
   },
@@ -110,7 +120,7 @@ export const tasks = {
     const stopped = await server?.channel.call('stop', conversationId, delegateCallId);
     return {
       result: stopped?.result ?? { stopped: false, taskName: '' },
-      last: stopped?.last && stopped.id !== undefined && stopped.id === jobs.get(conversationId),
+      last: stopped?.last && stopped.id !== undefined && stopped.id === jobs.get(conversationId)?.id,
     };
   },
   message: (...args: Parameters<TaskCommands['message']>) => server?.channel.call('message', ...args)

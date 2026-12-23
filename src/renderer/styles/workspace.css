@@ -82,7 +82,8 @@
 .conversation-open > :first-child { color: #74839c; }
 .conversation-row[data-active=true] .conversation-open > :first-child { color: inherit; }
 .conversation-open .state-dot { margin: 0 4px 0 3px; }
-.conversation-open > span:last-child, .workspace-title, .model-switch span:first-child, .quick-list button > *,
+.conversation-waiting { flex: none; color: #865207; }
+.conversation-project, .conversation-open > .conversation-label, .workspace-title, .model-switch span:first-child, .quick-list button > *,
 .file-chip > span, .file-chip > div, .file-chip > div span, .viewer-title span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .conversation-row .row-menu { opacity: 0; }
 .conversation-row:is(:hover,:focus-within,[data-active=true]) .row-menu, .conversation-row .ant-dropdown-open { opacity: 1; }
@@ -122,9 +123,11 @@
 .workspace .project-link { max-width: 46%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom;
   font: inherit; font-weight: 500; color: #40658e; }
 .workspace .project-link:hover { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
-.conversation-project { display: block; color: #60738c; font-size: 12px; line-height: 17px; margin-top: 2px;
-  overflow: hidden; text-overflow: ellipsis; }
+.conversation-project { display: flex; gap: .65em; color: #60738c; font-size: 12px; line-height: 17px; margin-top: 2px; }
+.conversation-project > span:not(.conversation-waiting) { overflow: hidden; text-overflow: ellipsis; }
 .run-state { display: inline-flex; gap: 7px; align-items: center; color: #078168; font-size: 12px; }
+.workspace-header .run-state.waiting { color: #865207; background: #fff6e5; }
+.run-state.waiting .state-dot, .state-dot.waiting { background: #cf830d; }
 .model-switch { max-width: 26%; font-size: 13px; }
 .model-switch .anticon { font-size: 10px; }
 .panel-actions { display: flex; align-items: center; gap: 3px; }
@@ -289,8 +292,33 @@
 .message-avatar.delegate { color: #187594; background: #e3f6fa; }
 .delegated-result { max-width: 100%; padding: 4px 0; }
 .delegated-result strong { font-weight: 600; color: #20304b; }
-.chat-message-list .delegate-batch-bubble .ant-bubble-body { flex: 1; }
-.chat-message-list .delegate-batch-bubble .ant-bubble-content { width: 100%; }
+.chat-message-list :is(.delegate-batch-bubble,.chat-question-bubble) .ant-bubble-body { flex: 1; }
+.chat-message-list :is(.delegate-batch-bubble,.chat-question-bubble) .ant-bubble-content { width: 100%; }
+.chat-question {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: .65em; overflow-wrap: anywhere;
+}
+.chat-question[data-state="pending"] {
+  background: #f5f8fc; border-radius: .85em; padding: .9em 1em;
+}
+.chat-question .assistant-choices { margin: 0; gap: .75em; }
+.chat-question .ant-radio-wrapper > span:last-child { min-width: 0; }
+.chat-question > .ant-btn { justify-self: end; }
+.chat-question .chat-rich-markdown > :last-child { margin-block-end: 0; }
+.chat-answer-summary, .chat-answer-row { display: flex; align-items: center; flex-wrap: wrap; gap: .35em .8em; }
+.chat-answer-summary .chat-rich-markdown { width: auto; }
+.chat-answer-summary .ant-btn { font-size: .9em; padding-inline: 0; }
+.chat-answer-row { justify-content: end; }
+.chat-answer-row small { color: #60738c; }
+.chat-answer-options { list-style: none; margin: 0; padding: .35em; border-radius: .65em; background: #f5f8fc; }
+.chat-answer-options li {
+  position: relative; padding: .4em .6em .4em 2.1em; white-space: pre-wrap; border-radius: .45em; color: #536582;
+}
+.chat-answer-options li[data-selected="true"] { color: #087766; background: #eaf8f5; }
+.chat-answer-options .anticon { position: absolute; inset-inline-start: .65em; inset-block-start: .8em; }
+.chat-answer {
+  justify-self: end; max-width: 100%; padding: .6em 1em; border-radius: 1em;
+  color: #1c335a; background: #edf3ff; white-space: pre-wrap;
+}
 .delegate-batch { container-type: inline-size; color: #20304b; }
 .delegate-heading, .delegate-counts, .delegate-detail, .delegate-actions {
   display: flex; align-items: center; min-width: 0; gap: .75em;
