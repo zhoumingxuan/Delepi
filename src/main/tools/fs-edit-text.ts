@@ -182,11 +182,12 @@ export async function fsEditText(input: unknown, context: ToolRuntimeContext): P
     signal?.throwIfAborted();
     if (target?.kind === 'ssh') {
       if (/^(?:[a-z]:|\\)/i.test(args.path)) return invalid('请提供目标环境中的文件路径');
-      return await withProjectSftp(target.ssh, async sftp => {
+      return await withProjectSftp(target.ssh, async (sftp, beginWrite) => {
         const root = await projectDirectoryPath(sftp, target.ssh.directory);
         const file = args.path.startsWith('~/') ? await projectDirectoryPath(sftp, args.path) : path.posix.resolve(root, args.path);
         const original = await readSnapshot(sftp, file, editableTextLimit);
         return editFile(file, patchName(path.posix, file, root), args, original, bytes => {
+          beginWrite();
           writing = true;
           return replaceSnapshot(sftp, file, original, bytes, editableTextLimit, signal);
         }, signal);

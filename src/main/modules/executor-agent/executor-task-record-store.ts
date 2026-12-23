@@ -187,7 +187,7 @@ class ExecutorTaskRecordSessionImpl implements ExecutorTaskRecordSession {
   readonly messageId: string;
   readonly taskName: string;
   readonly createdAt: string;
-  readonly modelMessages: RuntimeMessage[] = [];
+  modelMessages: RuntimeMessage[] = [];
   readonly records: ExecutorRecordEntry[] = [];
   status: ExecutorTaskRecordStatus = 'running';
   finishedAt?: string;
@@ -210,9 +210,8 @@ class ExecutorTaskRecordSessionImpl implements ExecutorTaskRecordSession {
    */
   private mutatedSeqs = new Set<number>();
 
-/** 任务级交互消息排队队列（真实视图原文，FIFO；安全点消费入口：executor-agent 循环
-   *  SP1/SP2 调用 consumePendingUserMessages） */
-  private pendingUserMessages: Array<{ seq: number; text: string }> = [];
+  /** 初始化期间先保存待投递的提示，适配器接收后只保留显示记录编号。 */
+  private pendingUserMessages: Array<{ seq: number; deferredContent?: () => string }> = [];
 /** 适配器 insert 双写通道（runDelegatedTask 注册；模型上下文注入源） */
   private adapterInsertSink: ((message: { role: 'user'; content: string }) => { accepted: boolean; reason?: string; queuedCount?: number }) | null = null;
   /** 200ms leading+trailing 节流状态 */
@@ -494,6 +493,10 @@ class ExecutorTaskRecordSessionImpl implements ExecutorTaskRecordSession {
     this.result = result;
     this.finishedAt = finishedAt;
     this.terminal = true;
+    // 仅保留执行记录和结果。取消时执行器可能还在收尾，不能清空它正在使用的数组。
+    this.modelMessages = [];
+    this.adapterInsertSink = null;
+    this.draftRawText = '';
     // 终态冲刷：作废挂起 trailing（clearTimeout 模式）后立即发终态信号（保证为该任务最后一条）
     this.cancelPendingSignalTimer();
     this.pendingSignal = null;
@@ -615,13 +618,11 @@ class ExecutorTaskRecordSessionImpl implements ExecutorTaskRecordSession {
       state: 'queued',
       createdAt: nowIso(),
     });
-    this.pendingUserMessages.push({ seq, text });   // 真实视图：原文零加工
-// 适配器队列同步双写（模型上下文注入源）——与显示记录
-    //   同一次同步调用栈内完成（无时序窗口）；content 为包装后形态（wrap 为
-    //   buildExecutorUserTaskMessage 或 buildExecutorSystemVerificationMessage，纯函数入队时求值等价）；
-    //   适配器自带同构守卫（terminal/stop-requested/queue-full/invalid），双拒收一致时行为等价
     if (this.adapterInsertSink) {
       this.adapterInsertSink({ role: 'user', content: wrap(text) });
+      this.pendingUserMessages.push({ seq });
+    } else {
+      this.pendingUserMessages.push({ seq, deferredContent: () => wrap(text) });
     }
     this.evictOverflow();
     this.emitSignal(true);               // 立即信号：用户即时回显优先
@@ -635,7 +636,14 @@ class ExecutorTaskRecordSessionImpl implements ExecutorTaskRecordSession {
   registerAdapterInsertSink(
     sink: (message: { role: 'user'; content: string }) => { accepted: boolean; reason?: string; queuedCount?: number },
   ): void {
+    if (this.terminal || this.stopRequested) return;
     this.adapterInsertSink = sink;
+    for (const item of this.pendingUserMessages) {
+      if (item.deferredContent !== undefined) {
+        sink({ role: 'user', content: item.deferredContent() });
+        delete item.deferredContent;
+      }
+    }
   }
 
   consumePendingUserMessages(): number {

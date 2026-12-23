@@ -82,7 +82,14 @@ export class RunShellWithSsh {
     try {
       const current = connection ?? await this.connect(await getLogin(), signal);
       const suspend = input.suspend === true;
-      return await this.execute(current, this.remoteCommand(command, current.directory, dir, suspend), timeout, suspend, signal);
+      const result = await this.execute(current, this.remoteCommand(command, current.directory, dir, suspend), timeout, suspend, signal);
+      // 首次命令被取消时调用方拿不到新 ID。已交付的连接可能还在执行其他命令。
+      if (!connection && signal.aborted) {
+        this.connections.delete(current.id);
+        current.client.destroy();
+        return fail(ERR_ABORTED, '远端命令已取消');
+      }
+      return result;
     } catch (error) {
       if (signal.aborted) return fail(ERR_ABORTED, '远端命令已取消');
       return fail(ERR_EXECUTION_ERROR, error instanceof SshError ? error.message : '无法执行远端命令');

@@ -40,12 +40,14 @@ export type { ExecutorTaskView, ExecutorTaskBadge, ExecutorTaskChatMessage } fro
 const taskKey = (conversationId: string, callId: string) => JSON.stringify([conversationId, callId]);
 
 interface TaskQueryState {
+  conversationId: string;
   dirty: boolean;
   timer: number | null;
   inFlight: boolean;
 }
 
 export interface UseExecutorTaskRecordsResult {
+  forgetTasks: (conversationIds: string[]) => void;
   /** 当前对话的任务视图（按 delegateCallId 索引；含归档态 hasRecords=false 条目供右栏空态消费） */
   taskViews: Record<string, ExecutorTaskView>;
   /** 打开右栏并更新目标任务（目标不同即切换） */
@@ -89,13 +91,29 @@ export function useExecutorTaskRecords(options: {
   /** 活跃会话已知任务集合（按会话隔离，切回时增量对账） */
   const knownTasksByConversationRef = useRef<Map<string, Set<string>>>(new Map());
 
-  const getQueryState = useCallback((delegateCallId: string): TaskQueryState => {
-    let state = queryStatesRef.current.get(delegateCallId);
+  const getQueryState = useCallback((key: string, conversationId: string): TaskQueryState => {
+    let state = queryStatesRef.current.get(key);
     if (!state) {
-      state = { dirty: false, timer: null, inFlight: false };
-      queryStatesRef.current.set(delegateCallId, state);
+      state = { conversationId, dirty: false, timer: null, inFlight: false };
+      queryStatesRef.current.set(key, state);
     }
     return state;
+  }, []);
+
+  const forgetTasks = useCallback((conversationIds: string[]) => {
+    if (!conversationIds.length) return;
+    const deleted = new Set(conversationIds);
+    for (const id of deleted) knownTasksByConversationRef.current.delete(id);
+    for (const [key, state] of queryStatesRef.current) {
+      if (!deleted.has(state.conversationId)) continue;
+      if (state.timer !== null) window.clearTimeout(state.timer);
+      state.dirty = false;
+      queryStatesRef.current.delete(key);
+    }
+    setTaskViews(prev => {
+      const remaining = Object.entries(prev).filter(([, view]) => !deleted.has(view.conversationId));
+      return remaining.length === Object.keys(prev).length ? prev : Object.fromEntries(remaining);
+    });
   }, []);
 
   /** 增量合并（拉取为准）：reset 整体替换；seq 已存在覆盖、不存在按 seq 插入；
@@ -170,7 +188,7 @@ export function useExecutorTaskRecords(options: {
     (targetConversationId: string, delegateCallId: string, sinceSeq: number) => {
       if (targetConversationId !== conversationIdRef.current) return;
       const key = taskKey(targetConversationId, delegateCallId);
-      const state = getQueryState(key);
+      const state = getQueryState(key, targetConversationId);
       if (state.inFlight) {
         state.dirty = true;
         return;
@@ -180,7 +198,8 @@ export function useExecutorTaskRecords(options: {
         .getTaskRecord({ conversationId: targetConversationId, delegateCallId, sinceSeq })
         .catch(() => undefined)
         .then((result) => {
-          if (result) {
+          // 会话删除后，忽略已发出的查询，避免旧结果重新进入缓存。
+          if (result && queryStatesRef.current.get(key) === state) {
             applyQueryResult(targetConversationId, delegateCallId, result);
           }
         })
@@ -229,7 +248,7 @@ export function useExecutorTaskRecords(options: {
         return;
       }
 
-      const state = getQueryState(key);
+      const state = getQueryState(key, signalConversationId);
       state.dirty = true;
       if (state.timer !== null) {
         return;
@@ -451,6 +470,7 @@ export function useExecutorTaskRecords(options: {
   );
 
   return {
+    forgetTasks,
     taskViews,
     openTask,
     closePanel,

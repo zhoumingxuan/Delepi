@@ -233,7 +233,7 @@ export abstract class ProtocolAdapter {
   /** ③ 发送消息：传 messages（宿主统一格式全量数组）+ 多模态协议标志位，发起一轮生成 */
   abstract sendMessage(
     messages: Array<Record<string, unknown>>,
-    opts: { multimodal: boolean; signal?: AbortSignal },
+    opts: { multimodal: boolean; signal?: AbortSignal; includeUsage?: boolean },
   ): Promise<AdapterTurnResult>;
 
   /** ④ 生成进行中插入消息：入队排队（与 sendMessage 职责区分；同步方法非 Promise） */

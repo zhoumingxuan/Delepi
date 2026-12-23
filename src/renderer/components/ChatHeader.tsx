@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { ResumeEditor } from './EditorWorkspace';
 import { Button, Empty, Input, Modal } from 'antd';
 import {
@@ -26,7 +26,7 @@ interface HeaderProps {
   onPanel: (panel: Panel) => void;
 }
 
-export function ChatHeader(props: HeaderProps) {
+export const ChatHeader = memo(function ChatHeader(props: HeaderProps) {
   const { collapsed, project, title, model, panel, onPanel } = props;
   const toggle = collapsed ? '展开侧栏' : '收起侧栏';
   return <header className="workspace-header">
@@ -56,7 +56,7 @@ export function ChatHeader(props: HeaderProps) {
       {collapsed && <Button type="text" icon={<SettingOutlined />} aria-label="设置" title="设置" onClick={props.onSettingsClick} />}
     </div>
   </header>;
-}
+});
 
 interface QuickProps {
   conversations: SidebarConversation[];

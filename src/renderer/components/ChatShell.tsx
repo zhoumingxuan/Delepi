@@ -177,7 +177,7 @@ export function ChatShell() {
   }, [messageApi, reveal]);
   const project = conversationId ? byId.get(activeConversation?.projectId ?? '') : browsing;
   const execution = useExecutionTarget(conversationId, project);
-  const { select, draftKey } = execution;
+  const { select, draftKey, local, remote, saved, stale } = execution;
   // 恢复会话时先确定项目，避免把远端任务误派到本机。
   const target = workspace.loading || workspace.unavailable ||
     (conversationId && (!activeConversation || (activeConversation.projectId && !project))) ? undefined : execution.target;
@@ -236,11 +236,24 @@ export function ChatShell() {
 
   // executor 任务记录显示侧数据 hook（订阅 executor:record-signal + 增量拉取；
   //   挂载点与任务卡徽标分支统一受 EXECUTOR_RECORD_PANEL_ENABLED 纯显示开关控制）
-  const taskDrafts = useRef(new Map<string, string>());
+  const taskDrafts = useRef(new Map<string, Map<string, string>>());
+  function draftsForTasks(id: string) {
+    let drafts = taskDrafts.current.get(id);
+    if (!drafts) {
+      drafts = new Map();
+      taskDrafts.current.set(id, drafts);
+    }
+    return drafts;
+  }
   const executorRecords = useExecutorTaskRecords({ conversationId });
+  const { forgetTasks } = executorRecords;
 
   const { config, loading: configLoading, saveConfig, saveAllConfig, reloadConfig } =
     useSettings();
+  const saveConversationConfig = useCallback<typeof saveConfig>(
+    (key, value, id, profileId) => saveConfig(key, value, id ?? conversationId, profileId),
+    [saveConfig, conversationId],
+  );
   // ============================================================
 // 无会话粘贴前置建会话 + 批次级用户反馈注入（粘贴即落盘）
   // ============================================================
@@ -773,25 +786,25 @@ const { check } = useConfigReadiness();
     [switchConversation],
   );
 
-  const handleRemoveConversation = useCallback(
-    async (id: string) => {
-      if (await deleteConversation(id)) {
-        draftsRef.current.delete(id);
-        await forget([id]);
-      }
-    },
-    [deleteConversation, forget],
-  );
+  const clearDeletedConversations = useCallback(async (ids: string[]) => {
+    forgetTasks(ids);
+    for (const id of ids) {
+      draftsRef.current.delete(id);
+      taskDrafts.current.delete(id);
+      queuedResendsRef.current.delete(id);
+    }
+    await forget(ids);
+  }, [forget, forgetTasks]);
+  const handleRemoveConversation = useCallback(async (id: string) => {
+    if (await deleteConversation(id)) await clearDeletedConversations([id]);
+  }, [deleteConversation, clearDeletedConversations]);
 
   // 清理对话（会话批量清理）：执行 + 四类反馈分支（success/warning/error/info）
   const handleCleanupConfirm = useCallback(
     async (options: ConversationCleanupOptions) => {
       try {
         const result = await cleanupConversations(options);
-        await forget(result.deletedIds);
-        for (const id of result.deletedIds) {
-          draftsRef.current.delete(id); // 清理命中的会话同步清理其草稿
-        }
+        await clearDeletedConversations(result.deletedIds);
         const { deletedCount, skippedRunningIds, failedItems } = result;
         if (deletedCount === 0 && failedItems.length > 0) {
           // 全部失败：弹窗保持打开可重试
@@ -816,7 +829,7 @@ const { check } = useConfigReadiness();
         messageApi.error(err instanceof Error ? err.message : '清理失败，请重试');
       }
     },
-    [cleanupConversations, messageApi, forget],
+    [cleanupConversations, messageApi, clearDeletedConversations],
   );
 
   const [split, setSplit] = useState(false);
@@ -880,10 +893,29 @@ const { check } = useConfigReadiness();
     else setSidebarOpen(collapsed);
   }, [collapsed, narrow, split, overlay, closePanel]);
   const directoryOpen = !collapsed && directory === 'ssh' && filter === project?.id;
-  const togglePanel = (next: Panel) => {
+  const togglePanel = useCallback((next: Panel) => {
     closePanel();
     setPanel(prev => prev === next ? null : next);
-  };
+  }, [closePanel]);
+  const openProject = useCallback(() => {
+    if (project) void browseProject(project.id, !project.isLocal && target?.kind !== 'local');
+  }, [project, target?.kind, browseProject]);
+  const openQuestion = useCallback(() => questionRef.current?.(), []);
+  const openModel = useCallback(() => handleGoToConfig('model'), [handleGoToConfig]);
+  const toggleDirectory = useCallback(() => {
+    if (directoryOpen) showHistory();
+    else if (project) void browseProject(project.id, true);
+  }, [directoryOpen, showHistory, project, browseProject]);
+  const senderExecution = useMemo<typeof execution>(() => ({
+    draftKey, local, remote, saved, stale, target,
+    select: next => {
+      if (sendInFlightConversationIdsRef.current.has(draftKey)) return;
+      select(next);
+      if (project && (next.kind === 'ssh' || (directory && project.id === filter))) {
+        void browseProject(project.id, next.kind === 'ssh');
+      }
+    },
+  }), [draftKey, local, remote, saved, stale, target, select, project, directory, filter, browseProject]);
   const executorPanel = useMemo(() => ({
     onOpenPanel: (id: string) => { setPanel(null); openTask(id); },
     activeDelegateCallId,
@@ -957,13 +989,13 @@ const { check } = useConfigReadiness();
       }}>
         <ChatHeader title={activeConversation?.title || '新对话'} project={activeConversation?.projectName ?? project?.name ?? ''}
           onOpenTerminal={openTerminal}
-          onProject={() => project && browseProject(project.id, !project.isLocal && target?.kind !== 'local')}
+          onProject={openProject}
           runState={activeQuestionId ? '等待确认' : showCancel ? runningTask ? '执行中' : '正在回复' : null}
-          onQuestion={() => questionRef.current?.()}
+          onQuestion={openQuestion}
           collapsed={collapsed} panel={recordOpen ? 'tasks' : panel}
           model={conversationReadiness?.profileName || (conversationModelReady && configConfigured ? '模型方案' : '配置模型')}
           onMenuClick={toggleSidebar} onPanel={togglePanel} onSearch={openSearch} onNewChat={handleNewChat}
-          onSettingsClick={() => handleGoToConfig('model')} />
+          onSettingsClick={openModel} />
         <QuestionDrafts conversationId={conversationId} activeId={activeQuestionId} onExpired={expireQuestion}>
           {!welcome && <ChatArea key={conversationId} messages={timeline}
             activeQuestionId={activeQuestionId} questionRef={questionRef}
@@ -972,14 +1004,8 @@ const { check } = useConfigReadiness();
             showScrollToBottom={showScrollToBottom} onShowScrollToBottomChange={setShowScrollToBottom}
             isStreaming={isStreaming} messageLoading={messageLoading} />}
         </QuestionDrafts>
-        <SenderBox ref={draftActions} welcome={welcome} projectPath={project?.path ?? ''} execution={{ ...execution, target, select: next => {
-            if (sendInFlightConversationIdsRef.current.has(draftKey)) return;
-            select(next);
-            if (project && (next.kind === 'ssh' || (directory && project.id === filter))) {
-              browseProject(project.id, next.kind === 'ssh');
-            }
-          } }}
-          directoryOpen={directoryOpen} onToggleDirectory={() => directoryOpen ? showHistory() : project && browseProject(project.id, true)}
+        <SenderBox ref={draftActions} welcome={welcome} projectPath={project?.path ?? ''} execution={senderExecution}
+          directoryOpen={directoryOpen} onToggleDirectory={toggleDirectory}
           value={inputValue} onChange={setInputValue} onSend={handleSend} onCancel={handleAbort}
           showCancel={showCancel} runningTask={runningTask} waiting={!!activeQuestionId} onBlocked={handleSendBlocked} canSend={canSend}
           directoryProblem={viewingTarget && !collapsed ? access.problem : undefined}
@@ -1009,11 +1035,7 @@ const { check } = useConfigReadiness();
         config={config}
         configLoading={configLoading}
         conversationId={conversationId}
-        // onSave 包裹透传当前会话 id：ConfigDrawer 统一透传 conversationId/profileId，
-        // 此处绑定 ChatShell 作用域的 conversationId（两者同源；无会话上下文时为 null → 主进程按列表态处理）
-        onSave={(key, value, conversationIdArg, profileId) =>
-          saveConfig(key, value, conversationIdArg ?? conversationId, profileId)
-        }
+        onSave={saveConversationConfig}
         onSaveAll={saveAllConfig}
         onReload={reloadConfig}
         activeTab={configDrawerActiveTab}
@@ -1043,8 +1065,9 @@ const { check } = useConfigReadiness();
 
       {recordOpen && executorRecords.activeTaskView ? (
         <><PaneDivider pane="inspector" /><ExecutorRecordDrawer
+          key={executorRecords.activeTaskView.conversationId}
           taskView={executorRecords.activeTaskView}
-          drafts={taskDrafts.current}
+          drafts={draftsForTasks(executorRecords.activeTaskView.conversationId)}
           onClose={executorRecords.closePanel}
           onStopTask={executorRecords.stopTask}
           onSendTaskMessage={executorRecords.sendTaskMessage}

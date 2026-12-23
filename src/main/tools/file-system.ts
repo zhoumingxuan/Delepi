@@ -75,7 +75,7 @@ function fileError(error: Error & { code?: number }): never {
   throw error;
 }
 
-async function remoteFiles(sftp: SFTPWrapper, directory: string): Promise<ToolFileSystem> {
+async function remoteFiles(sftp: SFTPWrapper, directory: string, beginWrite: () => void): Promise<ToolFileSystem> {
   const posix = path.posix;
   const realpath = promisify(sftp.realpath.bind(sftp));
   const home = await realpath('.');
@@ -110,6 +110,7 @@ async function remoteFiles(sftp: SFTPWrapper, directory: string): Promise<ToolFi
       const inspect = promisify(sftp.lstat.bind(sftp));
       const original = await inspect(file);
       if (!original.isFile() || !(original.mode & 0o200) || (original.mode & 0o7000)) throw new Error('文件只读，未覆盖原件');
+      beginWrite();
       return writeRemoteReplacement(sftp, file, original, produce, async () => {
         await verify(fromSftp(original));
         return inspect(file);
@@ -136,8 +137,8 @@ export function fileTool(run: (input: unknown, context: ToolRuntimeContext, fs: 
     const target = context.executionTarget;
     if (target?.kind !== 'ssh') return run(input, context, local);
     try {
-      return await withProjectSftp(target.ssh, async sftp => {
-        const fs = await remoteFiles(sftp, target.ssh.directory);
+      return await withProjectSftp(target.ssh, async (sftp, beginWrite) => {
+        const fs = await remoteFiles(sftp, target.ssh.directory, beginWrite);
         return run(input, context, fs);
       }, context.signal);
     } catch (error) {

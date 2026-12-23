@@ -109,6 +109,7 @@ export async function connectSsh(input: SshTarget, signal: AbortSignal, disconne
 }
 
 type Notify = (state: ProjectSshState, reason?: SshStatus) => void;
+type SftpOperation<T> = (sftp: SFTPWrapper, beginWrite: () => void) => Promise<T>;
 
 // 只有打开的项目持有常驻连接。测试连接和任务临时借用的连接不在后台重试。
 class ProjectConnection {
@@ -186,7 +187,7 @@ class ProjectConnection {
     this.pending?.then(client => client.end(), () => {});
   }
 
-  run<T>(run: (sftp: SFTPWrapper) => Promise<T>, signal?: AbortSignal) {
+  run<T>(run: SftpOperation<T>, signal?: AbortSignal) {
     return this.use(client => openChannel(client, run, signal), signal);
   }
 
@@ -334,7 +335,7 @@ export async function checkProjectSsh(input: unknown, draft?: unknown): Promise<
 }
 
 export function withProjectSftp<T>(
-  target: ProjectSsh, run: (sftp: SFTPWrapper) => Promise<T>, signal?: AbortSignal,
+  target: ProjectSsh, run: SftpOperation<T>, signal?: AbortSignal,
 ): Promise<T> {
   return fileConnection(target).run(run, signal);
 }
@@ -344,12 +345,17 @@ export function withProjectClient<T>(target: ProjectSsh, run: (client: Client) =
 }
 
 // 每次操作独占 SFTP 通道，取消一个任务不关闭其它通道。
-async function openChannel<T>(client: Client, run: (sftp: SFTPWrapper) => Promise<T>, signal?: AbortSignal) {
+async function openChannel<T>(client: Client, run: SftpOperation<T>, signal?: AbortSignal) {
   let channel: SFTPWrapper | undefined;
   let done = false;
   let rejectRequest: (reason: unknown) => void;
   const closed = () => rejectRequest(new SshError('failed'));
   const abort = () => rejectRequest(signal?.reason);
+  // 写入开始后由写入方检查取消并清理临时文件，不能抢先断开通道。
+  const beginWrite = () => {
+    signal?.throwIfAborted();
+    signal?.removeEventListener('abort', abort);
+  };
   try {
     return await new Promise<T>((resolve, reject) => {
       rejectRequest = reject;
@@ -361,7 +367,7 @@ async function openChannel<T>(client: Client, run: (sftp: SFTPWrapper) => Promis
         if (done) return sftp.end();
         channel = sftp;
         sftp.once('close', closed);
-        run(sftp).then(resolve, reject);
+        run(sftp, beginWrite).then(resolve, reject);
       });
     });
   } finally {

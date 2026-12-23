@@ -73,7 +73,7 @@ export const Sidebar = memo(function Sidebar({
     if (!ssh || !remoteReader) return;
     const current = targetKey({ kind: 'ssh', projectId: filter, ssh });
     return projectUploads.onComplete(({ projectId, target, relative }) => {
-      if (current === targetKey({ kind: 'ssh', projectId, ssh: target })) remoteReader.invalidate(relative);
+      if (current === targetKey({ kind: 'ssh', projectId, ssh: target })) remoteReader.uploaded(relative);
     });
   }, [filter, ssh, remoteReader]);
   const folder = directory === 'ssh' ? ssh : directory === 'local' && hasLocal ? project?.path : undefined;

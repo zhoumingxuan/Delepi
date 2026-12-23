@@ -22,7 +22,7 @@
 import { Button, Flex, Space, Spin, Typography } from 'antd';
 import { ThoughtChain } from '@ant-design/x';
 import { FileOutlined } from '@ant-design/icons';
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { isDelegatedExecutorToolCall, isMemoryAction } from '../lib/task-output';
 import { DelegatedResult, MemoryAction } from './TaskOutput';
 import { useFileViewer } from './FileViewer';
@@ -365,13 +365,54 @@ function renderUserAttachmentSummary(attachments: ChatAttachment[]): string {
   return `已发送 ${attachments.length} 个附件`;
 }
 
-function UserAttachments({ attachments }: { attachments: ChatAttachment[] }) {
+function UserAttachments({ attachments, conversationId }: {
+  attachments: (ChatAttachment & { previewUrl?: string })[];
+  conversationId?: string | null;
+}) {
   const view = useFileViewer();
+  const [previews, setPreviews] = useState<Record<string, string>>({});
+  const urls = useRef(new Map<string, string>());
+  const pending = useRef(new Map<string, Promise<Blob>>());
+  useEffect(() => {
+    if (!conversationId || !window.electronAPI?.file?.read) return;
+    let cancelled = false;
+    // 缓存消息和数据库回读可能先后到达。同一附件共用在途读取，图片按顺序加载。
+    void (async () => {
+      for (const { storageKey, contentType, previewUrl } of attachments) {
+        if (cancelled) return;
+        if (previewUrl || !isImageContentType(contentType) || urls.current.has(storageKey)) continue;
+        try {
+          let request = pending.current.get(storageKey);
+          if (!request) {
+            request = window.electronAPI.file.read({ conversationId, storageKey })
+              .then(result => new Blob([result.data], { type: contentType }))
+              .finally(() => pending.current.delete(storageKey));
+            pending.current.set(storageKey, request);
+          }
+          const blob = await request;
+          if (cancelled) return;
+          const url = URL.createObjectURL(blob);
+          urls.current.set(storageKey, url);
+          setPreviews(prev => ({ ...prev, [storageKey]: url }));
+        } catch (err) {
+          console.warn('[ChatMessageContent] preview read failed:', err);
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [conversationId, attachments]);
+  useEffect(() => {
+    const owned = urls.current;
+    return () => {
+      for (const url of owned.values()) URL.revokeObjectURL(url);
+      owned.clear();
+    };
+  }, []);
   const imageSize = attachments.filter(a => isImageContentType(a.contentType)).length <= 1 ? 300 : 144;
   return <Flex wrap gap={8} justify="flex-end">
     {attachments.map(a => {
       const key = a.id || a.storageKey;
-      const src = (a as ChatAttachment & { previewUrl?: string }).previewUrl;
+      const src = a.previewUrl || previews[a.storageKey];
       return isImageContentType(a.contentType) && src ?
         <PreviewImage key={key} src={src} alt={a.name} size={imageSize} /> :
         <button key={key} className="file-chip" title={a.name}
@@ -455,108 +496,11 @@ export const ChatMessageContent = memo(function ChatMessageContent({
     activeDelegateCallId: string | null;
   };
 }) {
-// 异步获取图片 attachment 的 blob URL
-  //   历史消息的图片 attachment 没有 previewUrl 字段,需要从主进程 readFile 后 URL.createObjectURL
-  //   - 已有 previewUrl 的不重复请求
-  //   - 非图片不处理
-  //   - 组件卸载时 revoke 所有由本组件创建的 blob URL
-  const imageAttachments: ChatAttachment[] = useMemo(() => {
-    if (message.role !== 'user') return [];
-    const attachments = message.attachments ?? [];
-    return attachments.filter((att) => isImageContentType(att.contentType));
-  }, [message]);
-  const [previewUrls, setPreviewUrls] = useState<Record<string, string>>({});
-  // blobURL 过早撤销: 镜像最新 previewUrls, 供加载 effect 在不依赖 previewUrls 的前提下判断哪些附件仍缺有效预览 URL
-  const previewUrlsRef = useRef<Record<string, string>>({});
-  // blobURL 过早撤销: 登记本组件创建的 blob URL, 组件卸载时统一 revoke, 不在 effect 重跑时提前撤销
-  const createdUrlsRef = useRef<string[]>([]);
-  useEffect(() => {
-    const next: Record<string, string> = {};
-    for (const att of imageAttachments) {
-      const existing = (att as ChatAttachment & { previewUrl?: string }).previewUrl;
-      if (existing) {
-        next[att.storageKey] = existing;
-      }
-    }
-// 合并语义：异步获取的 previewUrl 不能被同步覆盖清空
-    setPreviewUrls((prev) => ({ ...prev, ...next }));
-  }, [imageAttachments]);
-  // blobURL 过早撤销: previewUrls 变化时同步镜像到 ref, 供下方加载 effect 的 needed 判断读取
-  useEffect(() => {
-    previewUrlsRef.current = previewUrls;
-  }, [previewUrls]);
-  useEffect(() => {
-    if (!conversationId || imageAttachments.length === 0) {
-      return;
-    }
-    if (!window.electronAPI?.file?.read) {
-      return;
-    }
-    const needed = imageAttachments.filter(
-      (att) => !previewUrlsRef.current[att.storageKey],
-    );
-    if (needed.length === 0) {
-      return;
-    }
-    let cancelled = false;
-    (async () => {
-      for (const att of needed) {
-        if (cancelled) return;
-        try {
-          const result = await window.electronAPI.file.read({
-            conversationId,
-            storageKey: att.storageKey,
-          });
-          if (cancelled) return;
-          const blob = new Blob([result.data], { type: att.contentType });
-          const url = URL.createObjectURL(blob);
-          createdUrlsRef.current.push(url);
-          setPreviewUrls((prev) => ({ ...prev, [att.storageKey]: url }));
-        } catch (err) {
-          // eslint-disable-next-line no-console
-          console.warn('[ChatMessageContent] preview read failed:', err);
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-    // blobURL 过早撤销: previewUrls 已移出依赖数组(needed 判断改读 previewUrlsRef 镜像),
-    //   依赖变化重跑时不再提前 revoke 本次创建的 blob URL(否则 img 渲染时 src 已失效);
-    //   统一交由下方卸载 effect 在组件卸载时 revoke createdUrlsRef 登记的 URL
-  }, [conversationId, imageAttachments]);
-
-  // blobURL 过早撤销: 独立卸载 effect —— 仅在组件卸载时统一 revoke 本组件创建的全部 blob URL
-  useEffect(() => {
-    return () => {
-      for (const url of createdUrlsRef.current) {
-        try {
-          URL.revokeObjectURL(url);
-        } catch {
-          // ignore
-        }
-      }
-    };
-  }, []);
-
-  // 用户消息
   if (message.role === 'user') {
-// 历史消息附件回显：从 message.attachments 读取附件列表
-    //   来源：本地乐观插入（useChat.sendMessage）+ chat:user-message-created 替换
-    //        + conv:get-messages 从 SQLite 读出（由 listRendererMessages 填入）
-    const rawAttachments: ChatAttachment[] = message.attachments ?? [];
-// 用异步获取的 previewUrls 覆盖到 attachments
-    const attachments: ChatAttachment[] = rawAttachments.map((att) => {
-      const url = previewUrls[att.storageKey];
-      if (url) {
-        return { ...att, previewUrl: url } as ChatAttachment & { previewUrl?: string };
-      }
-      return att;
-    });
+    const attachments = message.attachments ?? [];
     const text = message.content || '';
-
-    // 渲染附件区域(Image.PreviewGroup + FileOutlined 文件条)
-    const attachmentContent = attachments.length ? <UserAttachments attachments={attachments} /> : null;
+    const attachmentContent = attachments.length ?
+      <UserAttachments key={conversationId} attachments={attachments} conversationId={conversationId} /> : null;
 
 // 情况 1：仅附件无文本 → 仅显示附件
     if (!text && attachments.length > 0) {

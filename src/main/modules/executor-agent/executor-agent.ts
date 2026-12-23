@@ -566,6 +566,7 @@ async function completeExecutorTurn(options: {
 }): Promise<{
   assistantMessage: OpenAI.Chat.ChatCompletionMessage;
   content: string;
+  finished: AdapterTurnResult['finished'];
   bindHistoryMessage?: AdapterTurnResult['bindHistoryMessage'];
 }> {
   // 模型调用接线：经 adapter.sendMessage——
@@ -594,7 +595,7 @@ async function completeExecutorTurn(options: {
   if (streamResult.reasoning) {
     assistantMessage.reasoning_content = streamResult.reasoning;
   }
-  return { assistantMessage, content: streamResult.content, bindHistoryMessage: streamResult.bindHistoryMessage };
+  return { assistantMessage, content: streamResult.content, finished: streamResult.finished, bindHistoryMessage: streamResult.bindHistoryMessage };
 }
 
 // ============================================================
@@ -1008,7 +1009,7 @@ export async function runDelegatedTask(
     //   continue；批次期间到达的排队消息在此注入（序位=数组末尾），本轮请求即携带——
     //   批次收口到本轮 create 之间无 await，注入必然生效。
     options.recordSession?.consumePendingUserMessages();
-    const { assistantMessage, content: turnContent, bindHistoryMessage } = await completeExecutorTurn({
+    const { assistantMessage, content: turnContent, finished, bindHistoryMessage } = await completeExecutorTurn({
       assistantConfig: options.assistantConfig,
       adapter,
       messages: runtimeMessages,
@@ -1041,6 +1042,12 @@ export async function runDelegatedTask(
     // 直接答复保留 Markdown 原文。含工具调用的正文是过程消息，即使内含 JSON 示例也不能提前结束。
     if (protocol === 'direct' && !toolCalls.length) {
       options.signal?.throwIfAborted();
+      if (finished?.status === 'incomplete') {
+        if (finished.incompleteReason === 'max_output_tokens') throw new Error('模型输出达到上限，答复被截断。');
+        if (finished.incompleteReason === 'content_filter') throw new Error('模型输出被过滤，答复不完整。');
+        throw new Error('模型未完整返回答复。');
+      }
+      if (finished?.status === 'failed') throw new Error(finished.error?.message || '模型请求失败。');
       if (!assistantContent) throw new Error('执行者未返回答复内容。');
       structuredPayload = {
         success: true, summary: turnContent, reportId: '', result: null,

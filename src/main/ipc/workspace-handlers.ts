@@ -73,8 +73,14 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () 
       const image = await source.webContents.capturePage({ x, y, width, height });
       if (image.isEmpty()) return;
       const size = image.getSize();
-      const scale = Math.min(1, 1600 / Math.max(size.width, size.height));
-      const scaled = scale < 1 ? image.resize({ width: Math.round(size.width * scale) }) : image;
+      // getSize 返回逻辑尺寸。仅含高 DPI 表示时，先折算成实际像素再生成 1x JPEG。
+      const factors = image.getScaleFactors();
+      const density = factors.includes(1) ? 1 : factors[0];
+      const scale = Math.min(density, Math.sqrt((1024 * 768) / (size.width * size.height)));
+      const scaled = scale !== 1 || density !== 1 ? image.resize({
+        width: Math.max(1, Math.floor(size.width * scale)),
+        height: Math.max(1, Math.floor(size.height * scale)),
+      }) : image;
       return scaled.toJPEG(86);
     }, {
       activeMemoryItems: origin => listActiveMemories(ACTIVE_MEMORY_LIMIT, origin)

@@ -136,13 +136,14 @@ export class SmartEditAssistant {
         signal.throwIfAborted();
         await context.step();
         signal.throwIfAborted();
-        const turn = await adapter.sendMessage(messages, { multimodal, signal });
+        const turn = await adapter.sendMessage(messages, { multimodal, signal, includeUsage: true });
         signal.throwIfAborted();
         const { content, reasoning, finished, toolCalls } = turn;
         if (finished.status !== 'completed') throw new Error(finished.error?.message ??
           (finished.incompleteReason === 'content_filter' ? '模型服务拦截了这次回答' : '回答未完成，请缩小问题范围后重试'));
         messages.push(turn.assistantMessage ?? { role: 'assistant', content: content || null,
           ...(toolCalls.length && { tool_calls: toolCalls }), ...(reasoning && { reasoning_content: reasoning }) });
+        context.recordTurn(finished.usage);
         emit({ type: 'turn', content, thinking: showThinking ? reasoning : undefined,
           calls: toolCalls.map(call => ({ id: call.id, ...call.function })) });
         if (!toolCalls.length) {

@@ -100,7 +100,7 @@ export class ChatCompletionsAdapter extends ProtocolAdapter {
    */
   async sendMessage(
     messages: Array<Record<string, unknown>>,
-    opts: { multimodal: boolean; signal?: AbortSignal },
+    opts: { multimodal: boolean; signal?: AbortSignal; includeUsage?: boolean },
   ): Promise<AdapterTurnResult> {
     this.assertUsable('sendMessage');
     this.terminal = false;
@@ -194,6 +194,7 @@ export class ChatCompletionsAdapter extends ProtocolAdapter {
         messages: messages as unknown as Parameters<typeof streamChat>[0]['messages'],
         tools: this.resolveTools() as unknown as Parameters<typeof streamChat>[0]['tools'],
         parallelToolCalls: this.parallelToolCalls,
+        includeUsage: opts.includeUsage,
         signal: opts.signal,
         thinking: { reasoningEffort: this.resolveThinkingLevel() },
         onChunk: wrappedOnChunk,
@@ -249,7 +250,13 @@ export class ChatCompletionsAdapter extends ProtocolAdapter {
   /** onFinished 三情形映射 */
   private mapFinished(streamResult: StreamChatResult): AdapterFinished {
     const finishReason = streamResult.finishReason;
+    const { usage } = streamResult;
     const base: Omit<AdapterFinished, 'status'> = {
+      ...(usage && { usage: {
+        inputTokens: usage.prompt_tokens,
+        outputTokens: usage.completion_tokens,
+        totalTokens: usage.total_tokens,
+      } }),
       assistantMessage: streamResult.assistantMessage as unknown as Record<string, unknown>,
       finishReason,
       model: streamResult.model,

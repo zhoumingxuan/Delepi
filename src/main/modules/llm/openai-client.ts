@@ -37,6 +37,7 @@ export interface StreamChatOptions {
   /** 工具定义 */
   tools?: OpenAI.Chat.ChatCompletionTool[];
   parallelToolCalls?: boolean;
+  includeUsage?: boolean;
   /** 中止信号 */
   signal?: AbortSignal;
   /** 流式快照回调（每个 chunk 触发） */
@@ -110,6 +111,7 @@ export interface StreamToolCall {
 }
 
 export interface StreamChatResult {
+  usage?: OpenAI.Chat.ChatCompletionChunk['usage'];
   /** 完整文本内容 */
   content: string;
   /** 推理内容 */
@@ -234,6 +236,7 @@ async function streamChatOnce(options: StreamChatOptions): Promise<StreamChatRes
   const requestBody = {
     model: options.modelConfig.model,
     stream: true as const,
+    ...(options.includeUsage && { stream_options: { include_usage: true } }),
     messages: options.messages,
     tools: options.tools?.length ? options.tools : undefined,
     // 思考参数由调用点意图决定：未传 thinking 时不组装任何思考键（buildThinkingParams
@@ -254,8 +257,11 @@ async function streamChatOnce(options: StreamChatOptions): Promise<StreamChatRes
   let finishReason: string | null = null;
   let lastEmittedFinishReason: string | null = null;  // 跟踪上次推送的 finishReason,仅在新值时触发 onChunk
   let lastPacketModel = options.modelConfig.model;
+  let usage: StreamChatResult['usage'];
 
   for await (const packet of stream) {
+    // 用量可能单独出现在 choices 为空的末帧，不能依赖正文或结束标记。
+    if (options.includeUsage && packet.usage) usage = packet.usage;
     const packetModel =
       typeof packet.model === 'string'
         ? packet.model
@@ -408,6 +414,7 @@ async function streamChatOnce(options: StreamChatOptions): Promise<StreamChatRes
     content,
     reasoning,
     toolCalls: sanitizedToolCalls,
+    ...(usage && { usage }),
     finishReason,
     model: lastPacketModel,
     assistantMessage,

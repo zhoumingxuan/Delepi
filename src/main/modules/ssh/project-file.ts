@@ -51,6 +51,7 @@ export async function writeRemoteReplacement<T>(
       let offset = 0;
       const write = promisify(sftp.write.bind(sftp));
       result = await produce(async chunk => {
+        signal?.throwIfAborted();
         if (chunk.length) await write(handle, chunk, 0, chunk.length, offset);
         offset += chunk.length;
       });
@@ -59,6 +60,7 @@ export async function writeRemoteReplacement<T>(
       await promisify(sftp.close.bind(sftp))(handle);
     }
     return await commitFile('ssh:' + path, async () => {
+      signal?.throwIfAborted();
       const current = await verify();
       if (current.mode !== mode || current.uid !== uid || current.gid !== gid) {
         throw new ProjectFileError('文件属性已变化，未覆盖原件');

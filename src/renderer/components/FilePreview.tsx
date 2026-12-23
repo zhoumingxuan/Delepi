@@ -8,7 +8,7 @@ import { notifyFileSaved, EditorAssistant } from './SmartEdit';
 import { DiffView } from './DiffView';
 import { CompareFile } from './CompareFile';
 import { FileLoading, FilePages } from './FileControls';
-import { openBinary } from '../lib/open-binary';
+import { openBinary, type BinarySource } from '../lib/open-binary';
 import { diffFileLimit, diffSizeError, type ReadPath, type TextDocument, type TextEncoding } from '@shared/project-files';
 import { PreviewImage } from './PreviewImage';
 
@@ -70,6 +70,7 @@ export default function FilePreview({ file, conversationId, onQuote, editor, wor
   const [failed, setFailed] = useState('');
   const [external, setExternal] = useState<'save' | 'rename' | 'delete'>();
   const [officeData, setOfficeData] = useState<ArrayBuffer>();
+  const [pdfSource, setPdfSource] = useState<BinarySource>();
   const [revision, setRevision] = useState(0);
   const word = useRef<WordEditor | null>(null);
   function captureWord() {
@@ -96,6 +97,7 @@ export default function FilePreview({ file, conversationId, onQuote, editor, wor
   useEffect(() => {
     setFailed('');
     setOfficeData(undefined);
+    setPdfSource(undefined);
     let blob = '';
     const controller = new AbortController();
     const { signal } = controller;
@@ -118,14 +120,13 @@ export default function FilePreview({ file, conversationId, onQuote, editor, wor
         const source = await openBinary(location, signal);
         if (signal.aborted) return;
         if (kind === 'pdf') {
-          setContent(<Suspense fallback={<FileLoading />}><PdfPages source={source} onQuote={onQuote} /></Suspense>);
+          setPdfSource(source);
           return;
         }
         if (kind === 'word' || kind === 'sheet') {
           const data = await source.read(0, source.size, setProgress);
           if (signal.aborted) return;
-          if (kind === 'word') return setOfficeData(data);
-          setContent(<Suspense fallback={<FileLoading />}><SheetPreview data={data} onQuote={onQuote} /></Suspense>);
+          setOfficeData(data);
           return;
         }
         const type = /\.webm$/i.test(file.name) ? 'video/webm' : '';
@@ -142,15 +143,22 @@ export default function FilePreview({ file, conversationId, onQuote, editor, wor
       if (!signal.aborted) setFailed(error instanceof Error && !error.message.includes('IPC') ? error.message : failure);
     });
     return () => { controller.abort(); if (blob) URL.revokeObjectURL(blob); };
-  }, [kind, file, conversationId, onQuote, revision]);
+  }, [kind, file, conversationId, revision]);
+  // 切换项目只改变引用入口，保留当前页、选区和未保存的文档。
+  function preview() {
+    if (failed) return <Alert type="warning" title={failed}
+      action={<Button size="small" onClick={() => setRevision(n => n + 1)}>重试</Button>} />;
+    if (kind === 'pdf' && pdfSource) return <PdfPages source={pdfSource} onQuote={onQuote} />;
+    if (kind === 'sheet' && officeData) return <SheetPreview data={officeData} onQuote={onQuote} />;
+    if (kind === 'word' && officeData) return <WordPreview editorRef={word} onSelection={onWordSelection}
+      data={officeData} mode={wordMode} onMode={onWordMode} remote={!!file.remote}
+      onSave={file.uploaded || copyOpen || external ? undefined : saveWord} />;
+    return content ?? <FileLoading progress={progress} />;
+  }
   const view = <div className="file-preview">
     {external && <Alert type="warning" title={external === 'save' ? '文件已在其他窗口更改。请先复制要保留的修改，退出编辑后将刷新预览。'
       : external === 'rename' ? '文件或上级目录已改名，请从新位置打开。' : '文件已删除，当前显示的是此前的预览。'} />}
-    {failed ? <Alert type="warning" title={failed}
-      action={<Button size="small" onClick={() => setRevision(n => n + 1)}>重试</Button>} /> : kind === 'word' && officeData ?
-      <Suspense fallback={<FileLoading />}><WordPreview editorRef={word} onSelection={onWordSelection}
-        data={officeData} mode={wordMode} onMode={onWordMode} remote={!!file.remote}
-        onSave={file.uploaded || copyOpen || external ? undefined : saveWord} /></Suspense> : content ?? <FileLoading progress={progress} />}
+    <Suspense fallback={<FileLoading />}>{preview()}</Suspense>
   </div>;
   return editor ? <div className="editor-surface">{view}<EditorAssistant file={file} capture={kind === 'word' ? captureWord : undefined} /></div> : view;
 }

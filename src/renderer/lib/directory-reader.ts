@@ -6,7 +6,7 @@ type Listing = Exclude<DirectoryListing, { error: string }>;
 // 一个项目、一个目标一份。只保留近期访问过的远端目录，不缓存错误或本机快照。
 export function createDirectoryReader(target: VersionSource['target']) {
   const cache = new Map<string, { data: Listing; time: number }>();
-  const pending = new Map<string, Promise<DirectoryListing>>();
+  const pending = new Map<string, { task: Promise<DirectoryListing>; dirty: boolean }>();
   const subscribers = new Map<string, (removedName?: string) => void>();
 
   function remember(relative: string, data: DirectoryListing) {
@@ -21,20 +21,27 @@ export function createDirectoryReader(target: VersionSource['target']) {
     return saved && Date.now() - saved.time < remoteCheckInterval ? saved.data : undefined;
   }
 
-  function load(relative: string, path: string) {
+  function load(relative: string, path: string): Promise<DirectoryListing> {
     const saved = fresh(relative);
     if (saved) return Promise.resolve(saved);
     const active = pending.get(relative);
-    if (active) return active;
+    if (active) return active.task;
     const task = window.electronAPI.projectFiles.list(typeof target === 'string'
       ? { kind: 'local', path } : { kind: 'ssh', target, relative })
       .then(data => {
-        if (pending.get(relative) === task) remember(relative, data);
+        const current = pending.get(relative);
+        if (current?.task !== task) return data;
+        if (current.dirty) {
+          pending.delete(relative);
+          if (subscribers.has(relative)) return load(relative, path);
+        } else {
+          remember(relative, data);
+        }
         return data;
       }).finally(() => {
-        if (pending.get(relative) === task) pending.delete(relative);
+        if (pending.get(relative)?.task === task) pending.delete(relative);
       });
-    pending.set(relative, task);
+    pending.set(relative, { task, dirty: false });
     return task;
   }
 
@@ -57,6 +64,12 @@ export function createDirectoryReader(target: VersionSource['target']) {
 
   return {
     load, remember, invalidate, fresh,
+    // 上传可能连续完成。同一目录正在读取时只登记一次补读，折叠后等下次展开。
+    uploaded(relative: string) {
+      const current = pending.get(relative);
+      if (current) current.dirty = true;
+      else invalidate(relative);
+    },
     verified(relative: string) {
       const item = cache.get(relative);
       if (item) item.time = Date.now();
