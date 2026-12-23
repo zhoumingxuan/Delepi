@@ -327,6 +327,8 @@ export async function downloadUpdatePackage(
         throw new UpdateRequestError(UPDATE_ERROR_CODES.HASH_MISMATCH, '差分文件校验失败');
       }
       try {
+        // 同一进程重试时，先清理上次全量下载或差分还原中断留下的目标临时文件。
+        await rm(params.partPath, { force: true });
         return await restoreInstaller(delta.basePath, patch, params.partPath, params.expectedSize, params.signal);
       } catch (error) {
         if (params.signal.aborted) throw new UpdateRequestError(UPDATE_ERROR_CODES.CANCELLED, '已取消下载');
