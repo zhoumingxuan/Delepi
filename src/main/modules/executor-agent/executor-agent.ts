@@ -636,8 +636,8 @@ export type RunDelegatedTaskOptions = {
   toolContext?: Partial<ToolRuntimeContext>;
   /** 当前上传文件 */
   currentUploadedFiles?: DelegatedUploadedFile[];
-  /** 最终输出目录 */
-  finalOutputDir?: string;
+  /** 任务工作目录 */
+  taskWorkspaceDir?: string;
   /** 执行任务ID（用于SQLite事件写入） */
   taskId?: string;
   /** 中止信号 */
@@ -728,7 +728,7 @@ function parseLocalDateTimeMs(dateTimeText: string): number {
 async function attachTaskOutputTimes(options: {
   result: ToolResult;
   log: ExecutorExecutionLog;
-  finalOutputDir?: string;
+  taskWorkspaceDir?: string;
   startAt: string;
 }): Promise<RunDelegatedTaskResult> {
   const finishedAt = formatCurrentDateTime();
@@ -743,7 +743,7 @@ async function attachTaskOutputTimes(options: {
   return attachExecutionLogPathToResult({
     result: timedResult,
     log: options.log,
-    finalOutputDir: options.finalOutputDir,
+    taskWorkspaceDir: options.taskWorkspaceDir,
   });
 }
 
@@ -828,7 +828,7 @@ export async function runDelegatedTask(
     return attachTaskOutputTimes({
       result: failedResult,
       log: executionLog,
-      finalOutputDir: options.finalOutputDir,
+      taskWorkspaceDir: options.taskWorkspaceDir,
       startAt: taskStartedAt,
     });
   }
@@ -860,8 +860,8 @@ export async function runDelegatedTask(
     // 人员专属技能库定位键：技能查询工具仅从上下文读取人员昵称，模型无法跨人员读取
     memberNickname: parsedInput.memberNickname,
     roleTools,
-    // 最终输出目录：权威简报写入/读取工具据此定位 task_temp_* 目录与 report.md / report.id
-    finalOutputDir: options.finalOutputDir,
+    // 任务工作目录：权威简报写入/读取工具据此定位 task_temp_* 目录与 report.md / report.id
+    taskWorkspaceDir: options.taskWorkspaceDir,
   };
 
   // 获取工具定义
@@ -965,7 +965,7 @@ export async function runDelegatedTask(
     options.recordSession.registerAdapterInsertSink((message) => adapter.insertMessage(message));
   }
 
-  // 兜底：report_id 与最终输出目录 report.id 文件内容中的 ID 不一致时发送系统核验提示——
+  // 兜底：report_id 与任务工作目录 report.id 文件内容中的 ID 不一致时发送系统核验提示——
   //   归类为【系统核验提示】（不属于 buildExecutorUserTaskMessage 的【用户提示】类别）；
   //   优先经任务级交互消息通道（recordSession.enqueueSystemVerificationMessage：记录条目 + 适配器 insert 队列双写，
   //   安全点消费后进入执行子智能体模型上下文）；recordSession 缺省或拒收时直接经适配器 insert 通道入队。
@@ -986,7 +986,7 @@ export async function runDelegatedTask(
     deliveryProtocol: protocol,
     messages: runtimeMessages,
     adapter,
-    finalOutputDir: options.finalOutputDir,
+    taskWorkspaceDir: options.taskWorkspaceDir,
     signal: options.signal,
     readThreshold: () => options.runtimeSettingsSnapshot.executorContextCompressionThreshold,
     modelConfig: options.assistantConfig.executorModel,
@@ -1059,16 +1059,16 @@ export async function runDelegatedTask(
     if (assistantContent) {
       const parseResultPayload = protocol === 'report' ? await parseExecutorStructuredPayload({
         raw: assistantContent,
-        finalOutputDir: options.finalOutputDir,
+        taskWorkspaceDir: options.taskWorkspaceDir,
       }) : null;
 
       if (parseResultPayload?.payload) {
-        // 兜底：最终输出协议 JSON 解析之后，校验 JSON 中的 report_id 与最终输出目录 report.id 文件内容中的 ID 是否一致；
+        // 兜底：最终输出协议 JSON 解析之后，校验 JSON 中的 report_id 与任务工作目录 report.id 文件内容中的 ID 是否一致；
         //   一致 → 认定该输出为最终输出（正常结束任务）；
         //   不一致（含 report.id 不存在或不可读）→ 发送系统核验提示告知，不结束任务——继续循环，
         //   由执行子智能体检查并修复问题之后，重新执行最终输出。
         const reportIdConsistent = await isFinalOutputReportIdConsistent(
-          options.finalOutputDir,
+          options.taskWorkspaceDir,
           parseResultPayload.payload.reportId,
         );
         if (reportIdConsistent) {
@@ -1223,7 +1223,7 @@ export async function runDelegatedTask(
     return attachTaskOutputTimes({
       result: finalResult,
       log: executionLog,
-      finalOutputDir: options.finalOutputDir,
+      taskWorkspaceDir: options.taskWorkspaceDir,
       startAt: taskStartedAt,
     });
   } finally {
@@ -1234,7 +1234,7 @@ export async function runDelegatedTask(
     //   undefined）时不挂载路径，错误原样上抛——失败结果 data 保持空对象，降级安全。
     const executionLogPathOnError = await saveExecutionLogOnError({
       log: executionLog,
-      finalOutputDir: options.finalOutputDir,
+      taskWorkspaceDir: options.taskWorkspaceDir,
       errorMessage: ensureErrorMessage(error),
     });
     if (executionLogPathOnError) {
@@ -1254,26 +1254,26 @@ export async function runDelegatedTask(
  * 最终输出 report_id 一致性兜底
  * ============================================================ */
 
-/** 兜底系统核验提示文案：最终输出协议 JSON 中的 report_id 与最终输出目录 report.id 文件内容中的 ID 不一致时发送 */
+/** 兜底系统核验提示文案：最终输出协议 JSON 中的 report_id 与任务工作目录 report.id 文件内容中的 ID 不一致时发送 */
 const FINAL_OUTPUT_REPORT_ID_MISMATCH_SYSTEM_VERIFICATION_MESSAGE = 'report_id 不一致，需检查并修复问题之后，请重新读取后将 data.current_report_id 原样填入 report_id，再提交【最终输出】。';
 
 /**
  * 最终输出 report_id 一致性兜底校验：
- * 比较最终输出协议 JSON 中的 report_id 与最终输出目录中 report.id 文件内容中的 ID（两侧 trim 后比较）。
- * - 未提供 finalOutputDir（无最终输出目录）：无文件可比，不触发兜底（返回 true）；
+ * 比较最终输出协议 JSON 中的 report_id 与任务工作目录中 report.id 文件内容中的 ID（两侧 trim 后比较）。
+ * - 未提供 taskWorkspaceDir（无任务工作目录）：无文件可比，不触发兜底（返回 true）；
  * - report.id 文件不存在或不可读取：无法确认一致，按不一致处理（返回 false）；
  * - 两侧一致返回 true，不一致返回 false。
  */
 async function isFinalOutputReportIdConsistent(
-  finalOutputDir: string | undefined,
+  taskWorkspaceDir: string | undefined,
   reportId: string,
 ): Promise<boolean> {
-  if (!finalOutputDir) {
+  if (!taskWorkspaceDir) {
     return true;
   }
   try {
     const reportIdContent = await readFile(
-      path.resolve(finalOutputDir, AUTHORITATIVE_BRIEF_REPORT_ID_FILENAME),
+      path.resolve(taskWorkspaceDir, AUTHORITATIVE_BRIEF_REPORT_ID_FILENAME),
       'utf8',
     );
     return reportId.trim() === reportIdContent.trim();

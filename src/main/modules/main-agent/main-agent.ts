@@ -1311,7 +1311,7 @@ export async function runMainAgent(
 
         // 协议文件与任务交付物分开存放。
         const conversationDir = resolveConversationDir(conversationId);
-        const finalOutputDir = resolveTaskWorkspaceDir(conversationId, toolCall.id);
+        const taskWorkspaceDir = resolveTaskWorkspaceDir(conversationId, toolCall.id);
 
         // 出口①：未启动即中止——失败消息化随批次末 insertMessages 入库
         //   落位说明：按语义锚点落位（runDelegatedTask 实质启动前、闭包作用域内）。
@@ -1352,10 +1352,10 @@ export async function runMainAgent(
 
         try {
           await mkdir(conversationDir, { recursive: true });
-          await mkdir(finalOutputDir, { recursive: true });
+          await mkdir(taskWorkspaceDir, { recursive: true });
 
           // 执行委派任务
-          // finalOutputDir 通过 RunDelegatedTaskOptions 顶层字段传入；
+          // taskWorkspaceDir 通过 RunDelegatedTaskOptions 顶层字段传入；
           // runDir 为 run_shell / run_with_python 未传 run_dir 时的默认目录。
           const execResult = await runDelegatedTask({
             assistantConfig: options.assistantConfig,
@@ -1365,7 +1365,7 @@ export async function runMainAgent(
             parsedInput: toolCall.input,
             conversationId,
             taskId,
-            finalOutputDir,
+            taskWorkspaceDir,
             signal: taskStopController.signal,
             currentUploadedFiles: uploadedFiles.map((file) => ({
               name: file.name,

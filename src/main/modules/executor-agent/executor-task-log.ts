@@ -41,10 +41,10 @@ function parseExcerpt(raw: string, line: number): LogExcerpt | null {
 }
 
 /** 按落盘顺序恢复本任务的日志。逐行读取，只保留有限候选，不将整份 JSONL 送入模型。 */
-export async function readTaskLogBlock(finalOutputDir?: string): Promise<string> {
+export async function readTaskLogBlock(taskWorkspaceDir?: string): Promise<string> {
   const heading = '# 当前任务日志（** 记录当前任务关键过程日志，其内容【绝对准确】无需核对 **）';
-  if (!finalOutputDir) return `${heading}\n未配置日志目录。`;
-  const logPath = path.resolve(finalOutputDir, TASK_LOG_FILENAME);
+  if (!taskWorkspaceDir) return `${heading}\n未配置日志目录。`;
+  const logPath = path.resolve(taskWorkspaceDir, TASK_LOG_FILENAME);
   const recent: LogExcerpt[] = [];
   const earlier: LogExcerpt[] = [];
   let valid = 0;

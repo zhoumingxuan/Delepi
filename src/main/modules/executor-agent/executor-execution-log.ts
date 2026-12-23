@@ -93,15 +93,15 @@ export function setExecutionLogStructuredOutput(
  */
 async function writeExecutorExecutionLog(
   log: ExecutorExecutionLog,
-  finalOutputDir: string | undefined,
+  taskWorkspaceDir: string | undefined,
 ): Promise<string | undefined> {
-  if (!finalOutputDir) {
+  if (!taskWorkspaceDir) {
     return undefined;
   }
 
   try {
-    await mkdir(finalOutputDir, { recursive: true });
-    const logPath = path.join(finalOutputDir, EXECUTOR_MESSAGES_LOG_FILENAME);
+    await mkdir(taskWorkspaceDir, { recursive: true });
+    const logPath = path.join(taskWorkspaceDir, EXECUTOR_MESSAGES_LOG_FILENAME);
     await writeFile(logPath, JSON.stringify(log, null, 2), 'utf8');
     return path.resolve(logPath);
   } catch {
@@ -117,11 +117,11 @@ async function writeExecutorExecutionLog(
  */
 export async function saveExecutionLogOnError(options: {
   log: ExecutorExecutionLog;
-  finalOutputDir?: string;
+  taskWorkspaceDir?: string;
   errorMessage: string;
 }): Promise<string | undefined> {
   options.log.errors.push(options.errorMessage);
-  return writeExecutorExecutionLog(options.log, options.finalOutputDir);
+  return writeExecutorExecutionLog(options.log, options.taskWorkspaceDir);
 }
 
 function addExecutionLogPathToData(
@@ -141,12 +141,12 @@ function addExecutionLogPathToData(
 export async function attachExecutionLogPathToResult(options: {
   result: ToolResult;
   log: ExecutorExecutionLog;
-  finalOutputDir?: string;
+  taskWorkspaceDir?: string;
 }): Promise<ToolResult> {
   options.log.finalResult = options.result;
   const executionLogPath = await writeExecutorExecutionLog(
     options.log,
-    options.finalOutputDir,
+    options.taskWorkspaceDir,
   );
 
   return {

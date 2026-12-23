@@ -14,7 +14,7 @@ import {
   AUTHORITATIVE_REPORT_CONTENT_FIELD_NAME,
 } from '../../constants';
 
-/** 最终输出目录内权威简报成品文件名（固定；authoritative_brief_read 追加写入） */
+/** 任务工作目录内权威简报成品文件名（固定；authoritative_brief_read 追加写入） */
 const AUTHORITATIVE_BRIEF_REPORT_MD_FILENAME = 'report.md';
 
 // ============================================================
@@ -151,19 +151,19 @@ function parseFinalOutputJson(raw: string): {
 }
 
 function readFinalOutputFile(
-  finalOutputDir: string,
+  taskWorkspaceDir: string,
   filename: string,
 ): Promise<string> {
-  return readFile(path.join(finalOutputDir, filename), 'utf8');
+  return readFile(path.join(taskWorkspaceDir, filename), 'utf8');
 }
 
 async function readFinalOutputFileIfPresent(
-  finalOutputDir: string | undefined,
+  taskWorkspaceDir: string | undefined,
   filename: string,
 ): Promise<string | null> {
-  if (!finalOutputDir || !filename) return null;
+  if (!taskWorkspaceDir || !filename) return null;
   try {
-    return await readFinalOutputFile(finalOutputDir, filename);
+    return await readFinalOutputFile(taskWorkspaceDir, filename);
   } catch {
     return null;
   }
@@ -207,7 +207,7 @@ function normalizeFinalOutputPayload(
 /** 仅用于简报协议。交付类型的显示名称不参与解析。 */
 export async function parseExecutorStructuredPayload(options: {
   raw: string;
-  finalOutputDir?: string;
+  taskWorkspaceDir?: string;
 }): Promise<ExecutorStructuredPayloadParseResult> {
   try {
     const parsedJson = parseFinalOutputJson(options.raw);
@@ -222,9 +222,9 @@ export async function parseExecutorStructuredPayload(options: {
     }
 
     // 最终输出协议中的文件名类字段已删除：不再按字段读取摘要文件或交付物文件；
-    // 权威简报成品固定为最终输出目录内的 report.md（由 authoritative_brief_read 写入）。
+    // 权威简报成品固定为任务工作目录内的 report.md（由 authoritative_brief_read 写入）。
     const reportContent = await readFinalOutputFileIfPresent(
-      options.finalOutputDir,
+      options.taskWorkspaceDir,
       AUTHORITATIVE_BRIEF_REPORT_MD_FILENAME,
     ) ?? '';
 

@@ -27,7 +27,7 @@ function formatParamCurrentValue(value: unknown): string {
 
 /**
  * write_task_log：写入任务日志。
- * - 每次调用向最终输出目录下的 task_log.jsonl 追加恰好一行 JSON 记录（纯追加，永不覆盖）；
+ * - 每次调用向任务工作目录下的 task_log.jsonl 追加恰好一行 JSON 记录（纯追加，永不覆盖）；
  * - 入参恰好四个：progress（任务进度 0~100）、log_type（日志类型：错误/警告/信息）、
  *   content（日志内容）、severity（关键程度：最小 3 最大 10）；
  * - 每行记录字段（键序固定）：time / progress / log_type / content / severity；
@@ -42,7 +42,7 @@ export async function writeTaskLog(
   const logType = normalizeString(record['log_type']);
   const content = typeof record['content'] === 'string' ? record['content'] : '';
   const rawSeverity = record['severity'];
-  const finalOutputDir = normalizeString(context?.finalOutputDir);
+  const taskWorkspaceDir = normalizeString(context?.taskWorkspaceDir);
 
   if (typeof rawProgress !== 'number' || !Number.isFinite(rawProgress) || rawProgress < 0 || rawProgress > 100) {
     return buildToolResult({
@@ -76,15 +76,15 @@ export async function writeTaskLog(
     });
   }
 
-  if (!finalOutputDir) {
+  if (!taskWorkspaceDir) {
     return buildToolResult({
       success: false,
       code: 'WRITE_TASK_LOG_FINAL_OUTPUT_DIR_MISSING',
-      message: '当前工具上下文缺少 finalOutputDir，无法定位最终输出目录',
+      message: '当前工具上下文缺少 taskWorkspaceDir，无法定位任务工作目录',
     });
   }
 
-  const logPath = path.resolve(finalOutputDir, TASK_LOG_FILENAME);
+  const logPath = path.resolve(taskWorkspaceDir, TASK_LOG_FILENAME);
   const row = {
     time: formatCurrentDateTime(),
     progress: rawProgress,
@@ -92,7 +92,7 @@ export async function writeTaskLog(
     content,
     severity: rawSeverity,
   };
-  await mkdir(finalOutputDir, { recursive: true });
+  await mkdir(taskWorkspaceDir, { recursive: true });
   await appendFile(logPath, `${JSON.stringify(row)}\n`, 'utf8');
 
   return buildToolResult({
@@ -122,17 +122,17 @@ type AuthoritativeBriefChapter = {
 /** task_temp 目录名前缀：task_temp_{时间戳到秒} */
 const AUTHORITATIVE_BRIEF_TASK_TEMP_PREFIX = 'task_temp_';
 
-/** 最终输出目录下的核验产物文件名 */
+/** 任务工作目录下的核验产物文件名 */
 const AUTHORITATIVE_BRIEF_REPORT_MD_FILENAME = 'report.md';
 const AUTHORITATIVE_BRIEF_REPORT_ID_FILENAME = 'report.id';
 
-/** 同一任务会话（同一最终输出目录）内 task_temp 目录复用登记：finalOutputDir → task_temp 目录绝对路径 */
-const authoritativeBriefTaskTempDirByFinalOutputDir = new Map<string, string>();
+/** 按任务工作目录复用权威简报的临时目录。 */
+const briefTempDirByTaskWorkspace = new Map<string, string>();
 
 /** 生成 task_temp 目录路径：task_temp_{时间戳到秒}（秒级 Unix 时间戳） */
-function buildAuthoritativeBriefTaskTempDirPath(finalOutputDir: string): string {
+function buildAuthoritativeBriefTaskTempDirPath(taskWorkspaceDir: string): string {
   return path.join(
-    finalOutputDir,
+    taskWorkspaceDir,
     `${AUTHORITATIVE_BRIEF_TASK_TEMP_PREFIX}${Math.floor(Date.now() / 1000)}`,
   );
 }
@@ -147,25 +147,25 @@ async function pathExists(targetPath: string): Promise<boolean> {
   }
 }
 
-/** 取得（必要时创建）当前任务会话的 task_temp 目录：同一 finalOutputDir 内首次调用创建、后续调用复用 */
-async function ensureAuthoritativeBriefTaskTempDir(finalOutputDir: string): Promise<string> {
-  const recorded = authoritativeBriefTaskTempDirByFinalOutputDir.get(finalOutputDir);
+/** 取得（必要时创建）当前任务会话的 task_temp 目录：同一 taskWorkspaceDir 内首次调用创建、后续调用复用 */
+async function ensureAuthoritativeBriefTaskTempDir(taskWorkspaceDir: string): Promise<string> {
+  const recorded = briefTempDirByTaskWorkspace.get(taskWorkspaceDir);
   if (recorded) {
     return recorded;
   }
-  const taskTempDir = buildAuthoritativeBriefTaskTempDirPath(finalOutputDir);
+  const taskTempDir = buildAuthoritativeBriefTaskTempDirPath(taskWorkspaceDir);
   await mkdir(taskTempDir, { recursive: true });
-  authoritativeBriefTaskTempDirByFinalOutputDir.set(finalOutputDir, taskTempDir);
+  briefTempDirByTaskWorkspace.set(taskWorkspaceDir, taskTempDir);
   return taskTempDir;
 }
 
-/** 解析当前任务会话的 task_temp 目录：优先取复用登记值；无登记时回扫最终输出目录内 task_temp_* 目录（取字典序最大者） */
-async function resolveAuthoritativeBriefTaskTempDir(finalOutputDir: string): Promise<string | null> {
-  const recorded = authoritativeBriefTaskTempDirByFinalOutputDir.get(finalOutputDir);
+/** 解析当前任务会话的 task_temp 目录：优先取复用登记值；无登记时回扫任务工作目录内 task_temp_* 目录（取字典序最大者） */
+async function resolveAuthoritativeBriefTaskTempDir(taskWorkspaceDir: string): Promise<string | null> {
+  const recorded = briefTempDirByTaskWorkspace.get(taskWorkspaceDir);
   if (recorded && (await pathExists(recorded))) {
     return recorded;
   }
-  const entries = await readdir(finalOutputDir, { withFileTypes: true }).catch(() => []);
+  const entries = await readdir(taskWorkspaceDir, { withFileTypes: true }).catch(() => []);
   const taskTempDirNames = entries
     .filter((entry) => entry.isDirectory() && entry.name.startsWith(AUTHORITATIVE_BRIEF_TASK_TEMP_PREFIX))
     .map((entry) => entry.name)
@@ -173,7 +173,7 @@ async function resolveAuthoritativeBriefTaskTempDir(finalOutputDir: string): Pro
   if (taskTempDirNames.length === 0) {
     return null;
   }
-  return path.join(finalOutputDir, taskTempDirNames[taskTempDirNames.length - 1]);
+  return path.join(taskWorkspaceDir, taskTempDirNames[taskTempDirNames.length - 1]);
 }
 
 /** 列出 task_temp 目录下的章节 JSON 文件名（按文件名升序＝毫秒时间戳升序） */
@@ -222,7 +222,7 @@ async function nextAuthoritativeBriefChapterFileName(taskTempDir: string): Promi
 
 /**
  * authoritative_brief_write：按章节写入权威简报数据。
- * - 调用时在最终输出目录下建立 task_temp_{时间戳到秒} 目录（同一任务会话内复用同一目录）；
+ * - 调用时在任务工作目录下建立 task_temp_{时间戳到秒} 目录（同一任务会话内复用同一目录）；
  * - 每个章节一个 JSON 文件，文件名使用毫秒级时间戳（不得以章节名作文件名）；
  * - 章节名不同则新建 JSON 文件；章节名相同则向既有 JSON 文件的 content_list 追加该章节内容。
  */
@@ -233,7 +233,7 @@ export async function authoritativeBriefWrite(
   const record = isRecord(input) ? input : {};
   const chapterTitle = normalizeString(record['chapter_title']);
   const chapterContent = typeof record['chapter_content'] === 'string' ? record['chapter_content'] : '';
-  const finalOutputDir = normalizeString(context?.finalOutputDir);
+  const taskWorkspaceDir = normalizeString(context?.taskWorkspaceDir);
 
   if (!chapterTitle) {
     return buildToolResult({
@@ -251,16 +251,16 @@ export async function authoritativeBriefWrite(
     });
   }
 
-  if (!finalOutputDir) {
+  if (!taskWorkspaceDir) {
     return buildToolResult({
       success: false,
       code: 'AUTHORITATIVE_BRIEF_FINAL_OUTPUT_DIR_MISSING',
-      message: '当前工具上下文缺少 finalOutputDir，无法定位最终输出目录',
+      message: '当前工具上下文缺少 taskWorkspaceDir，无法定位任务工作目录',
     });
   }
 
   // 首次读取后 report.md 是唯一成品，再开临时章节会让后续读取静默漏掉新增内容。
-  const reportMdPath = path.resolve(finalOutputDir, AUTHORITATIVE_BRIEF_REPORT_MD_FILENAME);
+  const reportMdPath = path.resolve(taskWorkspaceDir, AUTHORITATIVE_BRIEF_REPORT_MD_FILENAME);
   if (await pathExists(reportMdPath)) {
     return buildToolResult({
       success: false,
@@ -269,7 +269,7 @@ export async function authoritativeBriefWrite(
       data: { report_md_path: reportMdPath },
     });
   }
-  const taskTempDir = await ensureAuthoritativeBriefTaskTempDir(finalOutputDir);
+  const taskTempDir = await ensureAuthoritativeBriefTaskTempDir(taskWorkspaceDir);
   const chapterFileNames = await listAuthoritativeBriefChapterFileNames(taskTempDir);
 
   for (const fileName of chapterFileNames) {
@@ -324,18 +324,18 @@ export async function authoritativeBriefRead(
   _input: unknown,
   context: ToolRuntimeContext,
 ): Promise<ToolResult> {
-  const finalOutputDir = normalizeString(context?.finalOutputDir);
+  const taskWorkspaceDir = normalizeString(context?.taskWorkspaceDir);
 
-  if (!finalOutputDir) {
+  if (!taskWorkspaceDir) {
     return buildToolResult({
       success: false,
       code: 'AUTHORITATIVE_BRIEF_READ_FINAL_OUTPUT_DIR_MISSING',
-      message: '当前工具上下文缺少 finalOutputDir，无法定位最终输出目录',
+      message: '当前工具上下文缺少 taskWorkspaceDir，无法定位任务工作目录',
     });
   }
 
-  const reportMdPath = path.resolve(finalOutputDir, AUTHORITATIVE_BRIEF_REPORT_MD_FILENAME);
-  const reportIdPath = path.resolve(finalOutputDir, AUTHORITATIVE_BRIEF_REPORT_ID_FILENAME);
+  const reportMdPath = path.resolve(taskWorkspaceDir, AUTHORITATIVE_BRIEF_REPORT_MD_FILENAME);
+  const reportIdPath = path.resolve(taskWorkspaceDir, AUTHORITATIVE_BRIEF_REPORT_ID_FILENAME);
 
   function readResult(markdownContent: string, reportId: string): ToolResult {
     return buildToolResult({
@@ -354,12 +354,12 @@ export async function authoritativeBriefRead(
     return readResult(await readFile(reportMdPath, 'utf8'), await readFile(reportIdPath, 'utf8'));
   }
 
-  const taskTempDir = await resolveAuthoritativeBriefTaskTempDir(finalOutputDir);
+  const taskTempDir = await resolveAuthoritativeBriefTaskTempDir(taskWorkspaceDir);
   if (!taskTempDir) {
     return buildToolResult({
       success: false,
       code: 'AUTHORITATIVE_BRIEF_READ_TASK_TEMP_DIR_NOT_FOUND',
-      message: `未在最终输出目录找到 task_temp 目录，无法核验：${finalOutputDir}`,
+      message: `未在任务工作目录找到 task_temp 目录，无法核验：${taskWorkspaceDir}`,
     });
   }
 
@@ -382,7 +382,7 @@ export async function authoritativeBriefRead(
   await writeFile(reportIdPath, reportId, 'utf8');
 
   await rm(taskTempDir, { recursive: true, force: true });
-  authoritativeBriefTaskTempDirByFinalOutputDir.delete(finalOutputDir);
+  briefTempDirByTaskWorkspace.delete(taskWorkspaceDir);
 
   return readResult(markdownContent, reportId);
 }

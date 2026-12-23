@@ -19,8 +19,8 @@ export interface ToolRuntimeContext {
   sshShell?: import('./run-shell-with-ssh').RunShellWithSsh;
   /** 对话 ID */
   conversationId?: string;
-  /** 最终输出目录（委派任务工作目录；权威简报写入/读取工具据此定位 task_temp_* 目录与 report.md / report.id） */
-  finalOutputDir?: string;
+  /** 委派任务工作目录，存放任务日志和权威简报等文件。 */
+  taskWorkspaceDir?: string;
   /** 工具默认运行目录；run_dir 未传时使用 */
   runDir?: string;
   /** 任务级进程台账（可选）；由 runDelegatedTask 注入，工具侧经 context?.jobList 读取 */

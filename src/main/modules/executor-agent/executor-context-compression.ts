@@ -69,7 +69,7 @@ export interface ExecutorContextCompressionRunnerOptions {
   originalSystemMessage: OpenAI.Chat.ChatCompletionMessageParam;
   originalUserContent: string;
   /** 当前委派任务的独立目录，与 write_task_log 相同。 */
-  finalOutputDir?: string;
+  taskWorkspaceDir?: string;
   /** 通知出口（executor-agent 注入：recordSession?.appendContextCompressionNotice） */
   onNotice: (payload: ExecutorCompressionNoticePayload) => void;
 }
@@ -91,7 +91,7 @@ export function createExecutorContextCompressionRunner(
       if (!count && !logChanged) return;
       // 服务端续接无法替换已发送的前缀，新日志仍随正常工具结果送达。
       if (signal?.aborted || resolveAdapterHistoryResidency(adapter) === 'server') return;
-      const log = await readTaskLogBlock(options.finalOutputDir);
+      const log = await readTaskLogBlock(options.taskWorkspaceDir);
       if (signal?.aborted) return;
       const user = buildTaskMessage(originalUserContent, background, log);
       if (!facts || !count) {
