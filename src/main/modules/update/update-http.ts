@@ -13,8 +13,6 @@ import https from 'node:https';
 import type { ClientRequest, IncomingHttpHeaders, IncomingMessage, RequestOptions } from 'node:http';
 import { createHash, verify } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { rm } from 'node:fs/promises';
-import { restoreInstaller, type NativeDelta } from './native-delta';
 import { UPDATE_ACCESS_KEY_HEADER } from '@shared/update-constants';
 import { UPDATE_ERROR_CODES } from '@shared/update-error-codes';
 import type { UpdatePackageInfo, UpdatePlatform } from '@shared/types/update';
@@ -49,7 +47,6 @@ export interface UpdateCheckPayload {
   updateNotes: string;
   hasPackage: boolean;
   package: UpdatePackageInfo | null;
-  delta?: NativeDelta;
 }
 
 interface TextResponse {
@@ -230,7 +227,11 @@ export function parseUpdateCheckPayload(raw: string): UpdateCheckPayload {
       || !/^[0-9a-fA-F]{64}$/.test(sha256)) {
       throw new UpdateRequestError(UPDATE_ERROR_CODES.BAD_RESPONSE, '更新清单 package 字段非法');
     }
-    packageInfo = { fileName, size, sha256: sha256.toLowerCase() };
+    // 更新包型（full / slim）由服务端随更新包一起下发；完整安装包不带该字段。
+    const packageType = rawPackage.packageType === 'full' || rawPackage.packageType === 'slim'
+      ? rawPackage.packageType
+      : undefined;
+    packageInfo = { fileName, size, sha256: sha256.toLowerCase(), ...(packageType && { packageType }) };
   }
   if (record.hasPackage && !packageInfo) {
     throw new UpdateRequestError(UPDATE_ERROR_CODES.BAD_RESPONSE, 'hasPackage=true 但 package 为空');
@@ -272,12 +273,6 @@ export async function requestUpdateCheck(params: {
     if (!name.endsWith(ext) || (arch && (arch === 'arm64' || arch === 'aarch64') !== (process.arch === 'arm64'))) {
       throw new UpdateRequestError(UPDATE_ERROR_CODES.BAD_RESPONSE, '安装包与本机系统或架构不匹配');
     }
-    const { delta } = JSON.parse(response.body);
-    if (delta && Number.isSafeInteger(delta.size) && delta.size > 4 && delta.size < pkg.size
-        && typeof delta.sha256 === 'string' && /^[a-f0-9]{64}$/.test(delta.sha256)
-        && typeof delta.baseSha256 === 'string' && /^[a-f0-9]{64}$/.test(delta.baseSha256)) {
-      result.delta = { size: delta.size, sha256: delta.sha256, baseSha256: delta.baseSha256 };
-    }
   }
   if (pkg && params.platform === 'win10') {
     const signature = JSON.parse(response.body).package.signature;
@@ -302,7 +297,6 @@ export interface DownloadPackageParams {
   partPath: string;
   expectedSize: number;
   artifactId?: string;
-  delta?: NativeDelta & { basePath: string };
   signal: AbortSignal;
   onProgress: (receivedBytes: number, totalBytes: number) => void;
 }
@@ -316,30 +310,6 @@ export interface DownloadPackageParams {
 export async function downloadUpdatePackage(
   params: DownloadPackageParams,
 ): Promise<{ receivedBytes: number; sha256: string }> {
-  if (params.delta) {
-    const { delta, ...full } = params;
-    const patch = params.partPath + '.delta.part';
-    try {
-      const result = await downloadUpdatePackage({
-        ...full, partPath: patch, expectedSize: delta.size, artifactId: delta.sha256,
-      });
-      if (result.receivedBytes !== delta.size || result.sha256 !== delta.sha256) {
-        throw new UpdateRequestError(UPDATE_ERROR_CODES.HASH_MISMATCH, '差分文件校验失败');
-      }
-      try {
-        // 同一进程重试时，先清理上次全量下载或差分还原中断留下的目标临时文件。
-        await rm(params.partPath, { force: true });
-        return await restoreInstaller(delta.basePath, patch, params.partPath, params.expectedSize, params.signal);
-      } catch (error) {
-        if (params.signal.aborted) throw new UpdateRequestError(UPDATE_ERROR_CODES.CANCELLED, '已取消下载');
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code && code !== 'ENOENT') throw error;
-        throw new UpdateRequestError(UPDATE_ERROR_CODES.HASH_MISMATCH, '无法还原安装包');
-      }
-    } finally {
-      await rm(patch, { force: true });
-    }
-  }
   const url = buildEndpoint(params.baseUrl, '/download');
   url.searchParams.set('platform', params.platform);
   if (params.platform !== 'win10') url.searchParams.set('arch', process.arch);

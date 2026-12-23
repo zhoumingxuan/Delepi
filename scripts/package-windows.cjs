@@ -1,5 +1,9 @@
 'use strict';
-// 同一个签名后的 win-unpacked 生成离线安装包和独立升级包。
+// 同一个签名后的 win-unpacked 生成离线安装包和更新包。
+// 更新包只有两种形态，由打更新包时传入的 --update-type 决定：
+//   full —— 含内置依赖（resources/python、resources/git）与全部应用文件；
+//   slim —— 不含内置依赖，其余应用文件全部更新。
+// 两种形态都是当前版本的完整文件集合，不依赖上一版本基线，也不是差集。
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -12,7 +16,9 @@ const join = path.join;
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
 const write = (file, obj) => fs.writeFileSync(file, JSON.stringify(obj));
 const hash = data => crypto.createHash('sha256').update(data).digest('hex');
-const { digest, describe, fullInputs, fingerprint, readCache, matches, replaceArtifacts, validUpdate } = require('./package-files.cjs');
+const { digest, describe, fullInputs, fingerprint, readCache, replaceArtifacts, validUpdate } = require('./package-files.cjs');
+const DEPENDENCIES = ['python', 'git'];
+const UPDATE_TYPES = ['full', 'slim'];
 function inventory(dir, exclude = new Set()) {
   const entries = {};
   function visit(base) {
@@ -26,17 +32,6 @@ function inventory(dir, exclude = new Set()) {
   }
   visit('');
   return entries;
-}
-function diffFiles(sources, files) {
-  const payload = new Set();
-  const plans = sources.map(source => {
-    const changed = Object.keys(files).filter(name=>files[name] !== source.files[name]);
-    changed.forEach(name=>payload.add(name));
-    const removed = Object.keys(source.files).filter(name=>!Object.hasOwn(files,name));
-    const deleteHashes=Object.fromEntries(removed.map(name=>[name,source.files[name]]));
-    return { id:source.id, version:source.version, changed, removed, deleteHashes };
-  });
-  return { plans, payload: [...payload] };
 }
 function run(file, args, options={}) {
   execFileSync(file,args,{ cwd:root,windowsHide:true,stdio:'inherit',...options });
@@ -63,84 +58,39 @@ function removeScratch(dir) {
      fs.realpathSync(dir)!==dir) throw Error('非法暂存目录');
   fs.rmSync(dir,{recursive:true});
 }
-function zip(dir, output, entries, work) {
-  const list = join(work,'files.txt');
-  fs.writeFileSync(list,entries.join('\r\n')+'\r\n');
-  const exe = join(root,'node_modules/electron-winstaller/vendor/7z-x64.exe');
-  run(exe,['a','-tzip','-mx=5','-mmt=2','-scsUTF-8',output,'@'+list],{cwd:dir});
-  run(exe,['t',output]);
-}
-function prepareComponent(name, work, unpacked, files = inventory(join(unpacked,'resources',name))) {
-  const source = join(unpacked,'resources',name);
-  // A preset rebuilt from identical inputs can have a different creation date.
-  const stable = { ...files };
-  for (const key of Object.keys(stable).filter(k=>k.endsWith('/.beez-preset'))) {
-    const marker=read(join(source,key));
-    delete marker.buildDate;
-    stable[key]=hash(JSON.stringify(marker));
+function splitDependencies(files) {
+  const app = {};
+  const dependencies = Object.fromEntries(DEPENDENCIES.map(name => [name, {}]));
+  for (const [file, sha] of Object.entries(files)) {
+    const match = /^resources\/(python|git)\/(.+)$/.exec(file);
+    if (match) dependencies[match[1]][match[2]] = sha;
+    else app[file] = sha;
   }
-  const id = hash(JSON.stringify(stable));
-  const folder = join(archive,'components',name,id);
-  const meta = join(folder,'package.json');
-  const fileName = name+'-'+id+'.zip';
-  const cached = readCache(meta);
-  if (cached?.id === id && cached.fileName === fileName && matches(join(folder,fileName),cached)) {
-    return cached;
-  }
-  fs.mkdirSync(folder,{recursive:true});
-  const tmp = join(work,fileName);
-  zip(source,tmp,Object.keys(files),work);
-  fs.renameSync(tmp,join(folder,fileName));
-  const info = { id, ...describe(folder,fileName), files };
-  write(meta,info);
-  return info;
+  return { app, dependencies };
 }
-function previousBuilds(parent, build) {
-  return fs.readdirSync(parent).filter(n=>/^\d+\.\d+\.\d+$/.test(n) &&
-    version.localeCompare(n,'en',{numeric:true})>0 && fs.existsSync(join(parent,n,'release.json')))
-    .sort((a,b)=>b.localeCompare(a,'en',{numeric:true})).map(n=>read(join(parent,n,'managed-files.json')))
-    .filter(b=>b.electron===build.electron && b.layout===build.layout && b.channel===build.channel &&
-      b.publicKey===build.publicKey).slice(0,3);
+function dependencyFiles(dependencies) {
+  const files = {};
+  for (const [name, entries] of Object.entries(dependencies))
+    for (const [file, sha] of Object.entries(entries)) files['resources/' + name + '/' + file] = sha;
+  return files;
 }
-async function publishLocal(channel, unpacked, setupFile, refreshComponents, lock, inventoryFiles) {
+async function publishLocal(channel, unpacked, setupFile, packageType, lock, inventoryFiles) {
   const parent = join(archive,channel,'win10-x64');
   const output = join(parent,version);
   const receipt = read(join(unpacked,'resources/delepi-build.json'));
   if(receipt.channel!==channel || version!==receipt.version || receipt.id!==lock.id) throw Error('构建来源或版本不一致');
   fs.mkdirSync(parent,{recursive:true});
-  const files = {};
-  const resources = { python: {}, git: {} };
-  for (const [file, sha] of Object.entries(inventoryFiles)) {
-    const component = /^resources\/(python|git)\/(.+)$/.exec(file);
-    if (component) resources[component[1]][component[2]] = sha;
-    else files[file] = sha;
-  }
-  const builds = previousBuilds(parent,receipt);
-  // 旧版没有构建号。迁移补丁携带全部应用文件，安装前核对产品、版本和原渠道。
-  if(version==='1.0.2') builds.push({id:'legacy',version:'1.0.1',files:{}});
-  // 没有上一版本归档就产不出差分补丁包：缺失时显式失败，不再静默写出 update:null 的全量包。
-  if(!builds.length) throw Error('缺少上一版本归档基线 artifacts/'+channel+'/win10-x64/<旧版本>/managed-files.json，无法生成 Delepi-Update-'+version+'.exe；请先运行 node scripts/restore-win10-baseline.cjs '+channel+' <上一版本安装包>');
-  const {plans,payload} = diffFiles(builds,files);
+  const { app: files, dependencies } = splitDependencies(inventoryFiles);
+  // 两种包型都是整包文件集合：都带全部应用文件；full 另带内置依赖，slim 不含任何依赖项文件。
+  const payload = packageType === 'full' ? { ...files, ...dependencyFiles(dependencies) } : files;
   const installerScript = join(__dirname, 'windows/update.nsi');
-  if (plans.length && payload.length && !fs.existsSync(installerScript)) {
-    throw Error('Windows 补丁需要 scripts/windows/update.nsi。请在有该脚本的 Windows 构建机上生成补丁。');
-  }
+  if (!fs.existsSync(installerScript)) throw Error('生成 Windows 更新包需要 scripts/windows/update.nsi。');
   const work = fs.mkdtempSync(join(archive,'.zip-'));
   try {
-    const components = {};
-    const plan = { ...receipt, files, plans, components:{} };
-    const existing = builds.find(b=>b.components);
-    for (const name of ['python','git']) {
-      const component = prepareComponent(name,work,unpacked,resources[name]);
-      const {files:managed,...info} = component;
-      const old = existing?.components[name];
-      const refresh = refreshComponents.includes(name) || (!!old && old.id !== info.id);
-      components[name]=info;
-      plan.components[name]={...component,refresh};
-    }
-    const inputs = hash(JSON.stringify([lock.setup, lock.files, plans, components, Object.values(plan.components).map(c => c.refresh),
+    const plan = { schemaVersion: 3, ...receipt, packageType, dependencies: DEPENDENCIES, files: payload };
+    const inputs = hash(JSON.stringify([lock.setup, lock.files, packageType,
       fingerprint(root, ['scripts/windows/update.nsi','scripts/windows/worker.cjs','scripts/package-windows.cjs',
-        'resources/icon.ico','cert/DelepiDev.pfx','node_modules/fflate/package.json','node_modules/esbuild/package.json'])]));
+        'resources/icon.ico','cert/DelepiDev.pfx','node_modules/esbuild/package.json'])]));
     const managed = join(output, 'managed-files.json');
     if (validUpdate(output, lock.update, inputs) && fs.existsSync(managed) && digest(managed) === lock.update.managed) {
       console.log('升级归档校验通过，复用',output);
@@ -151,34 +101,28 @@ async function publishLocal(channel, unpacked, setupFile, refreshComponents, loc
     const setupName = 'Delepi-Setup-'+version+'.exe';
     fs.linkSync(setupFile,join(staging,setupName));
     const setup = { fileName: setupName, size: fs.statSync(setupFile).size, sha256: lock.setup };
-    write(join(staging,'managed-files.json'),{...receipt,files,components});
-    let update = null;
-    if (plans.length && payload.length) {
-      const fileName='Delepi-Update-'+version+'.exe';
-      const exe=join(staging,fileName);
-      const payloadDir=join(work,'payload');
-      for (const relative of payload) {
-        const dest=join(payloadDir,'new',relative);
-        fs.mkdirSync(path.dirname(dest),{recursive:true});
-        fs.linkSync(join(unpacked,relative),dest);
-      }
-      write(join(payloadDir,'plan.json'),plan);
-      require('esbuild').buildSync({ entryPoints:[join(__dirname,'windows/worker.cjs')],
-        bundle:true,platform:'node',target:'node22',format:'cjs',outfile:join(payloadDir,'worker.cjs') });
-      const nsis=await require('app-builder-lib/out/toolsets/windows').getMakeNsisPath();
-      run(nsis.path,['/INPUTCHARSET','UTF8','/DOUTPUT='+exe,'/DPAYLOAD='+payloadDir,
-        '/DICON='+join(root,'resources/icon.ico'),'/DVERSION='+version,installerScript],
-        {env:{...process.env,...nsis.env}});
-      const sign = join(root,'node_modules/@electron/windows-sign/vendor/signtool.exe');
-      const stamp = process.env.ELECTRON_BUILDER_OFFLINE==='true' ? [] : ['/tr','http://timestamp.digicert.com','/td','sha256'];
-      run(sign,['sign','/f','cert/DelepiDev.pfx','/fd','sha256',...stamp,exe]);
-      update = describe(staging,fileName);
-      update.sources = plans.filter(p=>p.id!=='legacy').map(p=>p.id);
-      update.legacy = plans.some(p=>p.id==='legacy');
-      if(update.size>=setup.size) throw Error('升级包不能节省下载量，请检查差异');
+    write(join(staging,'managed-files.json'),{...receipt, packageType, files, dependencyFiles: dependencies});
+    const fileName='Delepi-Update-'+version+'.exe';
+    const exe=join(staging,fileName);
+    const payloadDir=join(work,'payload');
+    for (const relative of Object.keys(payload)) {
+      const dest=join(payloadDir,'new',relative);
+      fs.mkdirSync(path.dirname(dest),{recursive:true});
+      fs.linkSync(join(unpacked,relative),dest);
     }
-    const release = {schemaVersion:2, channel, platform:'win10', version, id:receipt.id, setup,update,components};
-    for (const item of [setup,update].filter(Boolean)) {
+    write(join(payloadDir,'plan.json'),plan);
+    require('esbuild').buildSync({ entryPoints:[join(__dirname,'windows/worker.cjs')],
+      bundle:true,platform:'node',target:'node22',format:'cjs',outfile:join(payloadDir,'worker.cjs') });
+    const nsis=await require('app-builder-lib/out/toolsets/windows').getMakeNsisPath();
+    run(nsis.path,['/INPUTCHARSET','UTF8','/DOUTPUT='+exe,'/DPAYLOAD='+payloadDir,
+      '/DICON='+join(root,'resources/icon.ico'),'/DVERSION='+version,installerScript],
+      {env:{...process.env,...nsis.env}});
+    const sign = join(root,'node_modules/@electron/windows-sign/vendor/signtool.exe');
+    const stamp = process.env.ELECTRON_BUILDER_OFFLINE==='true' ? [] : ['/tr','http://timestamp.digicert.com','/td','sha256'];
+    run(sign,['sign','/f','cert/DelepiDev.pfx','/fd','sha256',...stamp,exe]);
+    const update = { type: packageType, ...describe(staging,fileName) };
+    const release = {schemaVersion:3, channel, platform:'win10', version, id:receipt.id, setup, update, dependencies: DEPENDENCIES};
+    for (const item of [setup,update]) {
       const message = [channel,version,item.fileName,item.size,item.sha256].join('/');
       item.signature = signMetadata(message);
       if (!crypto.verify('sha256',Buffer.from(message),receipt.publicKey,Buffer.from(item.signature,'base64'))) {
@@ -187,10 +131,10 @@ async function publishLocal(channel, unpacked, setupFile, refreshComponents, loc
     }
     write(join(staging,'release.json'),release);
     lock.update = { inputs, manifest: digest(join(staging,'release.json')), managed: digest(join(staging,'managed-files.json')) };
-    const stamp = join(work,'build.json');
-    write(stamp,lock);
-    replaceArtifacts([[staging,output],[stamp,join(archive,'.build',channel,version+'.json')]]);
-    console.log('本地归档完成',output,'Setup',setup.size,'Update',update?.size);
+    const lockFile = join(work,'build.json');
+    write(lockFile,lock);
+    replaceArtifacts([[staging,output],[lockFile,join(archive,'.build',channel,version+'.json')]]);
+    console.log('本地归档完成',output,'Setup',setup.size,'Update('+packageType+')',update.size);
   } finally { removeScratch(work); }
 }
 function paths(channel) {
@@ -245,11 +189,12 @@ function makeFull(channel, build) {
   console.log('完整安装包已就绪',setup);
   return { lock, files };
 }
-function makeUpdate(channel, refreshComponents = [], full) {
+function makeUpdate(channel, updateType = 'slim', full) {
+  if (!UPDATE_TYPES.includes(updateType)) throw Error('更新包型应为 full 或 slim');
   const output = paths(channel);
   const lock = full?.lock ?? readCache(output.stamp);
   const files = full?.files ?? verifyFull(output,lock);
   if (!files) throw Error('完整安装包或签名文件树缺失、校验失败。请在 Windows 构建机运行 npm run release:win10-'+channel);
-  return publishLocal(channel,output.tree,output.setup,refreshComponents,lock,files);
+  return publishLocal(channel,output.tree,output.setup,updateType,lock,files);
 }
-module.exports={ makeFull, makeUpdate, diffFiles, inventory, prepareComponent, previousBuilds };
+module.exports={ makeFull, makeUpdate, inventory, splitDependencies, dependencyFiles };

@@ -15,7 +15,7 @@ function plan(args, host = process.platform, cpu = process.arch) {
   const values = rest.filter(arg => !arg.startsWith('--'));
   if (!target || !['local', 'full', 'update', 'all'].includes(mode) || values.length > 1 ||
       options.some(arg => !/^--(platform|arch)=[a-z0-9]+$/.test(arg) &&
-        !/^--refresh-components=(python|git|python,git|git,python)$/.test(arg)) ||
+        !/^--update-type=(full|slim)$/.test(arg)) ||
       new Set(options.map(arg => arg.split('=')[0])).size !== options.length) {
     throw Error('请检查打包命令、平台和架构参数');
   }
@@ -24,14 +24,14 @@ function plan(args, host = process.platform, cpu = process.arch) {
   const platform = option('platform') || (local && values[0]) || target;
   const arch = option('arch') || cpu;
   const channel = local ? 'local' : values[0] || 'internet';
-  const refresh = option('refresh-components');
-  if (refresh && (platform !== 'win10' || !['all', 'update'].includes(mode))) {
-    throw Error('组件更新只适用于 Windows 更新包');
+  const updateType = option('update-type');
+  if (updateType && (platform !== 'win10' || !['all', 'update'].includes(mode))) {
+    throw Error('更新包型只适用于 Windows 更新包');
   }
   if (!Object.hasOwn(architectures, platform) || !architectures[platform].includes(arch)) {
     throw Error('暂不支持该打包目标 ' + platform + '-' + arch);
   }
-  // 原生安装包依赖对应系统的构建和签名工具。DMG / AppImage 的差分只读已归档的字节。
+  // 原生安装包依赖对应系统的构建和签名工具；只有 update 模式可以直接复用已归档的安装包。
   if ((mode !== 'update' || platform === 'win10') && (platform !== target || cpu !== arch)) {
     throw Error('请在 ' + platform + '-' + arch + ' 构建机上执行此命令');
   }
@@ -39,8 +39,9 @@ function plan(args, host = process.platform, cpu = process.arch) {
     throw Error('渠道应为 intranet、internet 或 both');
   }
   const variant = local && platform === 'win10' && !values.length && !options.length ? '' : '-' + platform;
+  // 更新包只有两种形态：full（含内置依赖与全部文件）或 slim（不含内置依赖，其余文件全部更新）。
   return { mode, platform, arch, variant, channels: channel === 'both' ? ['intranet', 'internet'] : [channel],
-    ...(refresh && { refresh: refresh.split(',') }) };
+    updateType: updateType || 'slim' };
 }
 
 function buildLocal(target, channel) {
@@ -72,7 +73,7 @@ async function main(args) {
     ? require('./package-windows.cjs') : require('./package-native.cjs').createRelease(target);
   for (const channel of target.channels) {
     const full = target.mode === 'update' ? undefined : adapter.makeFull(channel, name => buildLocal(target, name));
-    if (target.mode !== 'full') await adapter.makeUpdate(channel, target.refresh, full);
+    if (target.mode !== 'full') await adapter.makeUpdate(channel, target.updateType, full);
   }
 }
 

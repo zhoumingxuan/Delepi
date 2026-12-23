@@ -1,11 +1,18 @@
 'use strict';
 // This script runs in the installed Electron's Node mode, outside the application tree.
+// 更新包只有两种形态（plan.json 的 packageType）：
+//   full —— 含内置依赖（resources/python、resources/git）与全部应用文件；
+//   slim —— 不含内置依赖，其余应用文件全部更新。
+// 两种形态都携带本版本完整的应用文件集合（不是差集），因此不需要上一版本基线。
+// 这里只做三件事：校验更新包与当前安装；按上一版文件台账清理不再随包提供的旧文件；
+// 用日志式提交替换文件，失败按日志回滚。
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const net = require('node:net');
-const { pipeline } = require('node:stream/promises');
-const { Unzip, UnzipInflate } = require('fflate');
+
+// 由更新程序维护的自有文件台账：记录本版本安装后 Delepi 拥有的文件（不含台账自身）。
+const LEDGER = 'resources/delepi-files.json';
 
 function check(ok, message) { if (!ok) throw Error(message); }
 function inside(root, file) {
@@ -38,84 +45,69 @@ async function containsOrigin(file, origin) {
   }
   return false;
 }
-function sourceFor(root, plan, installedVersion) {
-  const receipt=inside(root,'resources/delepi-build.json');
-  if (exists(receipt)) {
-    const build=read(receipt);
+function installedIdentity(root) {
+  const file=inside(root,'resources/delepi-build.json');
+  if(!exists(file)) return 'legacy';
+  const build=read(file);
+  return [build.channel,build.version,build.id].join('/');
+}
+function isDependency(file, dependencies) {
+  return file.startsWith('resources/') && dependencies.has(file.split('/')[1]);
+}
+function readLedger(root) {
+  const file=inside(root,LEDGER);
+  if(!exists(file)) return null;
+  try {
+    const ledger=read(file);
+    check(ledger.schemaVersion===1 && ledger.files && typeof ledger.files==='object','文件台账格式无效');
+    return ledger;
+  } catch(error) {
+    console.log('文件台账不可用，跳过旧文件清理：'+error.message);
+    return null;
+  }
+}
+function writeLedger(root, plan, previous) {
+  const dependencies=new Set(plan.dependencies);
+  const files={...plan.files};
+  if(plan.packageType==='slim' && previous) {
+    // 单纯包不触碰内置依赖：把上一版台账里的依赖条目原样沿用到新台账。
+    for(const [file,sha] of Object.entries(previous.files))
+      if(isDependency(file,dependencies) && !Object.hasOwn(files,file)) files[file]=sha;
+  }
+  const ledger={schemaVersion:1, version:plan.version, packageType:plan.packageType, dependencies:[...dependencies], files};
+  const file=inside(root,LEDGER);
+  mkdirFor(file);
+  fs.writeFileSync(file+'.tmp', JSON.stringify(ledger));
+  fs.renameSync(file+'.tmp', file);
+}
+async function prepare(root, work, plan, installedVersion) {
+  check(plan.schemaVersion===3 && (plan.packageType==='full' || plan.packageType==='slim'), '更新包格式不符，请使用完整安装包');
+  check(Array.isArray(plan.dependencies) && plan.dependencies.every(name=>/^[a-z][a-z0-9-]*$/.test(name)), '更新包依赖声明无效');
+  if(exists(inside(root,'resources/delepi-build.json'))) {
+    const build=read(inside(root,'resources/delepi-build.json'));
     check(build.channel===plan.channel && build.version===installedVersion, '安装渠道或版本不一致');
-    return plan.plans.find(s=>s.id===build.id && s.version===build.version);
-  }
-  return plan.plans.find(s=>s.id==='legacy' && s.version===installedVersion);
-}
-async function extract(file, folder, files) {
-  const zip=new Unzip();
-  const seen=new Set();
-  zip.register(UnzipInflate);
-  zip.onfile=entry=>{
-    const name=entry.name.replaceAll('\\','/');
-    check(Object.hasOwn(files,name) && !seen.has(name), '组件包含意外文件');
-    seen.add(name);
-    const dest=inside(folder,name);
-    mkdirFor(dest);
-    const fd=fs.openSync(dest,'wx');
-    entry.ondata=(err,bytes,last)=>{
-      try { if(err) throw err; fs.writeFileSync(fd,bytes); }
-      finally { if(last || err) fs.closeSync(fd); }
-    };
-    entry.start();
-  };
-  for await (const chunk of fs.createReadStream(file)) zip.push(chunk);
-  zip.push(new Uint8Array(),true);
-  for(const [name,sha] of Object.entries(files))
-    check(await matches(inside(folder,name),sha),'组件内容校验失败 '+name);
-}
-async function acquire(meta, dir, work, plan, auth) {
-  for (const file of [inside(dir,meta.fileName),inside(dir,'components/'+meta.fileName)]) {
-    if(await matches(file,meta.sha256)) return file;
-  }
-  check(auth?.baseUrl && auth?.accessKey,'请将 '+meta.fileName+' 放到补丁旁或使用完整安装包');
-  const url=new URL(auth.baseUrl.replace(/\/+$/,'')+'/download');
-  url.search=new URLSearchParams({platform:'win10', version:plan.version,artifactId:meta.sha256});
-  const response=await fetch(url,{headers:{'X-Delepi-Update-Key':auth.accessKey},redirect:'error',signal:AbortSignal.timeout(600000)});
-  check(response.status===200 && Number(response.headers.get('content-length'))===meta.size,'组件不可用');
-  const file=inside(work,meta.fileName);
-  await pipeline(response.body,fs.createWriteStream(file,{flags:'wx'}));
-  check(await matches(file,meta.sha256),'组件校验失败');
-  return file;
-}
-async function prepare(root, work, dir, plan, source, auth) {
-  if (source.id==='legacy') {
+  } else {
     check(plan.updateOrigin && await containsOrigin(inside(root,'resources/app.asar'),plan.updateOrigin),
       '旧版更新来源不同，请使用对应渠道的完整包');
   }
-  const changed=new Set(source.changed);
-  const remove=new Set(source.removed);
-  for(const [file,sha] of Object.entries(plan.files)) {
-    const actual=changed.has(file)?inside(work,'new/'+file):inside(root,file);
-    check(await matches(actual,sha),'应用文件不匹配，请用完整包修复 '+file);
-  }
-  for(const [file,sha] of Object.entries(source.deleteHashes || {})) {
-    const actual=inside(root,file);
-    check(!exists(actual) || await matches(actual,sha),'原有文件被修改，请先备份 '+file);
-  }
-  for(const [name,meta] of Object.entries(plan.components)) {
-    const base='resources/'+name+'/';
-    const pending=[];
-    for(const [file,sha] of Object.entries(meta.files)) {
-      const current=inside(root,base+file);
-      // The legacy preset marker includes a build timestamp.
-      if(!meta.refresh && file.endsWith('/.beez-preset') && exists(current)) continue;
-      if(!await matches(current,sha)) pending.push(base+file);
+  for(const [file,sha] of Object.entries(plan.files))
+    check(await matches(inside(work,'new/'+file),sha),'更新包内容校验失败 '+file);
+  const ops=Object.keys(plan.files).map(file=>({file,replace:true,existed:exists(inside(root,file))}));
+  const dependencies=new Set(plan.dependencies);
+  const ledger=readLedger(root);
+  if(ledger) {
+    // 旧文件清理：只删「上一版台账有、本包没有、内容仍是台账记录值」的文件；被用户改过的跳过。
+    for(const [file,sha] of Object.entries(ledger.files)) {
+      if(Object.hasOwn(plan.files,file) || file===LEDGER) continue;
+      if(plan.packageType==='slim' && isDependency(file,dependencies)) continue;
+      const actual=inside(root,file);
+      if(!exists(actual) || !await matches(actual,sha)) continue;
+      ops.push({file,replace:false,existed:true});
     }
-    if(!pending.length) continue;
-    console.log('正在补齐组件 '+name);
-    const archive=await acquire(meta,dir,work,plan,auth);
-    await extract(archive,inside(work,'new/resources/'+name),meta.files);
-    for(const file of pending) changed.add(file);
+  } else {
+    console.log('没有上一版文件台账，跳过旧文件清理');
   }
-  const receipt='resources/delepi-build.json';
-  if(changed.delete(receipt)) changed.add(receipt);
-  return [...remove,...changed].map(file=>({file,replace:changed.has(file),existed:exists(inside(root,file))}));
+  return {ops,ledger};
 }
 function restore(root,work) {
   const log=inside(work,'pending.json');
@@ -181,12 +173,11 @@ function connect() {
 async function run(root,dir,version) {
   const plan=read(path.join(__dirname,'plan.json'));
   const work=__dirname;
-  const source=sourceFor(root,plan,version);
-  check(source,'补丁不适用于当前版本，请使用完整安装包');
   const auth=await connect();
   try {
-    console.log('正在校验补丁和本机组件');
-    const ops=await prepare(root,work,dir,plan,source,auth);
+    console.log('正在校验更新包内容');
+    const {ops,ledger}=await prepare(root,work,plan,version);
+    const identity=installedIdentity(root);
     if(auth) {
       await new Promise(resolve=>auth.socket.end('READY\n',resolve));
       for(let i=0;i<120;i++) {
@@ -197,9 +188,10 @@ async function run(root,dir,version) {
         await new Promise(resolve=>setTimeout(resolve,250));
       }
     }
-    check(sourceFor(root,plan,version)?.id===source.id,'安装版本发生变化');
+    check(installedIdentity(root)===identity,'安装版本发生变化');
     console.log('正在更新应用');
     await commit(root,work,ops);
+    writeLedger(root,plan,ledger);
   } finally { auth?.socket.destroy(); }
 }
 if(require.main===module) {
@@ -210,4 +202,4 @@ if(require.main===module) {
     process.exitCode=1;
   });
 }
-module.exports={prepare,commit,restore,sourceFor,inside,digest,extract};
+module.exports={prepare,commit,restore,inside,digest,writeLedger};

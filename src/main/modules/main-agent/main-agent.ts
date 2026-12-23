@@ -631,6 +631,10 @@ export async function runMainAgent(
     thinking: '',
     segments: [],
   };
+  // 重试保留态（报错保留思考）：true = 处于重试复位之后、新 attempt 尚未产出思考增量的区间——
+  //   复位只回退 content，已产生的 thinking/segments 保留在 running/库行/前端展示（不清除）；
+  //   新 attempt 首个思考增量到达时再从本轮基线重建（等价原复位语义，保持前缀去重、不双份累积）。
+  let thinkingRetainedForRetry = false;
   // onChunk 消费函数体（现状 L703-757，零改动——仅事件源经适配器拆分映射接入）
   const adapterOnChunk = (chunk: { delta: string; content: string; finishReason: string | null }) => {
     // 流式快照推送到 EventBus → IPC → 前端
@@ -700,11 +704,18 @@ export async function runMainAgent(
     //   让 conv:get-messages 在流式过程中也能返回最新思考内容
     const running = getRunningAssistantMessage(conversationId);
     if (running) {
+      // 重试保留态：新 attempt 首个思考增量到达 → 从本轮基线重新起算（替换上一 attempt 保留的
+      //   思考，与改造前「重试复位后清零起算」等价：前缀去重仍成立、attempt 间不双份累积）
+      const rebuildFromRetryBaseline = thinkingRetainedForRetry;
+      if (rebuildFromRetryBaseline) {
+        thinkingRetainedForRetry = false;
+      }
+      const thinkingBase = rebuildFromRetryBaseline ? currentRetryBaseline : running;
 // 累积 segments：
       //   策略：始终在已累积的 baseSegments 基础上扩展——末段是 reasoning 则追加到该段 text；
       //     否则新开一段 reasoning。禁止整体替换为空数组，保证各 reasoning 段 text 依次拼接恒等于 thinking。
-      const baseSegments: AssistantMessageSegment[] = Array.isArray(running.segments)
-        ? [...running.segments]
+      const baseSegments: AssistantMessageSegment[] = Array.isArray(thinkingBase.segments)
+        ? thinkingBase.segments.map((segment) => ({ ...segment }))
         : [];
       const lastSegment = baseSegments[baseSegments.length - 1];
       if (lastSegment && lastSegment.type === 'reasoning') {
@@ -716,7 +727,7 @@ export async function runMainAgent(
           text: thinking,
         });
       }
-      const newThinking = (running.thinking || '') + thinking;
+      const newThinking = (thinkingBase.thinking || '') + thinking;
 // 回填 thinking + segments 到 runningAssistantMessages
       updateRunningAssistantMessage(conversationId, {
         thinking: newThinking,
@@ -763,18 +774,25 @@ export async function runMainAgent(
     tools: () => options.executionTarget || !interactive ? buildMainTools(options.executionTarget, interactive) : MAIN_TOOLS,
     hooks: {
       // 重试复位：model-retry 重试边界（onRetry）经适配器
-      //   hooks.onStreamRetry 原时序承载——复位 running+DB 同步写回 → 双矫正事件顺序不可乱；
-      //   基线取 currentRetryBaseline（循环内每次 sendMessage 调用前捕获更新，时点不变）
+      //   hooks.onStreamRetry 原时序承载——复位 running+DB 同步写回 → 矫正事件顺序不可乱；
+      //   基线取 currentRetryBaseline（循环内每次 sendMessage 调用前捕获更新，时点不变）。
+      //   报错保留思考：本时点只复位 content（正文去重仍需要）；已产生的 thinking/segments
+      //   不清除（running / 库行 / 前端展示保留），新 attempt 首个思考增量到达时再按基线重建。
       onStreamRetry: () => {
         const retryBaseline = currentRetryBaseline;
+        // 重试前已产生的思考快照（保留不清除）
+        const retained = getRunningAssistantMessage(conversationId);
+        const retainedThinking = retained?.thinking ?? retryBaseline.thinking;
+        const retainedSegments: AssistantMessageSegment[] =
+          Array.isArray(retained?.segments) && retained.segments.length > 0
+            ? retained.segments.map((segment) => ({ ...segment }))
+            : retryBaseline.segments.map((segment) => ({ ...segment }));
+        thinkingRetainedForRetry = true;
         updateRunningAssistantMessage(conversationId, {
           content: retryBaseline.content,
-          thinking: retryBaseline.thinking,
-          segments: retryBaseline.segments,
         });
-// 同步：复位内存后，若行已落库则同 id OR REPLACE 写回基线
-        //   payload——库内行与 running map/前端矫正事件三方一致，废弃 attempt 的 thinking
-        //   不残留库内。
+// 同步：复位 content 后，若行已落库则同 id OR REPLACE 写回 payload
+        //   ——content 回基线，thinking/segments 保留（不清空已产生的思考）。
         if (assistantRowPersisted && assistantPersistSeq !== null) {
           insertMessage({
             conversationId,
@@ -783,13 +801,14 @@ export async function runMainAgent(
             role: 'assistant',
             payload: {
               content: retryBaseline.content,
-              thinking: retryBaseline.thinking || undefined,
-              segments: retryBaseline.segments,
+              thinking: retainedThinking || undefined,
+              segments: retainedSegments,
             },
             createdAt: assistantPersistedAt,
           });
         }
-        // 矫正事件①：MAIN_AGENT_CHUNK_EVENT { delta:'', content:基线全量, reset:true }
+        // 矫正事件：MAIN_AGENT_CHUNK_EVENT { delta:'', content:基线全量, reset:true }
+        //   （原「thinking 基线覆盖」矫正事件已移除——重试边界不再清空已产生的思考）
         eventBus.emit(MAIN_AGENT_CHUNK_EVENT, {
           conversationId,
           delta: '',
@@ -797,13 +816,6 @@ export async function runMainAgent(
           isThinking: false,
           reset: true,
         } as { conversationId: string; delta: string; content: string; isThinking: boolean; finishReason?: string | null });
-        // 矫正事件②：MAIN_AGENT_THINKING_EVENT { delta:'', thinking:基线全量, segments:基线 }
-        eventBus.emit(MAIN_AGENT_THINKING_EVENT, {
-          conversationId,
-          delta: '',
-          thinking: retryBaseline.thinking,
-          segments: retryBaseline.segments,
-        });
       },
     },
   };
@@ -942,14 +954,21 @@ export async function runMainAgent(
     }
     // 重试复位基线捕获（按轮捕获：每次 sendMessage 调用前）——轮内重试复位到本轮起点，
     //   跨轮累积保留（fullContent/fullThinking 取自最终 attempt 的 streamResult，DB 落库本就无重复，
-    //   本协议仅修运行态与渲染态）；segments 深拷贝防引用共享
+    //   本协议仅修运行态与渲染态）；segments 深拷贝防引用共享。
+    //   重试保留态（thinkingRetainedForRetry）：上一 attempt 已产生的思考仍保留在 running 中、
+    //   不属于基线——基线仍取上次捕获的 currentRetryBaseline（复位前的本轮基线），
+    //   供新 attempt 首个思考增量按基线重建。
     const baselineRunning = getRunningAssistantMessage(conversationId);
     const retryBaseline = {
       content: baselineRunning?.content ?? '',
-      thinking: baselineRunning?.thinking ?? '',
-      segments: Array.isArray(baselineRunning?.segments)
-        ? baselineRunning.segments.map((segment) => ({ ...segment }))
-        : [],
+      thinking: thinkingRetainedForRetry
+        ? currentRetryBaseline.thinking
+        : (baselineRunning?.thinking ?? ''),
+      segments: thinkingRetainedForRetry
+        ? currentRetryBaseline.segments.map((segment) => ({ ...segment }))
+        : Array.isArray(baselineRunning?.segments)
+          ? baselineRunning.segments.map((segment) => ({ ...segment }))
+          : [],
     };
 // 本轮基线同步到 init.hooks.onStreamRetry 闭包引用容器
     //   （捕获时点与现状完全一致——abort 检查后、sendMessage 调用紧前）
@@ -1068,14 +1087,20 @@ export async function runMainAgent(
       }
       delegateArgsRetryCount += 1;
     // 复位（同 onStreamRetry 复位模式 + retryBaseline 基线处理）：
-      //   running 消息回退到本轮基线 + 两条矫正事件全量覆盖，截断渲染端累积
+      //   报错保留思考——只把 content 回退到本轮基线（截断渲染端正文累积）；
+      //   已产生的 thinking/segments 不清除（running / 库行 / 前端展示保留，新 attempt 首个思考增量再按基线重建）
+      const retainedBeforeRetry = getRunningAssistantMessage(conversationId);
+      const retainedThinking = retainedBeforeRetry?.thinking ?? retryBaseline.thinking;
+      const retainedSegments: AssistantMessageSegment[] =
+        Array.isArray(retainedBeforeRetry?.segments) && retainedBeforeRetry.segments.length > 0
+          ? retainedBeforeRetry.segments.map((segment) => ({ ...segment }))
+          : retryBaseline.segments.map((segment) => ({ ...segment }));
+      thinkingRetainedForRetry = true;
       updateRunningAssistantMessage(conversationId, {
         content: retryBaseline.content,
-        thinking: retryBaseline.thinking,
-        segments: retryBaseline.segments,
       });
-// 同步：参数校验复位与 onStreamRetry 同款——复位内存后同步
-      //   同 id OR REPLACE 写回基线 payload（库内行/内存/前端矫正事件三方一致）。
+// 同步：参数校验复位与 onStreamRetry 同款——复位 content 后同步
+      //   同 id OR REPLACE 写回 payload（content 回基线，thinking/segments 保留不清空）。
       if (assistantRowPersisted && assistantPersistSeq !== null) {
         insertMessage({
           conversationId,
@@ -1084,8 +1109,8 @@ export async function runMainAgent(
           role: 'assistant',
           payload: {
             content: retryBaseline.content,
-            thinking: retryBaseline.thinking || undefined,
-            segments: retryBaseline.segments,
+            thinking: retainedThinking || undefined,
+            segments: retainedSegments,
           },
           createdAt: assistantPersistedAt,
         });
@@ -1097,12 +1122,7 @@ export async function runMainAgent(
         isThinking: false,
         reset: true,
       } as { conversationId: string; delta: string; content: string; isThinking: boolean; finishReason?: string | null });
-      eventBus.emit(MAIN_AGENT_THINKING_EVENT, {
-        conversationId,
-        delta: '',
-        thinking: retryBaseline.thinking,
-        segments: retryBaseline.segments,
-      });
+      // 原「thinking 基线覆盖」矫正事件已移除——重试复位不再清空已产生的思考
       // 延迟 1s（对齐 model-retry 快速重试 1s 工程惯例）后整轮重生成
       await new Promise((resolve) => setTimeout(resolve, 1000));
       continue;
@@ -1366,7 +1386,7 @@ export async function runMainAgent(
             //   四个累积器复位到任务起点基线（前缀去重逻辑跨 attempt 失效，
 //   attempt-1 已累积增量必须显式清空，否则渲染端内容双份累积）
             onStreamRetry: () => {
-              // 重试复位 → 记录草稿整体清空重建（attempt-1 残留不双份累积）
+              // 重试复位 → 已产生的思考草稿 seal 保留（不清除），新 attempt 另起新草稿（不与 attempt-1 双份累积）
               recordSession.resetThinkingDraft();
             },
             onThinking: (text, info) => {

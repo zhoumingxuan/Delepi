@@ -32,7 +32,6 @@ import { resolveEffectiveUpdateDefaults } from './update-build-overrides';
 import {
   resolveEffectiveUpdateBaseUrl,
 } from './update-resolve';
-import { matchesBase, type NativeDelta } from './native-delta';
 import { resolveUpdatePlatform } from './update-platform';
 import { compareUpdateVersion, isPrereleaseVersion } from './update-version';
 import {
@@ -115,7 +114,6 @@ class UpdateManager {
   /** 生效地址代际：updateBaseUrl 变更时自增，旧地址的下载流程据此放弃状态回写 */
   private downloadGeneration = 0;
   private cachedPackage: CachedUpdatePackage | null = null;
-  private delta?: NativeDelta & { basePath: string };
   private consecutiveFailures = 0;
   private lastManualCheckAt = 0;
   private lastHttpStatus: number | null = null;
@@ -192,8 +190,7 @@ class UpdateManager {
       latestVersion: this.state.latestVersion,
       hasPackage: this.state.hasPackage,
       updateNotes: this.state.updateNotes,
-      packageInfo: this.state.packageInfo
-        ? { ...this.state.packageInfo, downloadSize: this.delta?.size } : null,
+      packageInfo: this.state.packageInfo ? { ...this.state.packageInfo } : null,
       progress: this.state.progress ? { ...this.state.progress } : null,
       lastCheckedAt: this.state.lastCheckedAt,
       nextCheckAt: this.state.nextCheckAt,
@@ -340,7 +337,6 @@ class UpdateManager {
     this.downloadAbort = null;
     // 内存缓存包引用与缓存版本号一并清空：下一次检查不可能命中「缓存版本 == 最新」
     this.cachedPackage = null;
-    this.delta = undefined;
     this.setState({
       phase: 'idle',
       latestVersion: null,
@@ -478,7 +474,6 @@ class UpdateManager {
     const localIsPrerelease = isPrereleaseVersion(currentVersion);
     const shouldUpdate = comparison > 0 && !(remoteIsPrerelease && !localIsPrerelease);
 
-    this.delta = undefined;
     const currentBaseUrlHost = extractEndpointHost(snapshot.effectiveBaseUrl);
     // AppImage 本身就是旧安装包。macOS 只保留自动更新下载且已通过完整性检查的当前版本 DMG。
     const currentDmg = platform === 'mac' && this.cachedPackage?.version === currentVersion
@@ -540,11 +535,7 @@ class UpdateManager {
         reason: 'base_url_host_mismatch',
       });
     }
-    const basePath = platform === 'linux' && app.isPackaged ? process.env.APPIMAGE : currentDmg?.filePath;
-    if (payload.delta && basePath && (!currentDmg || currentDmg.sha256 === payload.delta.baseSha256)) {
-      this.delta = { ...payload.delta, basePath };
-    }
-    if (!currentDmg || !this.delta) {
+    if (!currentDmg) {
       await this.clearCachedPackages(cachedVersionMatched ? 'base_url_mismatch' : 'version_mismatch');
     }
     this.setState({
@@ -621,7 +612,7 @@ class UpdateManager {
     this.downloadAbort = abortController;
     this.setState({
       phase: 'downloading',
-      progress: { receivedBytes: 0, totalBytes: this.delta?.size ?? packageInfo.size },
+      progress: { receivedBytes: 0, totalBytes: packageInfo.size },
       lastError: null,
       packageInfo: { ...packageInfo },
       hasPackage: true,
@@ -632,15 +623,9 @@ class UpdateManager {
       endpointHost: extractEndpointHost(this.buildSnapshot().effectiveBaseUrl),
     });
 
-    let verifyAttempt = 0;
     try {
       await ensureUpdateDir();
-      if (this.delta && process.platform === 'linux') {
-        const matches = await matchesBase(this.delta.basePath, this.delta.baseSha256, abortController.signal);
-        this.assertDownloadGeneration(generation);
-        if (!matches) this.delta = undefined;
-      }
-      await this.ensureDiskSpace(packageInfo.size + (this.delta?.size ?? 0));
+      await this.ensureDiskSpace(packageInfo.size);
       const platform = resolveUpdatePlatform();
       if (!platform) {
         throw new UpdateRequestError(
@@ -651,116 +636,90 @@ class UpdateManager {
       const partPath = resolvePackagePartPath(version, packageInfo.fileName);
       const finalPath = resolvePackagePath(version, packageInfo.fileName);
       const defaults = resolveEffectiveUpdateDefaults();
-
-      while (true) {
+      this.assertDownloadGeneration(generation);
+      await mkdir(resolveVersionDir(version), { recursive: true });
+      try {
+        const result = await downloadUpdatePackage({
+          baseUrl: sourceBaseUrl,
+          accessKey: defaults.accessKey,
+          platform,
+          version,
+          partPath,
+          expectedSize: packageInfo.size,
+          artifactId: packageInfo.sha256,
+          signal: abortController.signal,
+          onProgress: (receivedBytes, totalBytes) => {
+            if (generation !== this.downloadGeneration) {
+              return;
+            }
+            this.state.progress = { receivedBytes, totalBytes };
+            this.emit();
+          },
+        });
         this.assertDownloadGeneration(generation);
-        await mkdir(resolveVersionDir(version), { recursive: true });
-        try {
-          const result = await downloadUpdatePackage({
-            baseUrl: sourceBaseUrl,
-            accessKey: defaults.accessKey,
-            platform,
-            version,
-            partPath,
-            expectedSize: packageInfo.size,
-            artifactId: packageInfo.sha256,
-            delta: this.delta,
-            signal: abortController.signal,
-            onProgress: (receivedBytes, totalBytes) => {
-              if (generation !== this.downloadGeneration) {
-                return;
-              }
-              this.state.progress = { receivedBytes, totalBytes };
-              this.emit();
-            },
-          });
-          this.assertDownloadGeneration(generation);
-          if (result.receivedBytes !== packageInfo.size) {
-            throw new UpdateRequestError(
-              UPDATE_ERROR_CODES.SIZE_MISMATCH,
-              '安装包字节数与清单不一致',
-            );
-          }
-          if (result.sha256.toLowerCase() !== packageInfo.sha256.toLowerCase()) {
-            throw new UpdateRequestError(
-              UPDATE_ERROR_CODES.HASH_MISMATCH,
-              '安装包 SHA-256 与清单不一致',
-            );
-          }
-          await rename(partPath, finalPath);
-          const baseUrlHost = extractEndpointHost(sourceBaseUrl);
-          await writePackageMeta({
-            version,
-            fileName: packageInfo.fileName,
-            size: packageInfo.size,
-            sha256: packageInfo.sha256,
-            baseUrlHost,
-          });
-          this.assertDownloadGeneration(generation);
-          const previous = this.cachedPackage;
-          this.delta = undefined;
-          this.cachedPackage = {
-            version,
-            fileName: packageInfo.fileName,
-            size: packageInfo.size,
-            sha256: packageInfo.sha256.toLowerCase(),
-            filePath: finalPath,
-            dir: resolveVersionDir(version),
-            baseUrlHost,
-            downloadedAt: nowIso(),
-          };
-          if (previous && previous.version !== version) await removePackageArtifacts(previous.version);
-          this.assertDownloadGeneration(generation);
-          this.setState({
-            phase: 'downloaded',
-            latestVersion: version,
-            hasPackage: true,
-            packageInfo: { ...packageInfo },
-            progress: null,
-            promptKind: 'downloaded',
-            promptVersion: version,
-            lastError: null,
-            cachedVersion: version,
-          });
-          writeUpdateLog('INFO', 'update.verify.ok', {
-            version,
-            size: packageInfo.size,
-            sha256Prefix: packageInfo.sha256.slice(0, 8),
-          });
-          break;
-        } catch (error) {
-          const requestError = error instanceof UpdateRequestError
-            ? error
-            : new UpdateRequestError(
-              UPDATE_ERROR_CODES.WRITE,
-              error instanceof Error ? error.message : String(error),
-            );
-          writeUpdateLog('WARN', 'update.download.result', {
-            version,
-            code: requestError.code,
-            retryCount: verifyAttempt,
-          });
-          const isVerifyFailure = requestError.code === UPDATE_ERROR_CODES.SIZE_MISMATCH
-            || requestError.code === UPDATE_ERROR_CODES.HASH_MISMATCH;
-          const unusableDelta = this.delta && requestError.code === UPDATE_ERROR_CODES.NO_PACKAGE;
-          if ((isVerifyFailure || unusableDelta) && verifyAttempt < 1) {
-            this.assertDownloadGeneration(generation);
-            this.delta = undefined;
-            verifyAttempt += 1;
-            await removePackageArtifacts(version);
-            writeUpdateLog('WARN', 'update.verify.retry', {
-              version,
-              code: requestError.code,
-              retryCount: verifyAttempt,
-            });
-            this.setState({
-              phase: 'downloading',
-              progress: { receivedBytes: 0, totalBytes: packageInfo.size },
-            });
-            continue;
-          }
-          throw requestError;
+        if (result.receivedBytes !== packageInfo.size) {
+          throw new UpdateRequestError(
+            UPDATE_ERROR_CODES.SIZE_MISMATCH,
+            '安装包字节数与清单不一致',
+          );
         }
+        if (result.sha256.toLowerCase() !== packageInfo.sha256.toLowerCase()) {
+          throw new UpdateRequestError(
+            UPDATE_ERROR_CODES.HASH_MISMATCH,
+            '安装包 SHA-256 与清单不一致',
+          );
+        }
+        await rename(partPath, finalPath);
+        const baseUrlHost = extractEndpointHost(sourceBaseUrl);
+        await writePackageMeta({
+          version,
+          fileName: packageInfo.fileName,
+          size: packageInfo.size,
+          sha256: packageInfo.sha256,
+          baseUrlHost,
+        });
+        this.assertDownloadGeneration(generation);
+        const previous = this.cachedPackage;
+        this.cachedPackage = {
+          version,
+          fileName: packageInfo.fileName,
+          size: packageInfo.size,
+          sha256: packageInfo.sha256.toLowerCase(),
+          filePath: finalPath,
+          dir: resolveVersionDir(version),
+          baseUrlHost,
+          downloadedAt: nowIso(),
+        };
+        if (previous && previous.version !== version) await removePackageArtifacts(previous.version);
+        this.assertDownloadGeneration(generation);
+        this.setState({
+          phase: 'downloaded',
+          latestVersion: version,
+          hasPackage: true,
+          packageInfo: { ...packageInfo },
+          progress: null,
+          promptKind: 'downloaded',
+          promptVersion: version,
+          lastError: null,
+          cachedVersion: version,
+        });
+        writeUpdateLog('INFO', 'update.verify.ok', {
+          version,
+          size: packageInfo.size,
+          sha256Prefix: packageInfo.sha256.slice(0, 8),
+        });
+      } catch (error) {
+        const requestError = error instanceof UpdateRequestError
+          ? error
+          : new UpdateRequestError(
+            UPDATE_ERROR_CODES.WRITE,
+            error instanceof Error ? error.message : String(error),
+          );
+        writeUpdateLog('WARN', 'update.download.result', {
+          version,
+          code: requestError.code,
+        });
+        throw requestError;
       }
     } catch (error) {
       if (generation !== this.downloadGeneration) {

@@ -17,7 +17,7 @@
  * - 草稿外流：任何增量查询响应恒定携带当前 running 草稿最新全文；
  * - 草稿 seal：onTurnEnd 用 extractAssistantReasoning 权威全文覆盖收口；
  * - 空思考轮：该轮 reasoning 为空 → 不建草稿、不产生思考条目；
- * - 重试复位：onStreamRetry → 当前 running 草稿整体清空重建；
+ * - 重试复位：onStreamRetry → 当前 running 草稿 seal 为 completed 保留（不清除已产生思考），新 attempt 另起新草稿；
  * - 任务终态：仍有 running 草稿 → 以当前累积文本强制 seal 为 completed。
  *
  * 幂等守卫：终态后全部写入 API no-op（防迟到回调写脏）；endToolCall 对已终态工具条目
@@ -142,7 +142,7 @@ export interface ExecutorTaskRecordSession {
   beginToolCall(info: { callId: string; name: string; args: string }): void;
   /** 工具条目终态（completed/failed，幂等守卫）+ resultPreview + 立即信号 */
   endToolCall(info: { callId: string; success: boolean; message: string }): void;
-/** onStreamRetry 复位 + 立即信号 */
+/** onStreamRetry 复位（保留已产生思考：当前草稿 seal 为 completed，不删除）+ 立即信号 */
   resetThinkingDraft(): void;
 /** 终态收敛（running 工具条目处置）+ 冲刷节流 + 立即终态信号 + 冻结 */
   markTerminal(status: 'completed' | 'failed' | 'aborted', result?: string): void;
@@ -432,10 +432,12 @@ class ExecutorTaskRecordSessionImpl implements ExecutorTaskRecordSession {
     }
     const draft = this.runningDraft;
     if (draft) {
-      const index = this.records.indexOf(draft);
-      if (index >= 0) {
-        this.records.splice(index, 1);
-      }
+      // 报错保留思考：重试复位不再删除草稿条目——以当前已累积文本 seal 为 completed 保留，
+      //   新 attempt 的思考增量会新建草稿（runningDraft 只认 running 状态的最新 thinking 条目），
+      //   不与上一 attempt 的文本双份累积。
+      draft.status = 'completed';
+      draft.finishedAt = nowIso();
+      this.mutatedSeqs.add(draft.seq);   // 同 seq 状态转移：登记供增量查询补发
     }
     this.draftRawText = '';
     this.emitSignal(true);

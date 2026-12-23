@@ -20,8 +20,9 @@ export type UpdatePlatform = 'win10' | 'linux' | 'mac';
 export interface UpdatePackageInfo {
   fileName: string;
   size: number;
-  downloadSize?: number;
   sha256: string;
+  /** 更新包型（服务端随更新包一起下发）：full=含内置依赖与全部文件；slim=不含内置依赖。完整安装包不带该字段 */
+  packageType?: 'full' | 'slim';
 }
 
 /** 下载进度（receivedBytes / totalBytes） */

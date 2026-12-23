@@ -56,7 +56,7 @@
 
 当项目目录被移动、删除或无权访问时，侧栏会保留原路径。恢复原目录后点“重试”，或用“编辑项目”重新指定目录。历史对话和未关闭的草稿保留。已打开的文件仍指向原位置，改项目路径不会把草稿写入新位置。远端连接失败时先检查连接，应用不会切换到本机。
 
-客户端自带 Git。新建项目时“自动 Git 跟踪”默认关闭。已有仓库可直接使用。没有仓库时，可在创建项目时开启跟踪，或稍后在“项目文件 → 更改”中点“建立 Git 仓库”。SSH 项目优先使用远端已有仓库，缺少仓库、服务器没有 Git 或只允许 SFTP 时，在本机建立版本缓存。建仓不会自动暂存或提交文件。删除项目分组会保留仓库和项目原件。
+客户端自带 Git。新建项目时自动建仓，本机已有仓库继续使用。SSH 项目可选择远端已有仓库或本机缓存。服务器没有 Git 或只允许 SFTP 时，仍可在本机缓存中保留版本。删除项目分组会保留仓库和项目原件。
 
 展开树下方的“更改”，选择仓库，点击已暂存或未暂存的文件查看差异。右键子目录可切换到其中的独立仓库。文件的“版本记录”可切换历史版本。内置版本窗口处理 1 MiB 以内的文件。Word 和 Excel 可显示变更状态，无法比较段落、排版或单元格。远端目录较大时，列表会标明未完成核对。点刷新可重新获取。
 
@@ -133,7 +133,7 @@ Markdown 文件支持 `.md` 和 `.markdown`，在代码块开头输入语言前�
 
 ### 模型方案迁移与回退
 
-旧版方案从 `settings.modelProfiles` 迁移至独立的 `model_profiles` 表，保留方案 ID、顺序和对话绑定。迁移逻辑见 [model-profiles.ts](../src/main/db/model-profiles.ts)，本地验证脚本 `test/verify-model-profiles.mjs` 使用临时数据库，覆盖新库、旧库、无效记录与写入中断。
+旧版方案从 `settings.modelProfiles` 迁移至独立的 `model_profiles` 表，保留方案 ID、顺序和对话绑定。迁移逻辑见 [model-profiles.ts](../src/main/db/model-profiles.ts)，覆盖新库、旧库、无效记录与写入中断的[验证脚本](../scripts/verify-model-profiles.mjs)使用临时数据库。
 
 需要用旧客户端检查数据时，先关闭应用，保留完整备份。用[回退脚本](../scripts/rollback-model-profiles.mjs)从源库生成另一个尚不存在的文件。只在副本上验证旧版兼容性，副本仍然包含敏感配置。
 
@@ -192,54 +192,26 @@ Windows x64 使用 Node.js 26 安装依赖时，`better-sqlite3` 会优先读取
 
 ### 运行检查
 
-`npm run typecheck` 可在安装依赖后执行。其余命令依赖本机 `test/` 目录里的验证脚本，Git 不跟踪这些脚本。
-
 ```bash
 npm run typecheck
-node test/verify-schema-sync.mjs
-node --test --test-concurrency=1 test/verify-executor-context.mjs test/verify-model-profiles.mjs test/verify-project-ssh.mjs
+node scripts/verify-schema-sync.mjs
+node --test --test-concurrency=1 scripts/verify-executor-context.mjs scripts/verify-model-profiles.mjs tests/verify-project-ssh.mjs
 ```
 
 浏览器交互测试需要 Python、Playwright、openpyxl、OpenCV、NumPy 和 Chrome。使用隔离的模拟接口运行，测试数据与真实会话分开。生成的渲染页面和测试截图在 `.smoke-compiled/` 下。
 
 ```bash
 python -m pip install playwright openpyxl opencv-python numpy
-node test/build-workspace-check.mjs
-python test/verify-workspace.py
+node scripts/build-workspace-check.mjs
+python scripts/verify-workspace.py
 ```
 
 ### 构建与打包
 
-在对应系统的构建机上选择一条发布命令。每条命令只构建一次应用，依次生成 **GitHub 全量安装包** 和 **更新服务归档**，不自动上传。
+开发运行允许省略更新地址。正式构建前需要在环境中提供用于该发行版的 `DELEPI_UPDATE_BASE_URL`，再运行 `npm run build`。配置入口见 [vite.config.ts](../vite.config.ts)。
 
-| 构建平台 | 互联网版 | 内网版 |
-| --- | --- | --- |
-| Windows x64 | `npm run release:win10-internet` | `npm run release:win10-intranet` |
-| macOS | `npm run release:mac-internet` | `npm run release:mac-intranet` |
+[package.json](../package.json) 中提供 `pack`、`pack:win10`、`pack:mac` 和 `pack:linux`。打包会清理对应的发行输出目录并准备平台相关资源。请先移走需要保留的旧产物。预置 Python 可单独运行 `npm run build:preset-python` 和 `npm run verify:preset-python`。可下载的平台以 [Releases](https://github.com/zhoumingxuan/Delepi/releases) 中的实际附件为准。
 
-使用能直接执行 TypeScript 的 Node.js，先安装项目依赖。Windows 和 Mac 共用私有渠道配置 `scripts/release-win10.cjs`，无需手动设置环境变量。该文件不随 Git 同步，异地构建时需携带当前版本。Mac 默认跟随 Node.js 架构，Apple 芯片对应 `arm64`，Intel 对应 `x64`。
+Windows 更新包只有两种形态，打更新包时用 `--update-type` 选择：`full` 含内置依赖（内置 Python、内置 Git）与全部应用文件；`slim` 不含内置依赖，其余应用文件全部更新。两种形态都是当前版本的完整文件集合，不依赖上一版本的基线，也不生成差分。例如 `npm run release:win10-internet -- --update-type=full`；省略 `--update-type` 时默认为 `slim`。
 
-| 发布位置 | Windows | macOS |
-| --- | --- | --- |
-| GitHub 发布附件 | `artifacts/full/<渠道>/<版本>/` 下的 EXE | `artifacts/full/<渠道>/mac-<架构>/<版本>/` 下的 DMG |
-| 更新服务 | `artifacts/<渠道>/win10-x64/<版本>/` | `artifacts/<渠道>/mac-<架构>/<版本>/` |
-
-`<渠道>` 为 `internet`（互联网）或 `intranet`（内网）。两个渠道的安装文件同名，上传前核对所在目录。更新服务按 [发布流程](../server/update-server/README.md#按系统和架构发布) 导入归档。
-
-#### 更新归档失败后如何重试
-
-同一版本可以重复执行发布命令。源码、依赖、渠道配置和资源未变且文件校验通过时，直接复用全量包。只改补丁脚本时重新生成更新归档。已经对外发布的版本有变更时，请递增版本号。
-
-如果只需从已有全量包重做更新归档，请运行 `npm run pack:update -- internet` 或 `npm run pack:update -- intranet`。该命令使用归档中的应用，不编译工作区的新代码。源码或依赖已修改时，请运行上表的发布命令。
-
-- **Windows** 沿用独立的应用补丁和 Python、Git 组件。保留 `artifacts/full/`、`artifacts/.build/` 下的签名文件树和同名 JSON、`artifacts/components/` 及历史版本的文件清单。补丁入口 `scripts/windows/update.nsi` 随仓库提供，构建机需有签名证书。
-- **macOS 和 Linux** 分别生成 DMG 和 AppImage。请保留上一版更新归档内的 `release.json` 和 `setup.blockmap`。生成差分时只比较同渠道、同系统、同架构的版本。首次发布、差分没有缩小体积或客户端没有可用的旧文件时使用完整包。Mac 保留自动更新下载的当前版本 DMG，Linux 直接使用正在运行的 AppImage。差分还原后校验完整文件。
-- **异地生成差分** 可将 `artifacts/full/<渠道>/<平台-架构>/<版本>/` 和上一版的清单、索引按原目录结构带到另一台已安装项目依赖的机器。例如，处理 Apple 芯片版归档可运行 `npm run pack:update -- internet --platform=mac --arch=arm64`。这一步无需 Mac 签名环境。完整安装包仍在 Mac 上构建。
-
-调试构建使用 `npm run pack`，默认采用互联网版更新地址。原有的 `pack:win10`、`pack:mac` 和 `pack:linux` 命令仍可用。调试构建只生成对应的 `release*` 目录，不生成发布归档。
-
-#### 复用构建缓存
-
-保留构建机已有的 Electron、electron-builder 缓存及项目的 `scripts/cache/` 和 `resources/python-*/`。打包时优先复用版本和架构匹配的已安装 Electron，工具和临时目录由构建机管理。缺少工具或切换系统、架构及依赖版本时，打包器可能需要下载文件。
-
-Windows 默认沿用原有 Python 和 Git 组件。确需更新时，在发布命令后追加 `-- --refresh-components=python`、`-- --refresh-components=git` 或 `-- --refresh-components=python,git`。
+「一口气打包」命令一次产出完整安装包与更新包：`npm run bundle:win10`（Windows 构建机；产出 `Delepi-Setup-<v>.exe` 与 slim 更新包 `Delepi-Update-<v>.exe`，以及 `release.json`、`managed-files.json`）和 `npm run bundle:mac`（macOS 构建机；产出 `Delepi-<v>-mac-<arch>.dmg` 与 `release.json`，macOS 的 dmg 即更新包，没有独立的 slim 更新包）。两条命令默认使用外网（internet）渠道，追加 `-- intranet` 或 `-- both` 切换内网 / 双渠道，例如 `npm run bundle:win10 -- intranet`。更新服务按客户端版本分流：`>= 1.0.2` 下发更新包（一口气打包产出的是 slim 包型），`< 1.0.2` 下发完整安装包 `Delepi-Setup-<v>.exe`。
