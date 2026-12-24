@@ -34,15 +34,9 @@ export interface ExecutorCompressionNoticePayload {
   durationMs: number;
 }
 
-/**
- * 外层判定产物（准入事实）：类被调用即代表「已决定要压缩」，
- *   本对象只承载执行与通知载荷展示所需的只读元信息，不含阈值、不参与任何比较。
- * 产出方：executor-context-compression.ts 的 decideExecutorContextCompression（五道门禁全过后返回）。
- */
+/** 本轮压缩通知使用的任务档位和压缩前统计。 */
 export interface ExecutorContextCompressionFacts {
-  /** 阈值档位标签原文（外层判定时现读；类内仅用于通知文案展示） */
   thresholdLabel: string;
-  /** 判定时的消息条数（外层实测；类内仅用于载荷与重建文案，不做门禁比较） */
   beforeMessageCount: number;
   /** 压缩前全部增量消息的正文、思考和工具内容字符数。 */
   beforeChars: number;
@@ -79,7 +73,7 @@ export class ExecutorContextCompressor {
     if (this.consecutiveFailures === 0) {
       onNotice({
         ...facts, status: 'in-progress', afterMessageCount: 0, summaryChars: 0, durationMs: 0,
-        text: `上下文达到 ${thresholdLabel} 阈值，正在压缩较早的 ${compressed} 条消息…`,
+        text: `上下文已达 ${thresholdLabel} 的 7/8，正在压缩较早的 ${compressed} 条消息…`,
       });
     }
 

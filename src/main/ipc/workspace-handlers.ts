@@ -21,7 +21,7 @@ import { changes, versions } from '../modules/project-files/versions';
 import { projectGit } from '../modules/project-files/git';
 import { modify } from '../modules/project-files/tree';
 import { saveAs } from '../modules/project-files/save-as';
-import { uploadHistory } from '../modules/project-files/upload-history';
+import { revealDownload, uploadHistory } from '../modules/project-files/upload-history';
 import { checkRoot } from '../modules/project-files/root';
 import { officeCopies, preview, saveWord } from '../modules/project-files/office';
 import { pythonManager } from '../modules/python';
@@ -139,6 +139,9 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () 
   handleFile(IPC_PROJECT_FILES.LIST, list);
   handleFile(IPC_PROJECT_FILES.REFRESH_REMOTE, refreshRemote);
   handleFile(IPC_PROJECT_FILES.SELECT_UPLOAD, uploads.select);
+  handleFile(IPC_PROJECT_FILES.SELECT_DOWNLOAD, uploads.selectDownload);
+  handleFile(IPC_PROJECT_FILES.DOWNLOAD, uploads.download);
+  handleFile(IPC_PROJECT_FILES.REVEAL_DOWNLOAD, revealDownload);
   handleFile(IPC_PROJECT_FILES.CHECK_UPLOADS, uploads.check);
   handleFile(IPC_PROJECT_FILES.UPLOAD, uploads.upload);
   handleFile(IPC_PROJECT_FILES.CANCEL_UPLOAD, uploads.cancel);

@@ -6,7 +6,7 @@ const panes = {
   inspector: { label: '详情栏宽度', min: 280, max: 740 },
   editor: { label: '编辑区宽度', min: 440, max: 1800 },
   terminal: { label: '终端宽度', min: 300, max: 1800 },
-  uploads: { label: '上传队列宽度', min: 300, max: 1800 },
+  uploads: { label: '传输队列宽度', min: 300, max: 1800 },
 };
 
 export function PaneDivider({ pane, side: override }: { pane: keyof typeof panes; side?: ReturnType<typeof usePaneSide> }) {

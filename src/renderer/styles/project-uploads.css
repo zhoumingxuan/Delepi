@@ -36,22 +36,31 @@
 .upload-viewport .upload-body { overflow: hidden; }
 .upload-viewport .ant-listy-scrollbar-vertical { visibility: visible !important; }
 .upload-row {
-  display: grid; align-items: center; column-gap: .7em;
-  grid-template-columns: auto 1fr auto max-content;
+  display: grid; align-items: center; column-gap: .7em; min-width: 0;
+  grid-template-columns: auto minmax(0, 1fr) fit-content(44cqi) 2em;
   grid-template-rows: 1fr 1fr;
   grid-template-areas: "icon name state actions" ". size detail actions";
 }
 .upload-file { display: contents; }
-.upload-file > .anticon { grid-area: icon; font-size: 1.15em; color: var(--muted); }
+.upload-file > .anticon { grid-area: icon; font-size: 1.3em; color: #647995; }
+.upload-row[data-state=sending] .upload-file > .anticon,
+.upload-row[data-state=sending] .upload-state { color: var(--ant-color-primary, #1766cd); }
 /* 保持文件名在同一行内，复制时不会在扩展名前插入换行。 */
 .upload-file .upload-name { --suffix: min(40%, 5em); grid-area: name; min-width: 0; white-space: nowrap; }
 .upload-name > span { display: inline-block; vertical-align: middle; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .upload-name > :first-child:not(:only-child) { max-width: calc(100% - var(--suffix)); }
 .upload-name > :nth-child(2) { max-width: var(--suffix); }
-.upload-size { grid-area: size; white-space: nowrap; }
-.upload-size time { color: var(--muted); }
+.upload-file .upload-size { grid-area: size; gap: .65em; white-space: nowrap; min-width: 0; overflow: hidden; color: var(--muted, #647995); }
+.upload-size time, .upload-size .ant-typography { flex: none; }
+.upload-size time > :last-child { display: none; }
+.transfer-location { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.transfer-location:not(:first-child)::before { content: '·'; margin-inline-end: .65em; }
+.transfer-paths { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .3em .85em; overflow-wrap: anywhere; }
+.transfer-paths > span { opacity: .75; }
+.download-complete { display: inline-flex; gap: .45em; align-items: center; vertical-align: middle; }
+.download-complete > span { max-width: min(27em, 40vw); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .upload-transfer, .upload-result { grid-area: state; justify-self: end; white-space: nowrap; }
-.upload-transfer .upload-bar { width: min(9rem, 27cqi); }
+.upload-transfer .upload-bar { width: min(9rem, 20cqi); }
 .upload-row .upload-detail {
   grid-area: detail; justify-self: end; width: 100%; max-width: min(44cqi, 28em);
   min-width: 0; text-align: end; white-space: nowrap;
@@ -60,13 +69,24 @@
   grid-area: actions; display: grid; grid-template-rows: subgrid;
   align-self: stretch; align-items: center; justify-items: end;
 }
+.upload-actions .ant-btn:only-child { grid-row: 1 / -1; }
+.upload-actions .ant-btn:not(.ant-btn-dangerous, .ant-btn-color-danger, .ant-btn-color-primary) { color: var(--muted, #647995); }
 @media (hover: hover) {
   .ant-listy-item:not(:hover):not(:focus-within) .upload-delete { opacity: 0; }
 }
 .upload-confirm { overflow-wrap: anywhere; }
 .project-uploads .uploads-empty { margin: auto; padding: 1em; overflow: auto; }
+@container transfers (width < 35rem) {
+  .upload-row { column-gap: .45em; }
+  .upload-state > span, .upload-size time > :first-child { display: none; }
+  .upload-size time > :last-child { display: inline; }
+  .upload-size time ~ .transfer-location { display: none; }
+  .upload-row .upload-detail { max-width: 36cqi; }
+}
 @container transfers (width < 25rem) {
   .upload-heading { gap: 0; padding-inline: .35em; flex-wrap: wrap; }
   .upload-heading .upload-summary + button { margin-inline-start: auto; }
   .upload-heading .upload-summary { order: 1; flex-basis: 100%; padding-inline: .6em; }
+  .transfer-eta, .upload-size .ant-typography + .transfer-location { display: none; }
+  .upload-row .upload-detail { max-width: 30cqi; }
 }

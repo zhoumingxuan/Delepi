@@ -89,7 +89,10 @@ async function prepare(root, work, plan, installedVersion) {
   check(Array.isArray(plan.dependencies) && plan.dependencies.every(name=>/^[a-z][a-z0-9-]*$/.test(name)), '更新包依赖声明无效');
   if(exists(inside(root,'resources/delepi-build.json'))) {
     const build=read(inside(root,'resources/delepi-build.json'));
-    check(build.channel===plan.channel && build.version===installedVersion, '安装渠道或版本不一致');
+    // NSIS GetDLLVersion 只读取三段数字，构建记录保留完整的候选版后缀。
+    const sameVersion=typeof build.version==='string' &&
+      (build.version===installedVersion || build.version.replace(/-rc(?:\.\d+)?$/, '')===installedVersion);
+    check(build.channel===plan.channel && sameVersion, '安装渠道或版本不一致');
   } else {
     check(plan.updateOrigin && await containsOrigin(inside(root,'resources/app.asar'),plan.updateOrigin),
       '旧版更新来源不同，请使用对应渠道的完整包');

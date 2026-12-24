@@ -4,16 +4,16 @@ import { activeConversationCount } from '../modules/chat/conversation-runtime';
 
 type Uploads = { busy(): boolean; stop(): Promise<void>; setClosing?(value: boolean): void };
 
-function confirmExit(window: BrowserWindow, uploading: boolean) {
+function confirmExit(window: BrowserWindow, transferring: boolean) {
   const count = activeConversationCount();
-  if (!count && !uploading) return true;
+  if (!count && !transferring) return true;
   window.show();
-  const message = count ? `还有 ${count} 个对话正在执行任务` : '文件正在上传';
+  const message = count ? `还有 ${count} 个对话正在执行任务` : '文件正在传输';
   return dialog.showMessageBoxSync(window, {
-    type: 'warning', title: '退出 Delepi', message: uploading && count ? message + '，文件正在上传' : message,
-    detail: uploading ? '退出将' + (count ? '停止任务并' : '') + '取消未完成的上传。已上传的文件会保留。'
+    type: 'warning', title: '退出 Delepi', message: transferring && count ? message + '，文件正在传输' : message,
+    detail: transferring ? '退出将' + (count ? '停止任务并' : '') + '取消未完成的文件传输。已完成的文件会保留。'
       : '退出会停止这些任务。要让任务继续，请返回应用并最小化窗口。',
-    buttons: ['返回应用', uploading ? '停止并退出' : '停止任务并退出'], defaultId: 0, cancelId: 0, noLink: true,
+    buttons: ['返回应用', transferring ? '停止并退出' : '停止任务并退出'], defaultId: 0, cancelId: 0, noLink: true,
   }) === 1;
 }
 

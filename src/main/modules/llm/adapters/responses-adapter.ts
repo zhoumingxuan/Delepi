@@ -102,13 +102,21 @@ export class ResponsesAdapter extends ProtocolAdapter {
   private reasoningMustPassBackResetDone = false;
 
   /** 只读暴露：历史驻留模式（'server'=stateful 服务端续接 / 'client'=stateless 全量重传）。
-   *  仅供宿主侧只读判定（子智能体上下文压缩：仅 'client' 驻留可压缩）。
+   *  供宿主判断更换历史前缀后是否需要断开旧响应的续接。
    *  只读不改写：不构成 stateful 内聚整改所禁止的"宿主侧 stateful 接线"（写/配置通道——
    *  init 不接收 stateful 扩展键的既定边界不变，见上方 init 注释）；getter 不参与任何请求体构造。
    *  本类私有扩展成员，不进入基类七成员契约（protocol-adapter.ts 七成员：init/close/sendMessage/
    *  insertMessage/onChunk/onToolCall/onFinished）。未来实现服务端驻留的新适配器应实现同名 getter。 */
   public get historyResidency(): 'client' | 'server' {
     return this.stateful ? 'server' : 'client';
+  }
+
+  /** 压缩成功后从新背景续写。保留原始输出，下一次响应仍可正常续接。 */
+  resetContinuation(retained: readonly object[]): void {
+    for (const message of retained) {
+      const entry = this.history.get(message);
+      if (entry) entry.responseId = undefined;
+    }
   }
 
   constructor() {

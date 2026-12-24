@@ -5,7 +5,7 @@ import { CloseOutlined, HolderOutlined } from '@ant-design/icons';
 import '../styles/dock-layout.css';
 
 const sides = { left: '左侧', right: '右侧', top: '上方', bottom: '下方' };
-const labels = { sidebar: '对话导航', inspector: '任务栏', editor: '编辑区', terminal: '终端', uploads: '上传队列' };
+const labels = { sidebar: '对话导航', inspector: '任务栏', editor: '编辑区', terminal: '终端', uploads: '传输队列' };
 export type Pane = keyof typeof labels;
 type Side = keyof typeof sides;
 type Layout = Record<Pane, Side>;

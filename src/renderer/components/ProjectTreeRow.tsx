@@ -1,7 +1,7 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { App, Button, Dropdown, Input, Modal, type InputRef, type MenuProps } from 'antd';
-import { BranchesOutlined, CheckOutlined, CloseOutlined, DeleteOutlined, EditOutlined, EyeOutlined, FileAddOutlined, FolderAddOutlined, MessageOutlined, MoreOutlined, SaveOutlined, UploadOutlined, SnippetsOutlined } from '@ant-design/icons';
+import { BranchesOutlined, CheckOutlined, CloseOutlined, DeleteOutlined, DownloadOutlined, EditOutlined, EyeOutlined, FileAddOutlined, FolderAddOutlined, MessageOutlined, MoreOutlined, SaveOutlined, UploadOutlined, SnippetsOutlined } from '@ant-design/icons';
 import type { TreeAction, VersionSource } from '@shared/project-files';
 import { EditingFiles } from '../lib/editing-files';
 
@@ -10,6 +10,7 @@ export const TreeContext = createContext<{
   history: (relative: string) => void;
   repository: (relative: string) => void;
   upload?: (relative: string, files?: File[]) => void;
+  download?: (relative: string) => Promise<void>;
 }>({
   target: '', refresh: () => {}, history: () => {}, repository: () => {},
 });
@@ -21,7 +22,7 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
   onQuote?: () => void;
   relative: string; directory: boolean; className: string; expand?: () => void; children: ReactNode; link?: boolean;
 }) {
-  const { target, refresh, actions, history, repository, upload } = useContext(TreeContext);
+  const { target, refresh, actions, history, repository, upload, download } = useContext(TreeContext);
   const { message } = App.useApp();
   const editors = useContext(EditingFiles);
   const [action, setAction] = useState<TreeAction>();
@@ -83,11 +84,14 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
     if (pending) return;
     setPending(true);
     try {
+      if (download) return await download(relative);
       const result = await window.electronAPI.projectFiles.saveAs({ target, relative });
       if (!result) return;
       if ('error' in result) message.error(result.error);
       else message.success('已保存到本机');
-    } catch { message.error('另存为失败，请重试'); }
+    } catch (error) {
+      message.error(download ? (error instanceof Error ? error.message : '无法开始下载，请重试') : '另存为失败，请重试');
+    }
     finally { setPending(false); }
   }
 
@@ -105,7 +109,7 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
       { key: 'repository', label: '查看 Git 仓库', icon: <BranchesOutlined /> },
     );
     else items.push(
-      { key: 'saveAs', label: '另存为…', icon: <SaveOutlined /> },
+      { key: 'saveAs', label: remote ? '下载…' : '另存为…', icon: remote ? <DownloadOutlined /> : <SaveOutlined />, disabled: pending },
       { key: 'history', label: '版本记录', icon: <BranchesOutlined /> },
     );
     if (!root) items.push(

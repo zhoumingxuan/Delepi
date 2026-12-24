@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { clipboard, desktopCapturer, globalShortcut, nativeImage, powerMonitor, screen, systemPreferences,
   type Display, type NativeImage, type Rectangle, type Size } from 'electron';
 import { buildDataUrl } from '../../utils/model-image';
+import { IMAGE_PIXEL_SIZE } from '../../modules/llm/constants';
 import type { ToolResult } from '../result';
 import { cursorPosition, DesktopInputSession, windowsMonitorBounds, type DesktopInput } from './desktop-input';
 import { DesktopWindows } from './desktop-windows';
@@ -137,7 +138,7 @@ export class ComputerUse {
   private readonly windows = new DesktopWindows();
   private readonly input = new DesktopInputSession();
   private frame?: Frame;
-  private observation?: { text: string; url: string };
+  private observation?: { text: string; url: string; size: Size };
   private capturing = false;
   private registered?: boolean;
   private watch?: ReturnType<typeof setInterval>;
@@ -260,6 +261,7 @@ export class ComputerUse {
     this.observation = {
       text: `${origin}本图 ${width} × ${height} 像素。左上角 (0, 0)，中心 (${Math.floor(width / 2)}, ${Math.floor(height / 2)})，右下角 (${width - 1}, ${height - 1})。`,
       url: buildDataUrl(jpeg, 'image/jpeg'),
+      size: { width, height },
     };
     this.holdExpired = false;
     this.frame = focus ? frame : undefined;
@@ -422,7 +424,7 @@ export class ComputerUse {
     this.observation = undefined;
     if (shot) return { role: 'user', content: [
       { type: 'text', text: shot.text },
-      { type: 'image_url', image_url: { url: shot.url } },
+      { type: 'image_url', image_url: { url: shot.url }, [IMAGE_PIXEL_SIZE]: shot.size },
     ] };
   }
 

@@ -1034,7 +1034,7 @@ const { check } = useConfigReadiness();
         commands={[
           { label: '新建对话', run: handleNewChat },
           ...(openTerminal ? [{ label: '打开终端窗口', run: openTerminal }] : []),
-          ...(browsingRemote || projectUploads.snapshot().length ? [{ label: '打开上传队列', run: projectUploads.show }] : []),
+          ...(browsingRemote || projectUploads.snapshot().length ? [{ label: '打开传输队列', run: projectUploads.show }] : []),
           ...(project?.path ? [{ label: '浏览本机目录', run: () => browseProject(project.id, false) }] : []),
           ...(project?.isLocal === false && project.ssh ? [{ label: '浏览远端目录', run: () => browseProject(project.id, true) }] : []),
           { label: '智能助手', run: () => { closePanel(); setPanel('assistant'); } },

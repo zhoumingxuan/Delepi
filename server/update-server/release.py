@@ -12,7 +12,7 @@ import tempfile
 
 import update_config
 
-VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-rc(?:\.[0-9]+)?)?")
 SHA = re.compile(r"[0-9a-f]{64}")
 CHANNELS = ("internet", "intranet")
 
@@ -53,6 +53,13 @@ def sha(path):
     return h.hexdigest()
 
 
+def release_order(version):
+    # 同一数字版本先排未编号 RC，再按编号递增，最后是正式版。
+    numbers, _, suffix = version.partition("-")
+    rc_number = suffix.partition(".")[2]
+    return tuple(map(int, numbers.split("."))), not suffix, int(rc_number) if rc_number else -1
+
+
 def validate(record):
     v = record["version"]
     platform, arch = release_target(record)
@@ -70,7 +77,7 @@ def validate(record):
             check(patch is None, "macOS 和 Linux 的新版清单只接受完整安装包")
         if patch:
             check(VERSION.fullmatch(patch["baseVersion"]) and SHA.fullmatch(patch["baseSha256"])
-                  and tuple(map(int, patch["baseVersion"].split("."))) < tuple(map(int, v.split(".")))
+                  and release_order(patch["baseVersion"]) < release_order(v)
                   and patch["size"] < record["setup"]["size"], "差分来源无效")
             items.append((patch, name + ".delta"))
     elif schema == 3:
@@ -239,7 +246,7 @@ def activate(settings, version, restore_from=None, platform="win10", arch="x64")
     if restore_from:
         check(active and active["version"] == restore_from, "被撤回的版本与当前版本不符")
     elif active:
-        check(tuple(map(int,version.split("."))) > tuple(map(int,active["version"].split("."))), "发布版本必须递增")
+        check(release_order(version) > release_order(active["version"]), "发布版本必须递增")
     for item in validate(record):
         selected = resolve(settings, record, item["sha256"])
         check(selected and sha(selected[1]) == item["sha256"], "对象缺失或校验失败")

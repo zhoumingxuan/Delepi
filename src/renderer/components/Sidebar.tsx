@@ -210,9 +210,12 @@ export const Sidebar = memo(function Sidebar({
           items: [{ key: 'edit', label: '编辑项目' }, { key: 'delete', label: '删除项目', danger: true }],
           onClick: ({ key }) => {
             if (key === 'edit') setEditor({ initial: project });
-            else modal.confirm({ title: '删除「' + project.name + '」？', content: '保留所有对话和本地文件。',
+            else modal.confirm({ title: '删除「' + project.name + '」？',
+              content: projectUploads.busyFor(project.id) ? '将取消该项目未完成的文件传输。所有对话和本地文件都会保留。' : '保留所有对话和本地文件。',
               okText: '删除项目', okButtonProps: { danger: true }, onOk: async () => {
-                if (await remove(project.id)) await selectHistory('');
+                if (!await remove(project.id)) return;
+                projectUploads.projectRemoved(project.id);
+                await selectHistory('');
               } });
           },
         }}><Button type="text" size="small" icon={<MoreOutlined />} aria-label="项目管理" title="项目管理" /></Dropdown>}

@@ -1,15 +1,14 @@
 /**
  * 执行子智能体的固定前缀为 system 和首条 user（原任务书 + 背景信息 + 当前任务日志）。
- * 只有增量消息用于触发压缩，生成摘要时仍需完整前缀以继承上次状态。
+ * 流结束时判定阈值，工具结果收齐后按固定前缀以外的消息确定切分位置。
  */
 import { readTaskLogBlock } from './executor-task-log';
-import { compressionCount, measureMessages } from '../llm/compression-window';
+import { compressionCount, countMessageChars, createCompressionTrigger } from '../llm/compression-window';
 import type OpenAI from 'openai';
 import { ExecutorContextCompressor, buildExecutorContextCompressionInstruction } from './executor-context-compressor';
 import type {
   ExecutorCompressionNoticePayload,
   ExecutorContextCompressionBlock,
-  ExecutorContextCompressionFacts,
 } from './executor-context-compressor';
 import type { ModelConfig } from '../llm/openai-client';
 
@@ -38,21 +37,7 @@ export function resolveAdapterHistoryResidency(adapter: unknown): 'client' | 'se
   return holder && holder.historyResidency === 'server' ? 'server' : 'client';
 }
 
-export function decideExecutorContextCompression(
-  messages: readonly OpenAI.Chat.ChatCompletionMessageParam[],
-  adapter: unknown,
-  signal: AbortSignal | undefined,
-  readThreshold: () => string,
-): ExecutorContextCompressionFacts | null {
-  const thresholdLabel = readThreshold();
-  const thresholdTokens = parseExecutorCompressionThreshold(thresholdLabel);
-  if (thresholdTokens === null || signal?.aborted || messages.length <= 2) return null;
-  if (resolveAdapterHistoryResidency(adapter) === 'server') return null;
-
-  const { chars: beforeChars, tokens } = measureMessages(messages, 2);
-  if (tokens < thresholdTokens) return null;
-  return { thresholdLabel, beforeMessageCount: messages.length, beforeChars };
-}
+type Continuation = { resetContinuation?: (retained: readonly object[]) => void };
 
 export interface ExecutorContextCompressionRunnerOptions {
   deliveryProtocol?: import('@shared/role-tools').DeliveryType['protocol'];
@@ -77,37 +62,52 @@ export interface ExecutorContextCompressionRunnerOptions {
 /** 每任务独立持有背景块。只在成功写入日志后或触发压缩时读盘。 */
 export function createExecutorContextCompressionRunner(
   options: ExecutorContextCompressionRunnerOptions,
-): { step: () => Promise<void>; markTaskLogChanged: () => void } {
+) {
   const { messages, adapter, signal, readThreshold, modelConfig,
           originalSystemMessage, originalUserContent, onNotice } = options;
   const compressor = new ExecutorContextCompressor({ signal, modelConfig, onNotice, deliveryProtocol: options.deliveryProtocol });
   let background = '';
   let logChanged = false;
-  return {
-    markTaskLogChanged: () => { logChanged = true; },
-    step: async () => {
-      const facts = decideExecutorContextCompression(messages, adapter, signal, readThreshold);
-      const count = facts ? compressionCount(messages.slice(2)) : 0;
+  const thresholdLabel = readThreshold();
+  const trigger = createCompressionTrigger(parseExecutorCompressionThreshold(thresholdLabel), messages);
+
+  async function step() {
+    if (!trigger.pending && !logChanged) return;
+    try {
+      if (signal?.aborted) return;
+      const server = resolveAdapterHistoryResidency(adapter) === 'server';
+      const count = trigger.pending ? compressionCount(messages.slice(2)) : 0;
+      // 只刷新任务日志时沿用服务端续接，原前缀不能就地改写。
+      if (server && (!count || typeof (adapter as Continuation).resetContinuation !== 'function')) return;
       if (!count && !logChanged) return;
-      // 服务端续接无法替换已发送的前缀，新日志仍随正常工具结果送达。
-      if (signal?.aborted || resolveAdapterHistoryResidency(adapter) === 'server') return;
       const log = await readTaskLogBlock(options.taskWorkspaceDir);
       if (signal?.aborted) return;
       const user = buildTaskMessage(originalUserContent, background, log);
-      if (!facts || !count) {
+      if (!count) {
         messages[1] = user;
       } else {
-        // 摘要请求只包含固定前缀和旧消息。保留的原对象仍关联 Responses 的原始输出。
         const end = 2 + count;
         const snapshot = messages.slice(0, end);
         snapshot[1] = user;
-        const block = await compressor.compress(snapshot, facts);
+        const block = await compressor.compress(snapshot, {
+          thresholdLabel, beforeMessageCount: messages.length, beforeChars: countMessageChars(messages, 2),
+        });
         if (block === null || signal?.aborted) return;
         background = block;
         applyCompressedBlock(messages, originalSystemMessage, originalUserContent, background, log, end);
+        if (server) (adapter as Continuation).resetContinuation?.(messages);
       }
       logChanged = false;
-    },
+    } finally {
+      trigger.reset();
+    }
+  }
+
+  return {
+    step,
+    recordTurn: trigger.recordTurn,
+    get pending() { return trigger.pending; },
+    markTaskLogChanged: () => { logChanged = true; },
   };
 }
 

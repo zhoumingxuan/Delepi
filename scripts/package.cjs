@@ -62,8 +62,16 @@ function buildLocal(target, channel) {
   run(env.npm_execpath, 'run', 'build');
   run('scripts/build-preset-python.ts', ...(target.variant ? ['--' + target.platform] : []));
   fs.rmSync(output, { recursive: true, force: true });
+  // 系统文件版本使用数字，应用、安装包和更新清单保留完整的 RC 版本。
+  const version = require('../package.json').version;
+  const numeric = version.replace(/-rc(?:\.\d+)?$/, '');
+  const versionArgs = [];
+  if (numeric !== version && target.platform !== 'linux') {
+    versionArgs.push('--config.buildVersion=' + numeric);
+    if (target.platform === 'mac') versionArgs.push('--config.mac.bundleShortVersion=' + numeric);
+  }
   run(require.resolve('electron-builder/cli.js'), '--config', 'electron-builder' + target.variant + '.yml',
-    '--' + target.arch, '--publish', 'never');
+    ...versionArgs, '--' + target.arch, '--publish', 'never');
 }
 
 async function main(args) {

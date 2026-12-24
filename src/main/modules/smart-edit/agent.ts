@@ -76,13 +76,31 @@ export class SmartEditAssistant {
     const { baseUrl, model, multimodal, showThinking, thinkingLevel } = settings;
     const { actions } = this;
     const controller = new AbortController();
-    this.controller = controller;
     const { signal } = controller;
     const emit = (update: AssistantUpdate) => {
       if (!signal.aborted) actions.send({ requestId, update });
     };
     const computer = multimodal && supportsDesktopInput()
       ? new ComputerUse(signal, reason => this.stop(reason), shortcut => emit({ type: 'computer', shortcut }), actions.desktopHost) : undefined;
+    const systemMessage = buildSmartEditSystemPrompt(actions.activeMemoryItems(), !!computer);
+    const api = { baseUrl, model, apiKey: apiKey || 'no-key' };
+    const user = { role: 'user', content: `## 用户最新输入内容
+- 时间：${askedAt}
+- 内容：
+${question}` };
+    const context = createAssistantContext(this.history, systemMessage, user, api, signal,
+      status => emit({ type: 'compression', status }));
+    const { messages } = context;
+    let pendingTools: { role: 'tool'; tool_call_id: string; content?: string }[] = [];
+    const saveInterrupted = () => {
+      const status = signal.aborted ? '已停止回答' : '回答中断';
+      const missing = JSON.stringify({ success: false, message: `${status}，未收到工具结果。` });
+      const results = pendingTools.map(tool => ({ ...tool, content: tool.content ?? missing }));
+      this.history = context.history([...results, { role: 'assistant', content: status }]);
+    };
+    // stop 返回后即可追问或清空。同步保存，避免旧请求在异步退出时覆盖新对话。
+    this.controller = controller;
+    signal.addEventListener('abort', saveInterrupted, { once: true });
     let adapter: ProtocolAdapter | undefined;
     try {
       if (settings.hasMcp && !this.mcp) {
@@ -90,8 +108,6 @@ export class SmartEditAssistant {
         signal.throwIfAborted();
         this.mcp = mcp;
       }
-      const systemMessage = buildSmartEditSystemPrompt(actions.activeMemoryItems(), !!computer);
-      const api = { baseUrl, model, apiKey: apiKey || 'no-key' };
       const { tools, execute } = createAssistantTools({
         signal, computer, mcp: this.mcp, preparePython: actions.preparePython,
         visionModelConfig: multimodal ? api : undefined,
@@ -107,19 +123,10 @@ export class SmartEditAssistant {
         if (delta && (type === 'content' || showThinking)) emit({ type, delta });
       });
 
-      const user = { role: 'user', content: `## 用户最新输入内容
-- 时间：${askedAt}
-- 内容：
-${question}` };
-      const context = createAssistantContext(this.history, systemMessage, user, api, signal,
-        status => emit({ type: 'compression', status }));
-      const { messages } = context;
       let requestMessages: typeof messages | undefined;
       while (true) {
         signal.throwIfAborted();
         if (!requestMessages) {
-          await context.step();
-          signal.throwIfAborted();
           const observation = computer?.takeObservation();
           requestMessages = observation ? [...messages, observation] : messages;
         }
@@ -135,24 +142,33 @@ ${question}` };
           emit({ type: 'discardMessage' });
           continue;
         }
-        requestMessages = undefined;
         if (finished.status !== 'completed') throw new Error(finished.error?.message ??
           (finished.incompleteReason === 'content_filter' ? '模型服务拦截了这次回答' : '回答未完成，请缩小问题范围后重试'));
-        messages.push(turn.assistantMessage ?? { role: 'assistant', content: content || null,
-          ...(toolCalls.length && { tool_calls: toolCalls }), ...(reasoning && { reasoning_content: reasoning }) });
-        context.recordTurn(finished.usage);
+        context.recordTurn(finished.usage, requestMessages, {
+          role: 'assistant', content, reasoning_content: reasoning, tool_calls: toolCalls,
+        });
+        requestMessages = undefined;
+        const assistant = turn.assistantMessage ?? { role: 'assistant', content: content || null,
+          ...(toolCalls.length && { tool_calls: toolCalls }), ...(reasoning && { reasoning_content: reasoning }) };
+        // Chat 适配器在工具轮将 content 置空，保留同轮已展示的正文。
+        messages.push(content && assistant.content == null ? { ...assistant, content } : assistant);
+        pendingTools = toolCalls.map(call => ({ role: 'tool', tool_call_id: call.id }));
         emit({ type: 'turn', content, thinking: showThinking ? reasoning : undefined,
           calls: toolCalls.map(call => ({ id: call.id, ...call.function })) });
+        signal.throwIfAborted();
         if (!toolCalls.length) {
+          await context.step();
+          signal.throwIfAborted();
           if (!content.trim()) continue;
-          // 只提交完成的问答，停止或出错时不改写上一次对话。
           this.history = context.history();
           return;
         }
         const firstQuestion = toolCalls.find(call => call.function.name === 'ask_user');
         if (firstQuestion) computer?.pause();
         let desktopFailed = false;
-        const run = async (item: typeof toolCalls[number], input: unknown) => {
+        const run = async (index: number) => {
+          signal.throwIfAborted();
+          const item = toolCalls[index];
           const { id, function: call } = item;
           let result;
           try {
@@ -161,7 +177,7 @@ ${question}` };
               if (firstQuestion) throw Error('请先等待用户答复，再操作电脑。');
               if (desktopFailed) throw Error('上一步桌面操作失败，请重新查看界面。');
             }
-            result = await execute(call.name, input, id);
+            result = await execute(call.name, args[index], id);
           } catch (error) {
             if (call.name.startsWith('computer_')) {
               desktopFailed = true;
@@ -171,23 +187,27 @@ ${question}` };
           }
           signal.throwIfAborted();
           const content = JSON.stringify(result);
+          pendingTools[index].content = content;
           emit({ type: 'result', id, success: result.success, result: content });
-          return { role: 'tool' as const, tool_call_id: id, content };
         };
         // 同一桌面的操作按模型给出的顺序执行，其余工具保持并行。
         let desktop: Promise<unknown> = Promise.resolve();
-        const results = await Promise.all(toolCalls.map((call, index) => {
-          if (!call.function.name.startsWith('computer_')) return run(call, args[index]);
-          const job = desktop.then(() => run(call, args[index]));
+        await Promise.all(toolCalls.map((call, index) => {
+          if (!call.function.name.startsWith('computer_')) return run(index);
+          const job = desktop.then(() => run(index));
           desktop = job;
           return job;
         }));
-        messages.push(...results);
+        messages.push(...pendingTools);
+        pendingTools = [];
+        await context.step();
       }
     } catch (error) {
       if (signal.aborted) throw Error(typeof signal.reason === 'string' ? signal.reason : '已停止回答');
+      saveInterrupted();
       throw error;
     } finally {
+      signal.removeEventListener('abort', saveInterrupted);
       computer?.close();
       adapter?.close();
       if (this.controller === controller) this.controller = undefined;

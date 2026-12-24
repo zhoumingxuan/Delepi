@@ -227,7 +227,9 @@ export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
   const tree = useMemo(() => ({
     target, actions, history: select, repository: (folder: string) => setRepository({ folder }), refresh,
     upload: typeof target === 'string' ? undefined : upload,
-  }), [target, actions, refresh, upload]);
+    download: typeof target === 'string' ? undefined : (relative: string) =>
+      projectUploads.download({ projectId, projectName, target, relative }),
+  }), [target, actions, refresh, upload, projectId, projectName]);
   const local = typeof target === 'string';
   const host = local ? '' : target.host.includes(':') ? `[${target.host}]` : target.host;
   const address = local ? '本机目录' : `${target.username}@${host}${target.port === 22 ? '' : ':' + target.port}`;
@@ -252,7 +254,7 @@ export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
         </Button>
       </Dropdown> : <>{local ? <HddOutlined /> : <CloudServerOutlined title={address} />}{label}</>}
       <span className="root-actions" ref={setActions} inert={access.offline} />
-      {!local && <Button type="text" size="small" title="上传队列" aria-label="上传队列"
+      {!local && <Button type="text" size="small" title="传输队列" aria-label="传输队列"
         onClick={projectUploads.show} icon={<UnorderedListOutlined />} />}
       {!access.problem && !access.offline && <Button type="text" size="small" aria-label="刷新目录" title="刷新目录" icon={<ReloadOutlined />}
         onClick={() => refresh()} />}

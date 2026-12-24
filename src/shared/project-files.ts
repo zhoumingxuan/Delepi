@@ -40,15 +40,18 @@ export type VersionSource = { target: string | ProjectSsh; relative: string };
 export type UploadSource = { path: string; name: string; size: number };
 export type UploadFileVersion = { size: number; mtime: number; mode: number; uid: number; gid: number };
 export type UploadCheck = { projectId: string; target: ProjectSsh; relative: string; names: string[] };
+export type ProjectTransfer = { id: string; projectId: string; target: ProjectSsh; relative: string };
 export type UploadConflict = { name: string; existing?: UploadFileVersion };
-export type ProjectUpload = {
-  id: string; projectId: string; target: ProjectSsh; relative: string; path: string; keepBoth?: boolean;
+export type ProjectUpload = ProjectTransfer & {
+  path: string; keepBoth?: boolean;
   overwrite?: UploadFileVersion;
 };
 export type UploadProgress = { id: string; sent: number; total: number };
-export type UploadResult = { name: string } | { conflict: true; existing?: UploadFileVersion } | { cancelled: true } | FileError;
+export type UploadResult = { name: string; size?: number } | { conflict: true; existing?: UploadFileVersion } | { cancelled: true } | FileError;
+// path 始终为本机路径，name 为目标文件名。旧记录缺省为上传。
+export type TransferInfo = { direction?: 'upload' | 'download'; sourceName?: string; sizeKnown?: boolean };
 export const uploadHistoryStates = ['done', 'failed', 'cancelled', 'skipped'] as const;
-export type UploadHistoryEntry = UploadSource & {
+export type UploadHistoryEntry = UploadSource & TransferInfo & {
   id: string; projectId: string; projectName: string; directory: string;
   state: typeof uploadHistoryStates[number]; error?: string; finishedAt: number;
 };
@@ -130,6 +133,9 @@ export interface ProjectFiles {
   checkRoot: (target: VersionSource['target']) => Promise<FileError | null>;
   modify: (request: TreeRequest) => Promise<{ ok: true } | FileError>;
   saveAs: (file: VersionSource) => Promise<{ path: string } | FileError | null>;
+  selectDownload(request: ProjectTransfer): Promise<{ path: string; name: string } | FileError | null>;
+  download(id: string): Promise<UploadResult>;
+  revealDownload(id: string): Promise<FileError | null>;
   pathsForUpload(files: File[]): string[];
   selectUploadFiles(paths?: string[]): Promise<UploadSource[] | FileError>;
   checkUploads(request: UploadCheck): Promise<UploadConflict[] | FileError>;

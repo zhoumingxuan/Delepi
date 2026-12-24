@@ -547,6 +547,7 @@ function normalizeExecutorToolCalls(rawToolCalls: unknown[]): {
  */
 async function completeExecutorTurn(options: {
   assistantConfig: AssistantRuntimeConfig;
+  includeUsage: boolean;
 /** 任务级适配器实例（runDelegatedTask 创建/init/finally close） */
   adapter: ProtocolAdapter;
   messages: RuntimeMessage[];
@@ -583,7 +584,7 @@ async function completeExecutorTurn(options: {
   });
   const streamResult = await options.adapter.sendMessage(
     options.messages as unknown as Array<Record<string, unknown>>,
-    { multimodal: false, signal: options.signal },
+    { multimodal: false, signal: options.signal, includeUsage: options.includeUsage },
   );
 
   // 聚合收口：把聚合后的 reasoning 以 reasoning_content 挂回 assistantMessage
@@ -915,7 +916,7 @@ export async function runDelegatedTask(
     ? options.recordSession.adoptMessages(initialMessages)
     : initialMessages;
 
-  // 阈值只统计下标 2 起的增量。摘要读取完整历史，每次重建均从原任务书开始。
+  // 原任务书始终保留，压缩成功后用它重建前缀。
   const executorCompressionBase = {
     originalSystemMessage: initialMessages[0],
     originalUserContent: String(initialMessages[1]?.content ?? ''),
@@ -1001,9 +1002,6 @@ export async function runDelegatedTask(
   // 工具调用循环
   while (true) {
 
-    // 上轮工具均已结束。先更新任务日志和压缩上下文，再投递排队中的新提示。
-    await executorCompression.step();
-
 // 任务级交互消息·安全点二（工具批次结束/循环轮起点）：到达此点必经 Promise.all 汇聚
     //   （并发批次全部结束）+ 全部 role:'tool' 已 push 同步收口，或无工具轮回填
     //   continue；批次期间到达的排队消息在此注入（序位=数组末尾），本轮请求即携带——
@@ -1011,6 +1009,7 @@ export async function runDelegatedTask(
     options.recordSession?.consumePendingUserMessages();
     const { assistantMessage, content: turnContent, finished, bindHistoryMessage } = await completeExecutorTurn({
       assistantConfig: options.assistantConfig,
+      includeUsage: !!options.runtimeSettingsSnapshot.executorContextCompressionThreshold,
       adapter,
       messages: runtimeMessages,
       tools: delegatedExecutorTools,
@@ -1026,6 +1025,7 @@ export async function runDelegatedTask(
       onStreamRetry: options.onStreamRetry,
     });
 
+    executorCompression.recordTurn(finished?.usage, runtimeMessages, { ...assistantMessage, content: turnContent });
     const {
       toolCalls,
       prebuiltResults: invalidToolCallResults,
@@ -1053,11 +1053,8 @@ export async function runDelegatedTask(
         success: true, summary: turnContent, reportId: '', result: null,
         warnings: [], errors: [], temporaryPaths: [],
       };
-      break;
-    }
-
-    if (assistantContent) {
-      const parseResultPayload = protocol === 'report' ? await parseExecutorStructuredPayload({
+    } else if (assistantContent) {
+      const parseResultPayload = protocol === 'report' && !toolCalls.length ? await parseExecutorStructuredPayload({
         raw: assistantContent,
         taskWorkspaceDir: options.taskWorkspaceDir,
       }) : null;
@@ -1073,19 +1070,19 @@ export async function runDelegatedTask(
         );
         if (reportIdConsistent) {
           structuredPayload = parseResultPayload.payload;
-          break;
+        } else {
+          sendFinalOutputReportIdMismatchSystemVerificationMessage();
         }
-        sendFinalOutputReportIdMismatchSystemVerificationMessage();
       }
 
       // 未命中最终输出判定 = 中间轮 content：以 assistantContent 原文（不剥任何标记、不做任何
       // 回复判定）直接落一条完成态（非 loading）条目写入记录存储，供前端一次性原样渲染（store
       // 内部幂等：冻结态 no-op、空正文不落条目），随后任务继续执行（不终止、不修复轮）
-      options.recordSession?.sealAssistantReply(assistantContent);
+      if (!structuredPayload) options.recordSession?.sealAssistantReply(assistantContent);
     }
 
-    // ③ tool_calls：无工具调用且 content 未构成最终输出（中间轮回复/未回复）→ 回填真实上下文后
-    //   任务继续（不终止、不修复轮）
+    if (structuredPayload && !executorCompression.pending) break;
+    // 命中阈值时，最终答复也参与保留区的切分。
     const historyMessage = buildRuntimeAssistantMessage({
       content: assistantContent,
       reasoning: thinking,
@@ -1093,7 +1090,11 @@ export async function runDelegatedTask(
     }) as RuntimeMessage;
     bindHistoryMessage?.(historyMessage);
     runtimeMessages.push(historyMessage);
-    if (toolCalls.length === 0) continue;
+    if (toolCalls.length === 0) {
+      await executorCompression.step();
+      if (structuredPayload) break;
+      continue;
+    }
 
     const threads: Promise<{ id: string; result: ToolResult }>[] = [];
     const invalidToolCallResultById = new Map(
@@ -1190,6 +1191,7 @@ export async function runDelegatedTask(
         content: stringifyToolResult(logAppended ? { ...execution, data: undefined } : execution),
       });
     }
+    await executorCompression.step();
   }
 
   try {

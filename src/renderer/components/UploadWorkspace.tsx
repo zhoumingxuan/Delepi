@@ -1,8 +1,8 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Alert, App, Badge, Button, Checkbox, ConfigProvider, Empty, Flex, Listy, Modal, Progress, Spin, Tooltip, Typography, theme, type ListyRef } from 'antd';
 import {
-  ClearOutlined, CloseCircleOutlined, CloudUploadOutlined, DeleteOutlined,
-  FileOutlined, MinusOutlined, ReloadOutlined, StopOutlined, UpOutlined,
+  ClearOutlined, CloseCircleOutlined, CloudDownloadOutlined, CloudUploadOutlined, DeleteOutlined,
+  FolderOpenOutlined, MinusOutlined, ReloadOutlined, StopOutlined, SwapOutlined, UpOutlined,
 } from '@ant-design/icons';
 import type { UploadHistoryEntry } from '@shared/project-files';
 import { pending, projectUploads as queue, uploadDirectory, type UploadItem } from '../lib/project-uploads';
@@ -22,13 +22,19 @@ function duration(seconds: number) {
   return Math.ceil(seconds / 360) / 10 + ' 小时';
 }
 
-const labels = {
-  waiting: '等待上传', sending: '上传中', cancelling: '正在取消', cancelled: '已取消',
-  skipped: '已跳过', done: '已上传', failed: '上传失败',
-};
-
 type Row = UploadItem | UploadHistoryEntry;
 const { Text } = Typography;
+const direction = (item: Row) => item.direction === 'download' ? '下载' : '上传';
+
+function useRevealDownload() {
+  const { message } = App.useApp();
+  return useCallback(async (id: string) => {
+    try {
+      const result = await window.electronAPI.projectFiles.revealDownload(id);
+      if (result?.error) message.warning(result.error);
+    } catch { message.error('无法打开下载位置'); }
+  }, [message]);
+}
 
 function UploadConfirmation() {
   const request = useSyncExternalStore(queue.subscribe, queue.confirmation);
@@ -49,7 +55,7 @@ function UploadConfirmation() {
       <Text strong title={file.path}>{file.name}</Text>
       <Text type="secondary">{file.projectName} · {uploadDirectory(file)}</Text>
       {existing ? <Text>远端 {bytes(existing.size)} · 本机 {bytes(file.size)}</Text> :
-        <Text>{occupied ? '同名文件已在本次选择或上传队列中，将自动重命名。' : '远端同名项无法覆盖，将自动重命名。'}</Text>}
+        <Text>{occupied ? '已选择同名文件，将自动重命名。' : '远端同名项无法覆盖，将自动重命名。'}</Text>}
       {remaining > 0 && <Checkbox checked={all} onChange={event => setAll(event.target.checked)}>
         对其余 {remaining} 个同类文件执行相同操作
       </Checkbox>}
@@ -59,20 +65,24 @@ function UploadConfirmation() {
 
 function UploadStatus({ item }: { item: Row }) {
   const { state, size, error } = item;
+  const action = direction(item);
   if (state === 'sending') {
     const { sent, speed } = item;
-    const saving = sent === size && size > 0;
-    const percent = size ? Math.floor(sent * 100 / size) : 0;
+    const saving = sent === size && (size > 0 || item.sizeKnown);
+    const percent = saving ? 100 : size ? Math.min(99, Math.floor(sent * 100 / size)) : 0;
+    const remaining = speed > 0 && sent < size ? '约剩 ' + duration((size - sent) / speed) : '';
     return <>
       <Flex className="upload-transfer" align="center" gap="small">
-        <Text className="upload-state">{saving ? '正在保存' : sent ? percent + '%' : '正在连接'}</Text>
-        <Progress className="upload-bar" size="small" percent={percent} status="active" showInfo={false} aria-label="上传进度" />
+        <Text className="upload-state">{saving ? '正在保存' : item.sizeKnown || sent ? <><span>{action}中 </span>{percent}%</> : '正在连接'}</Text>
+        <Progress className="upload-bar" size="small" percent={percent} status="active" showInfo={false} aria-label={action + '进度'} />
       </Flex>
-      {!saving && speed > 0 && <Text type="secondary" className="upload-detail">
-        约剩 {duration((size - sent) / speed)} · <span className="upload-speed">{bytes(speed)}/s</span>
+      {remaining && <Text type="secondary" className="upload-detail" title={remaining + ' · ' + bytes(speed) + '/s'}>
+        <span className="transfer-eta">{remaining} · </span><span className="upload-speed">{bytes(speed)}/s</span>
       </Text>}
     </>;
   }
+  const labels = { waiting: '等待' + action, cancelling: '正在取消', cancelled: '已取消',
+    skipped: '已跳过', done: '已' + action, failed: action + '失败' };
   const status = state === 'done' ? 'success' : state === 'failed' ? 'error' : 'default';
   return <>
     <Badge className="upload-result" status={status} text={
@@ -83,39 +93,55 @@ function UploadStatus({ item }: { item: Row }) {
 }
 
 const timeFormat = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+const shortTimeFormat = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 const fullTimeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'long' });
 function UploadTime({ value }: { value: number }) {
-  return <time dateTime={new Date(value).toISOString()} title={fullTimeFormat.format(value)}>{timeFormat.format(value)}</time>;
+  return <time dateTime={new Date(value).toISOString()} title={fullTimeFormat.format(value)}>
+    <span>{timeFormat.format(value)}</span><span>{shortTimeFormat.format(value)}</span>
+  </time>;
 }
 
 const UploadRow = memo(function UploadRow({ item, live }: { item: Row; live?: UploadItem }) {
   const { message } = App.useApp();
+  const reveal = useRevealDownload();
   const { state, name, size } = item;
   const extension = name.lastIndexOf('.');
-  const destination = 'target' in item
-    ? item.target.username + '@' + item.target.host + ' · ' + uploadDirectory(item)
-    : item.projectName + ' · ' + item.directory;
-  return <div className="upload-row" data-state={state}>
+  const downloading = item.direction === 'download';
+  const action = direction(item);
+  const remote = item.projectName + ' · ' + ('target' in item ? uploadDirectory(item) : item.directory);
+  const remoteFile = remote.replace(/\/$/, '') + '/' + (item.sourceName || name);
+  const location = downloading ? item.path.slice(0, -name.length) : remote;
+  const details = <div className="transfer-paths">
+    <span>来源</span><bdi>{downloading ? remoteFile : item.path}</bdi>
+    <span>目标</span><bdi>{downloading ? item.path : remoteFile}</bdi>
+  </div>;
+  return <div className="upload-row" data-state={state} data-direction={downloading ? 'download' : 'upload'}>
     <div className="upload-file">
-      <FileOutlined />
-      <Text className="upload-name" title={item.path + '\n→ ' + destination.replace(/\/$/, '') + '/' + name}
-        type={state === 'cancelled' || state === 'skipped' ? 'secondary' : undefined}>
-        <span>{extension > 0 ? name.slice(0, extension) : name}</span>
-        {extension > 0 && <span>{name.slice(extension)}</span>}
-      </Text>
-      <Flex align="center" gap="small" className="upload-size">
+      {downloading ? <CloudDownloadOutlined title="下载" aria-label="下载" /> : <CloudUploadOutlined title="上传" aria-label="上传" />}
+      <Tooltip title={details} placement="topLeft" styles={{ root: { maxWidth: 'min(32rem, 90vw)' } }}>
+        <Text className="upload-name" type={state === 'cancelled' || state === 'skipped' ? 'secondary' : undefined}>
+          <span>{extension > 0 ? name.slice(0, extension) : name}</span>
+          {extension > 0 && <span>{name.slice(extension)}</span>}
+        </Text>
+      </Tooltip>
+      <Flex align="center" className="upload-size">
         {item.finishedAt !== undefined && <UploadTime value={item.finishedAt} />}
-        <Text type="secondary">{state === 'sending' || state === 'cancelling' ? bytes(item.sent) + ' / ' : ''}{bytes(size)}</Text>
+        {item.sizeKnown !== false && <Text type="secondary">
+          {state === 'sending' || state === 'cancelling' ? bytes(item.sent) + ' / ' : ''}{bytes(size)}
+        </Text>}
+        <span className="transfer-location" title={location}>{action}到 {location}</span>
       </Flex>
     </div>
     <UploadStatus item={item} />
     <div className="upload-actions">
       {state === 'sending' || state === 'waiting' || state === 'cancelling'
         ? <Button type="text" danger={state === 'sending'} icon={<StopOutlined />} loading={state === 'cancelling'}
-          aria-label="取消上传" title="取消上传" onClick={() => void queue.cancel(item)} />
+          aria-label={'取消' + action} title={'取消' + action} onClick={() => void queue.cancel(item).catch(error => message.error(error.message))} />
         : <>
+          {downloading && state === 'done' &&
+            <Button type="text" title="在文件夹中显示" aria-label="在文件夹中显示" icon={<FolderOpenOutlined />} onClick={() => void reveal(item.id)} />}
           {live &&
-            <Button color="primary" variant="text" title="重试" aria-label="重试" icon={<ReloadOutlined />} onClick={() => void queue.retry(live).catch(error => message.error(error.message))} />}
+            <Button color="primary" variant="text" title={'重新' + action} aria-label={'重新' + action} icon={<ReloadOutlined />} onClick={() => void queue.retry(live).catch(error => message.error(error.message))} />}
           <Tooltip title="删除记录" placement="bottom">
             <Button className="upload-delete" type="text" aria-label="删除记录" icon={<DeleteOutlined />} onClick={() => queue.remove(item.id)} />
           </Tooltip>
@@ -130,7 +156,7 @@ function UploadRows({ rows, live }: { rows: Row[]; live: Map<string, UploadItem>
   const viewport = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(0);
   const virtual = rows.length > 50;
-  // 发起上传时回到队首，后续进度更新保留用户的滚动位置。
+  // 发起传输时回到队首，后续进度更新保留用户的滚动位置。
   useEffect(() => queue.onOpen(visible => {
     if (visible) listRef.current?.scrollTo(0);
   }), []);
@@ -169,7 +195,7 @@ function UploadList() {
   return <>
     {problem && <Alert type="error" showIcon title={problem} />}
     {rows.length ? <UploadRows rows={rows} live={live} /> :
-      <Empty className="uploads-empty" image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无上传记录" />}
+      <Empty className="uploads-empty" image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无传输记录" />}
   </>;
 }
 
@@ -178,11 +204,11 @@ function summary(collapsed: boolean) {
   const current = rows.find(item => item.state === 'sending' || item.state === 'cancelling');
   const waiting = rows.filter(item => item.state === 'waiting').length;
   const status: string[] = [];
-  if (current?.state === 'cancelling') status.push(labels.cancelling);
+  if (current?.state === 'cancelling') status.push('正在取消');
   else if (current) {
-    if (current.sent === current.size && current.size) status.push('正在保存');
-    else if (collapsed && current.size) status.push('当前文件 ' + Math.floor(100 * current.sent / current.size) + '%');
-    else status.push(labels.sending);
+    if (current.sent === current.size && (current.size || current.sizeKnown)) status.push('正在保存');
+    else if (collapsed && current.size) status.push(direction(current) + '中 ' + Math.floor(100 * current.sent / current.size) + '%');
+    else status.push(direction(current) + '中');
   }
   if (waiting) status.push(waiting + ' 项等待');
   return status.join(' · ');
@@ -195,13 +221,19 @@ function UploadSummary({ collapsed }: { collapsed: boolean }) {
 
 function BackgroundUploads() {
   const busy = useSyncExternalStore(queue.subscribe, queue.busy);
-  const failures = useSyncExternalStore(queue.subscribe, () => queue.snapshot().filter(item => item.state === 'failed').length);
+  const failures = useSyncExternalStore(queue.subscribe, () => {
+    if (queue.busy()) return '';
+    const failed = queue.snapshot().filter(item => item.state === 'failed');
+    if (!failed.length) return '';
+    const action = failed.every(item => direction(item) === direction(failed[0])) ? direction(failed[0]) : '传输';
+    return failed.length + ' 项' + action + '失败';
+  });
   if (!busy && !failures) return null;
   return <WorkspaceStatus>
     <Button className="background-uploads" size="small" type="text" danger={!busy}
-      icon={busy ? <CloudUploadOutlined /> : <CloseCircleOutlined />}
-      title={busy ? '查看上传队列' : '查看上传失败原因'} onClick={queue.show}>
-      {busy ? <>上传队列<UploadSummary collapsed /></> : <>{failures} 项上传失败 · <span>查看队列</span></>}
+      icon={busy ? <SwapOutlined /> : <CloseCircleOutlined />}
+      title={busy ? '查看传输队列' : '查看传输失败原因'} onClick={queue.show}>
+      {busy ? <UploadSummary collapsed /> : <>{failures} · <span>查看队列</span></>}
     </Button>
   </WorkspaceStatus>;
 }
@@ -213,6 +245,8 @@ function ClearButton() {
 }
 
 export function UploadWorkspace({ children }: { children: ReactNode }) {
+  const { message } = App.useApp();
+  const reveal = useRevealDownload();
   const [open, setOpen] = useState(false);
   const busy = useSyncExternalStore(queue.subscribe, queue.busy);
   const [collapsed, collapse] = useState(false);
@@ -221,6 +255,15 @@ export function UploadWorkspace({ children }: { children: ReactNode }) {
   const preferred = usePaneSide('uploads');
   const [narrow, setNarrow] = useState(false);
   const sideways = preferred === 'left' || preferred === 'right';
+  useEffect(() => queue.onDownloaded(({ id, name }) => {
+    void message.success({
+      key: 'project-download', duration: 4,
+      content: <span className="download-complete">
+        已下载<span title={name}>{name}</span>
+        <Button type="link" size="small" onClick={() => void reveal(id)}>在文件夹中显示</Button>
+      </span>,
+    });
+  }), [message, reveal]);
   useLayoutEffect(() => {
     if (!open || !sideways) return;
     const node = layout.current!;
@@ -233,11 +276,13 @@ export function UploadWorkspace({ children }: { children: ReactNode }) {
   useEffect(() => queue.onOpen(visible => {
     setOpen(visible);
     collapse(false);
-    if (visible) popup?.focus();
-    else detach(undefined);
-  }), [popup]);
+    if (visible) {
+      message.destroy('project-download');
+      popup?.focus();
+    } else detach(undefined);
+  }), [message, popup]);
   const side = collapsed || (sideways && narrow) ? 'bottom' : preferred;
-  const toggle = collapsed ? '展开上传队列' : '收起上传队列';
+  const toggle = collapsed ? '展开传输队列' : '收起传输队列';
   const close = () => { detach(undefined); setOpen(false); };
   return <div className="upload-layout" ref={layout} data-uploads={side}>
     {children}
@@ -245,15 +290,15 @@ export function UploadWorkspace({ children }: { children: ReactNode }) {
     {!open && <BackgroundUploads />}
     {open && <PanelWindow popup={popup} onWindowClose={close}>
       {!popup && !collapsed && <PaneDivider pane="uploads" side={side} />}
-      <aside className="project-uploads" aria-label="上传队列" data-collapsed={collapsed}>
+      <aside className="project-uploads" aria-label="传输队列" data-collapsed={collapsed}>
         <DockTitle pane="uploads" className="upload-heading" disabled={!!popup}>
-          <strong>上传队列</strong>
-          {!popup && <DockClose label="关闭上传队列" title={busy ? '关闭面板，上传继续' : undefined} onClose={close} />}
+          <strong>传输队列</strong>
+          {!popup && <DockClose label="关闭传输队列" title={busy ? '关闭面板，传输继续' : undefined} onClose={close} />}
           <UploadSummary collapsed={collapsed} />
           <ClearButton />
           {!popup && <Button type="text" className="upload-toggle" size="small" title={toggle} aria-label={toggle}
             onClick={() => collapse(!collapsed)} icon={collapsed ? <UpOutlined /> : <MinusOutlined />} />}
-          <WindowButton popup={popup} label="上传队列" move={next => { collapse(false); detach(next); }} />
+          <WindowButton popup={popup} label="传输队列" move={next => { collapse(false); detach(next); }} />
         </DockTitle>
         {!collapsed && <ConfigProvider componentSize="small" theme={{ algorithm: theme.compactAlgorithm }}>
           <UploadList />

@@ -29,6 +29,7 @@ export function isActiveUpload(input: unknown, directory: string, name: string) 
 export async function withProjectPath<T>(
   input: unknown, relative: unknown, fallback: string,
   run: (sftp: SFTPWrapper, path: string) => Promise<T>,
+  signal?: AbortSignal,
 ): Promise<T | { error: string }> {
   const target = projectSsh(input);
   if (!target || typeof relative !== 'string' || (relative && !relative.split('/').every(validName))) {
@@ -43,7 +44,7 @@ export async function withProjectPath<T>(
         throw new ProjectFileError('文件位置已变化，请刷新目录');
       }
       return run(sftp, path);
-    });
+    }, signal);
   } catch (error) {
     return { error: error instanceof SshError || error instanceof ProjectFileError ? error.message : fallback };
   }
