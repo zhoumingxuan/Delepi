@@ -1,9 +1,10 @@
 'use strict';
 
-// macOS / Linux 的完整安装包（dmg / AppImage）就是更新包：客户端整包下载，不再生成字节区间差分。
+// Mac 归档完整安装包和独立主程序更新包。Linux 沿用完整 AppImage。
 const fs = require('node:fs');
 const path = require('node:path');
-const { describe, digest, fullInputs, readCache, matches, replaceArtifacts, validUpdate } = require('./package-files.cjs');
+const { execFileSync } = require('node:child_process');
+const { describe, digest, fingerprint, fullInputs, readCache, matches, replaceArtifacts, validUpdate } = require('./package-files.cjs');
 const { join } = path;
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 
@@ -21,6 +22,11 @@ function createRelease({ platform, arch }, root = path.resolve(__dirname, '..'),
   const ext = platform === 'mac' ? 'dmg' : 'AppImage';
   const fileArch = platform === 'linux' && arch === 'x64' ? 'x86_64' : arch;
   const name = 'Delepi-' + version + '-' + platform + '-' + fileArch + '.' + ext;
+  const mac = platform === 'mac';
+  const updateName = 'Delepi-Update-' + version + '-mac-' + arch + '.dmg';
+  const updater = '更新 Delepi.app';
+  const validTree = (dir, receipt) => !mac || (fs.existsSync(join(dir, 'slim', updater)) &&
+    receipt.slim === fingerprint(dir, ['slim']));
   const archive = join(root, 'artifacts');
   const full = channel => join(archive, 'full', channel, target, version);
 
@@ -28,7 +34,8 @@ function createRelease({ platform, arch }, root = path.resolve(__dirname, '..'),
     const dir = full(channel);
     const cached = readCache(join(dir, 'build.json'));
     if (cached?.version === version && cached.setup?.fileName === name &&
-        cached.inputs === fullInputs(root, platform, arch, channel) && matches(join(dir, name), cached.setup)) {
+        cached.inputs === fullInputs(root, platform, arch, channel) && matches(join(dir, name), cached.setup) &&
+        validTree(dir, cached)) {
       console.log('构建输入未变，复用完整安装包', join(dir, name));
       return;
     }
@@ -40,7 +47,13 @@ function createRelease({ platform, arch }, root = path.resolve(__dirname, '..'),
     try {
       archiveFile(join(output, name), join(stage, name));
       const inputs = fullInputs(root, platform, arch, channel);
-      fs.writeFileSync(join(stage, 'build.json'), JSON.stringify({ platform, arch, channel, version, setup, inputs }));
+      const receipt = { platform, arch, channel, version, setup, inputs };
+      if (mac) {
+        fs.mkdirSync(join(stage, 'slim'));
+        fs.renameSync(join(output, updater), join(stage, 'slim', updater));
+        receipt.slim = fingerprint(stage, ['slim']);
+      }
+      fs.writeFileSync(join(stage, 'build.json'), JSON.stringify(receipt));
       replaceArtifacts([[stage, dir]]);
     } finally { fs.rmSync(stage, { recursive: true, force: true }); }
     console.log('完整安装包已就绪', join(dir, name));
@@ -61,9 +74,9 @@ function createRelease({ platform, arch }, root = path.resolve(__dirname, '..'),
     const parent = join(archive, channel, target);
     const dest = join(parent, version);
     fs.mkdirSync(parent, { recursive: true });
-    // 只有完整安装包，没有差分：release.json 不再带 update 字段。
     const info = { schemaVersion: 3, platform, arch, channel, version, id: setup.sha256, setup };
-    const inputs = JSON.stringify([setup.sha256, digest(__filename)]);
+    if (!validTree(dir, built)) throw Error('Mac 更新器缺失或校验失败，请运行 npm run release:mac-' + channel);
+    const inputs = JSON.stringify([setup.sha256, digest(__filename), ...(mac ? [built.slim] : [])]);
     if (validUpdate(dest, built.update, inputs)) {
       console.log('升级归档校验通过，复用', dest);
       return;
@@ -71,6 +84,12 @@ function createRelease({ platform, arch }, root = path.resolve(__dirname, '..'),
     const stage = fs.mkdtempSync(join(parent, '.build-'));
     try {
       archiveFile(join(dir, name), join(stage, name));
+      if (mac) {
+        execFileSync('/usr/bin/hdiutil', ['create', '-volname', 'Delepi ' + version + ' 更新',
+          '-srcfolder', join(dir, 'slim'), '-format', 'UDZO', join(stage, updateName)], { stdio: 'inherit' });
+        info.update = { ...describe(stage, updateName), type: 'slim' };
+        if (info.update.sha256 === setup.sha256 || !info.update.size) throw Error('Mac 更新包生成失败');
+      }
       fs.writeFileSync(join(stage, 'release.json'), JSON.stringify(info));
       built.update = { inputs, manifest: digest(join(stage, 'release.json')) };
       replaceArtifacts([[stage, dest]]);

@@ -73,9 +73,15 @@ def validate(record):
         items = [(record["setup"], name)]
         check(record.get("arch") == arch and record["id"] == record["setup"]["sha256"], "安装包标识无效")
         patch = record.get("update")
-        if schema == 3:
-            check(patch is None, "macOS 和 Linux 的新版清单只接受完整安装包")
-        if patch:
+        if schema == 3 and platform == "mac":
+            # 兼容仅有 setup 的旧发布清单。新更新包是独立的主程序 DMG。
+            if patch is not None:
+                check(isinstance(patch, dict) and patch.get("type") == "slim"
+                      and patch.get("sha256") != record["id"], "Mac 更新包无效")
+                items.append((patch, f"Delepi-Update-{v}-mac-{arch}.dmg"))
+        elif schema == 3:
+            check(patch is None, "Linux 的新版清单只接受完整安装包")
+        elif patch:
             check(VERSION.fullmatch(patch["baseVersion"]) and SHA.fullmatch(patch["baseSha256"])
                   and release_order(patch["baseVersion"]) < release_order(v)
                   and patch["size"] < record["setup"]["size"], "差分来源无效")
@@ -153,6 +159,14 @@ def allows_update_package(version):
     return not prerelease
 
 
+def select_mac(record, version):
+    """Mac 仅向高于 1.0.7 的客户端下发独立更新包，旧清单继续使用全量包。"""
+    parsed = parse_client_version(version)
+    if parsed and parsed[0] > (1, 0, 7, 0) and record["schemaVersion"] == 3 and record.get("update"):
+        return record["update"]
+    return record["setup"]
+
+
 def select(record, version, build_id):
     """按客户端 version 阈值选包。
 
@@ -161,6 +175,8 @@ def select(record, version, build_id):
     - v3：version >= 1.0.2 且携带 buildId 时下发升级包，无需匹配来源版本。
     - 未满足对应条件或没有升级包时回退全量安装包。
     """
+    if record["platform"] == "mac":
+        return select_mac(record, version)
     patch = record.get("update")
     if (record["platform"] == "win10" and patch and allows_update_package(version)
             and build_id and (record["schemaVersion"] == 3 or build_id in patch["sources"])):

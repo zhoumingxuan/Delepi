@@ -2,7 +2,7 @@
  * 客户端自动更新：按平台调起安装器 / 给出人工替换指引
  *
  * win10：全量安装延迟退出，应用补丁等准备完成后再退出。
- * mac：shell.openPath 挂载 dmg，不自动退出，提示用户拖入 Applications；
+ * mac：挂载 DMG，启动对应的安装器或更新器。
  * linux：chmod 0o755 后提示用户退出应用并手动替换（运行中的 AppImage 无法自我覆盖，ETXTBSY）。
  */
 
@@ -111,20 +111,10 @@ export async function launchUpdateInstaller(
           message: 'macOS 安装包扩展名不是 .dmg。',
         };
       }
-      const openError = await shell.openPath(filePath);
-      if (openError) {
-        writeUpdateLog('ERROR', 'update.install', { version, launched: false, code: 'OPEN_PATH_FAILED' }, openError);
-        return {
-          launched: false,
-          code: UPDATE_ERROR_CODES.INSTALL_FAILED,
-          message: '安装映像未能打开，请在文件夹中手动打开。',
-        };
-      }
+      const { launchMacInstaller } = await import('./mac-installer');
+      await launchMacInstaller(filePath);
       writeUpdateLog('INFO', 'update.install', { version, launched: true, platform });
-      return {
-        launched: true,
-        message: '已打开 dmg，请把 Delepi 拖入 Applications 后重启。',
-      };
+      return { launched: true };
     }
 
     if (platform === 'linux') {

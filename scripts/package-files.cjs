@@ -67,7 +67,7 @@ function fullInputs(root, platform, arch, channel) {
     'requirements/requirements-preset-' + platform + '.txt', 'scripts/build-preset-python.ts',
     'scripts/release-win10.cjs', 'scripts/electron-native.cjs', 'scripts/package.cjs',
   ];
-  if (platform === 'mac') files.push('resources/icon-mac.icns');
+  if (platform === 'mac') files.push('resources/icon-mac.icns', 'scripts/mac');
   if (platform === 'win10') files.push('resources/installer.nsh', 'resources/icon.ico', 'cert/DelepiDev.pfx',
     'scripts/check-windows-runtime.cjs', 'scripts/sign.cjs');
   return [platform, arch, channel, fingerprint(root, files)].join('/');

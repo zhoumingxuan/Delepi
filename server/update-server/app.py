@@ -154,7 +154,10 @@ def check_update(request: Request) -> Response:
         if platform == "win10" and release["schemaVersion"] == 3 and chosen is release["update"]:
             payload["package"]["packageType"] = chosen["type"]
         delta = release.get("update")
-        if (platform != "win10" and delta and version == delta["baseVersion"]
+        if platform == "mac" and release["schemaVersion"] == 3:
+            if chosen is delta:
+                payload["package"]["packageType"] = chosen["type"]
+        elif (platform != "win10" and delta and version == delta["baseVersion"]
                 and releases.resolve(SETTINGS, release, delta["sha256"])):
             payload["delta"] = {k: delta[k] for k in ("size", "sha256", "baseSha256")}
         return JSONResponse(content=payload, headers=dict(_BASE_RESPONSE_HEADERS))

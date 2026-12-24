@@ -9,6 +9,12 @@ ShowInstDetails show
 !include "LogicLib.nsh"
 !define MUI_ICON "${ICON}"
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_TITLE "更新完成"
+!define MUI_FINISHPAGE_TEXT "Delepi 已更新至 ${VERSION}。"
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_TEXT "立即启动 Delepi"
+!define MUI_FINISHPAGE_RUN_FUNCTION "LaunchDelepi"
+!insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
 ; electron-builder 对 com.delepi.app 生成的安装键，旧版与当前版本共用。
@@ -16,6 +22,20 @@ ShowInstDetails show
 Var work
 Var installed
 Var reason
+
+Function LaunchDelepi
+  ; 新进程不能继承更新器的临时管道和 Electron 的 Node 运行模式。
+  System::Call 'kernel32::SetEnvironmentVariableW(w "DELEPI_UPDATE_PIPE", p 0) i'
+  System::Call 'kernel32::SetEnvironmentVariableW(w "DELEPI_UPDATE_NONCE", p 0) i'
+  System::Call 'kernel32::SetEnvironmentVariableW(w "ELECTRON_RUN_AS_NODE", p 0) i.r0'
+  StrCmp $0 0 launchFailed
+  ClearErrors
+  Exec '"$INSTDIR\Delepi.exe"'
+  IfErrors launchFailed
+  Return
+launchFailed:
+  MessageBox MB_ICONEXCLAMATION "更新已完成，请手动启动 Delepi。"
+FunctionEnd
 
 Function .onInit
   SetRegView 64
@@ -72,8 +92,11 @@ Section
     StrCpy $reason ""
   ${ElseIf} ${FileExists} "$work\failure.txt"
     FileOpen $1 "$work\failure.txt" r
-    FileReadUTF16LE $1 $reason
+    FileReadUTF16LE $1 $2
     FileClose $1
+    ${If} $2 != ""
+      StrCpy $reason $2
+    ${EndIf}
   ${EndIf}
 cleanup:
   SetOutPath "$INSTDIR"

@@ -7,6 +7,7 @@ import { app } from '../task-server/desktop';
 import { PROJECT_REMOTE_TIMEOUT_MS, projectSsh, targetKey } from '../../../shared/project-ssh';
 import { diffFileLimit, type VersionSource } from '../../../shared/project-files';
 import { resolveClientBinDir } from '../../utils/storage-paths';
+import { bundledRuntimePath } from '../update/bundled-runtime';
 import { digest, ProjectFileError } from './common';
 
 export type ProjectRoot = VersionSource['target'];
@@ -60,7 +61,7 @@ export async function hasCache(target: Exclude<ProjectRoot, string>) {
 export function gitAt(cwd: string, signal?: AbortSignal) {
   const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
   const { gitLocation, env } = setupEnvironment({
-    LOCAL_GIT_DIRECTORY: app.isPackaged ? path.join(process.resourcesPath, 'git') : path.resolve('node_modules/dugite/git'),
+    LOCAL_GIT_DIRECTORY: app.isPackaged ? bundledRuntimePath('git') : path.resolve('node_modules/dugite/git'),
     GIT_TERMINAL_PROMPT: '0',
     GIT_LITERAL_PATHSPECS: '1', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C',
   }, base);

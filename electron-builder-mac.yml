@@ -1,6 +1,7 @@
 appId: com.delepi.app
 productName: Delepi
 beforePack: ./scripts/electron-native.cjs
+afterSign: ./scripts/mac/installer.cjs
 artifactName: Delepi-${version}-mac-${arch}.dmg
 # 客户端自动更新：不声明 publish，避免生成第二套 latest.yml 版本真相
 directories:
@@ -25,6 +26,16 @@ extraResources:
     to: roles
     filter:
       - "**/*"
+dmg:
+  backgroundColor: "#ffffff"
+  window:
+    width: 420
+    height: 220
+  contents:
+    - type: file
+      path: release-mac/安装 Delepi.app
+      x: 210
+      y: 95
 mac:
   target: dmg
   icon: resources/icon-mac.icns

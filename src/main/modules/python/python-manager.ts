@@ -23,6 +23,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import type { SystemPythonInfo } from '../../types/python';
 import { resolveWindowsPowerShellPath } from '../../utils/windows-system-exe';
+import { bundledRuntimePath } from '../update/bundled-runtime';
 export type { SystemPythonInfo };
 
 // ================================================================
@@ -246,7 +247,7 @@ export class PythonManager {
 
   private getPythonBaseDir(): string {
     if (app.isPackaged) {
-      return path.join(process.resourcesPath, 'python');
+      return bundledRuntimePath('python');
     }
     const appPath = app.getAppPath();
     if (path.extname(appPath).toLowerCase() === '.asar') {

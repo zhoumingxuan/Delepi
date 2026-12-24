@@ -402,7 +402,9 @@ export function UpdatePrompt() {
           <Text>{snapshot?.latestVersion} 已下载，可安装。</Text>
           <div style={{ marginTop: 8 }}>
             <Text type="secondary">
-              安装会启动系统安装程序；Windows 启动后会退出 Delepi，请先保存正在进行的任务。
+              {snapshot?.platform === 'mac'
+                ? '安装时将自动退出 Delepi，请先保存工作。安装完成后可选择重新启动。'
+                : '安装会启动系统安装程序；Windows 启动后会退出 Delepi，请先保存正在进行的任务。'}
             </Text>
           </div>
         </div>
