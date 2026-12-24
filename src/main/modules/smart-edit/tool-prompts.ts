@@ -63,10 +63,11 @@ export const toolPrompts = {
   computer_screenshot: {
     description: `
 【自动化操作优先】
+【选屏】已知目标屏幕标识时直接截图。未知时先获取屏幕列表及布局，不填任何参数。
 【桌面观察】单独调用，返回显示器标识、截图尺寸和当前画面。目标清晰时直接使用本图。
 【窗口定位】active_window 标识前台窗口。main_window 中的 bounds 标出主窗口范围，assistant_panel 标出助手面板，assistant_collapse_button 标出收起按钮。区域坐标仅在本图内有效，实际可见范围以画面为准。
 `,
-    display_id: '显示器标识，取自 displays。全屏截图默认使用主屏，局部截图沿用上一张图所在的屏幕。',
+    display_id: '显示器标识，取自 displays。全屏截图必填，局部截图沿用上一张图所在的屏幕。',
     region: '仅在细节不清时局部重截。以上一张截图的左上角为原点，按像素指定起点和宽高。重截后原点重置。',
     delay_ms: '截图前等待的毫秒数，取值 0 至 10000，默认 0。',
   },

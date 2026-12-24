@@ -10,7 +10,11 @@ type Args = Record<string, unknown>;
 export type DesktopHost = {
   handle: Buffer; title: string; focused: boolean; window?: Rectangle; panel?: Rectangle; collapse?: Rectangle; stop?: Rectangle; panelFocused: boolean;
 };
-type Frame = Size & { display: Display; monitor: Rectangle; bounds: Rectangle; focus?: string; host?: DesktopHost };
+type Frame = {
+  display: Display; monitor: Rectangle; focus?: string; host?: DesktopHost;
+  // 原始全屏位图尺寸及当前截图在位图中的像素区域。
+  sourceSize: Size; region: Rectangle;
+};
 const stopShortcut = 'CommandOrControl+Shift+F12';
 const maxHoldMs = 5_000;
 const maxDurationMs = 10_000;
@@ -19,46 +23,44 @@ function sameRect(a?: Rectangle, b?: Rectangle) {
   return a === b || (!!a && !!b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height);
 }
 
-function screenshotSize({ width, height }: Size, density = 1) {
-  const scale = Math.min(density, Math.sqrt(1024 * 768 / (width * height)));
-  return { width: Math.max(1, Math.floor(width * scale)), height: Math.max(1, Math.floor(height * scale)) };
-}
-
-// 将矩形的两条边分别投影，覆盖边缘的非整像素；区域与目标屏不相交时不返回坐标。
-function project(rect: Rectangle | undefined, from: Rectangle, to: Rectangle): Rectangle | undefined {
+// 将系统区域投影到全屏位图，再按当前选区裁切，所有返回值都以当前图左上角为原点。
+function project(rect: Rectangle | undefined, { monitor, sourceSize, region }: Frame): Rectangle | undefined {
   if (!rect) return;
-  const sx = to.width / from.width, sy = to.height / from.height;
-  const x = Math.max(to.x, Math.floor(to.x + (rect.x - from.x) * sx));
-  const y = Math.max(to.y, Math.floor(to.y + (rect.y - from.y) * sy));
-  const right = Math.min(to.x + to.width, Math.ceil(to.x + (rect.x + rect.width - from.x) * sx));
-  const bottom = Math.min(to.y + to.height, Math.ceil(to.y + (rect.y + rect.height - from.y) * sy));
+  const left = rect.x - monitor.x, top = rect.y - monitor.y;
+  const x = Math.max(0, Math.floor(left * sourceSize.width / monitor.width) - region.x);
+  const y = Math.max(0, Math.floor(top * sourceSize.height / monitor.height) - region.y);
+  const right = Math.min(region.width, Math.ceil((left + rect.width) * sourceSize.width / monitor.width) - region.x);
+  const bottom = Math.min(region.height, Math.ceil((top + rect.height) * sourceSize.height / monitor.height) - region.y);
   if (right > x && bottom > y) return { x, y, width: right - x, height: bottom - y };
 }
 
-function selectedBounds(frame: Frame, value: unknown) {
+function selectedBounds({ region, display }: Frame, value: unknown) {
   const rect = value as Rectangle;
-  if (!rect || ![rect.x, rect.y, rect.width, rect.height].every(Number.isSafeInteger) ||
-      rect.width <= 0 || rect.height <= 0 || rect.x < 0 || rect.y < 0 ||
-      rect.x + rect.width > frame.width || rect.y + rect.height > frame.height) {
-    throw Error('请在最新截图范围内指定有效区域。');
+  const retry = `请省略 region，使用 display_id="${display.id}" 重新截取全屏。`;
+  for (const field of ['x', 'y', 'width', 'height'] as const) {
+    const min = field === 'x' || field === 'y' ? 0 : 1;
+    if (!Number.isSafeInteger(rect?.[field]) || rect[field] < min) {
+      throw Error(`截图参数 region.${field} 须为${min ? '正整数' : '非负整数'}。${retry}`);
+    }
   }
-  return project(rect, { x: 0, y: 0, width: frame.width, height: frame.height }, frame.bounds)!;
+  const right = rect.x + rect.width, bottom = rect.y + rect.height;
+  const reasons = [];
+  if (right > region.width) reasons.push(`x + width = ${right}，超过图宽 ${region.width}`);
+  if (bottom > region.height) reasons.push(`y + height = ${bottom}，超过图高 ${region.height}`);
+  if (reasons.length) throw Error(`截图区域越界，${reasons.join('，')}。${retry}`);
+  return { x: region.x + rect.x, y: region.y + rect.y, width: rect.width, height: rect.height };
 }
 
-function cropNative(image: NativeImage, monitor: Rectangle, bounds: Rectangle) {
+function nativePixels(image: NativeImage) {
   const scaleFactor = Math.max(...image.getScaleFactors());
-  // NativeImage.crop 接受逻辑坐标。先取最高分辨率的位图，避免 Retina 区域被缩小两次。
-  if (scaleFactor !== 1) {
-    const logical = image.getSize(scaleFactor);
-    const width = Math.round(logical.width * scaleFactor), height = Math.round(logical.height * scaleFactor);
-    const pixels = image.toBitmap({ scaleFactor });
-    image = pixels.length === width * height * 4
-      ? nativeImage.createFromBitmap(pixels, { width, height })
-      : nativeImage.createFromBuffer(image.toPNG({ scaleFactor }));
-  }
-  const rect = project(bounds, monitor, { x: 0, y: 0, ...image.getSize() });
-  if (!rect) throw Error('截图区域已失效，请重新获取全屏截图。');
-  return image.crop(rect);
+  if (scaleFactor === 1) return image;
+  // 将最高分辨率图层按原始像素取出，使裁切和 JPEG 编码使用同一张位图。
+  const logical = image.getSize(scaleFactor);
+  const width = Math.round(logical.width * scaleFactor), height = Math.round(logical.height * scaleFactor);
+  const pixels = image.toBitmap({ scaleFactor });
+  return pixels.length === width * height * 4
+    ? nativeImage.createFromBitmap(pixels, { width, height })
+    : nativeImage.createFromBuffer(image.toPNG({ scaleFactor }));
 }
 
 function inputBounds(display: Display) {
@@ -68,15 +70,16 @@ function inputBounds(display: Display) {
 }
 
 function position(frame: Frame, x: unknown, y: unknown) {
-  const { width, height, bounds } = frame;
-  if (typeof x !== 'number' || !Number.isInteger(x) || x < 0 || x >= width ||
-      typeof y !== 'number' || !Number.isInteger(y) || y < 0 || y >= height) {
-    throw Error('坐标超出截图范围，请按最新截图的像素尺寸定位。');
+  const { monitor, sourceSize, region } = frame;
+  if (typeof x !== 'number' || !Number.isInteger(x) || x < 0 || x >= region.width ||
+      typeof y !== 'number' || !Number.isInteger(y) || y < 0 || y >= region.height) {
+    const local = region.width !== sourceSize.width || region.height !== sourceSize.height;
+    throw Error(`坐标超出截图范围。请使用图内整数坐标，x 为 0 至 ${region.width - 1}，y 为 0 至 ${region.height - 1}。${local ? '局部截图以本图左上角为原点，不叠加裁切偏移。' : ''}`);
   }
-  // 按截图像素中心反算到截图时的系统矩形。两轴分别使用实图尺寸，避免取整误差累积。
+  // 在像素空间累加裁切偏移，最后一次性转换为系统坐标，保留 Retina 的奇数像素边界。
   return {
-    x: bounds.x + Math.floor((x + 0.5) * bounds.width / width),
-    y: bounds.y + Math.floor((y + 0.5) * bounds.height / height),
+    x: monitor.x + Math.floor((region.x + x + 0.5) * monitor.width / sourceSize.width),
+    y: monitor.y + Math.floor((region.y + y + 0.5) * monitor.height / sourceSize.height),
   };
 }
 
@@ -177,22 +180,28 @@ export class ComputerUse {
       throw Error('截图等待时间应为 0 到 10000 毫秒。');
     }
     if (delay_ms) await delay(delay_ms, undefined, { signal: this.signal });
+    const displays = screen.getAllDisplays();
+    if (display_id === undefined && region === undefined) {
+      const primaryId = screen.getPrimaryDisplay().id;
+      return ok('已获取显示器列表', {
+        displays: displays.map(display => ({
+          display_id: String(display.id), label: display.label, is_primary: display.id === primaryId,
+          system_bounds: inputBounds(display), scale_factor: display.scaleFactor,
+        })),
+      });
+    }
     const heldFrame = this.input.holding ? this.frame : undefined;
     const previous = region === undefined ? undefined : this.currentFrame();
     this.frame = undefined;
     if (previous && display_id !== undefined && display_id !== String(previous.display.id)) {
-      throw Error('局部截图只能使用上一张截图所在的显示器。');
+      throw Error('局部截图不能跨显示器。请省略 region 截取目标显示器的全屏画面。');
     }
-    const displays = screen.getAllDisplays();
-    const display = previous?.display ?? (display_id === undefined ? screen.getPrimaryDisplay()
-      : displays.find(d => String(d.id) === display_id));
-    if (!display) throw Error('找不到指定显示器，请重新查看主显示器。');
+    const display = previous?.display ?? displays.find(d => String(d.id) === display_id);
+    if (!display) throw Error('找不到指定显示器。请重新获取屏幕列表及布局，不填任何参数。');
     const monitor = previous?.monitor ?? inputBounds(display);
-    const bounds = previous ? selectedBounds(previous, region) : monitor;
+    const crop = previous && selectedBounds(previous, region);
     const density = process.platform === 'darwin' ? display.scaleFactor : 1;
-    const size = screenshotSize(bounds, density);
-    const thumbnailSize = previous
-      ? { width: Math.round(monitor.width * density), height: Math.round(monitor.height * density) } : size;
+    const thumbnailSize = { width: Math.round(monitor.width * density), height: Math.round(monitor.height * density) };
     const host = previous ? await this.checkedHost(previous) : this.readHost ? await this.readHost() : undefined;
     this.signal.throwIfAborted();
     const focus = this.windows.activeId();
@@ -208,30 +217,30 @@ export class ComputerUse {
     if (!source || source.thumbnail.isEmpty()) throw Error('无法获取该显示器的画面，请检查屏幕录制权限。');
     const active = this.windows.active();
     if (active?.id !== focus) throw Error('截图过程中前台窗口已改变，请重新截图。');
-    let image = previous ? cropNative(source.thumbnail, monitor, bounds) : source.thumbnail;
-    image = image.resize(size);
-    const factors = image.getScaleFactors();
-    if (!factors.includes(1)) {
-      image = nativeImage.createFromBuffer(image.toPNG({ scaleFactor: factors[0] })).resize(size);
+    const full = nativePixels(source.thumbnail);
+    const sourceSize = full.getSize();
+    if (previous && (sourceSize.width !== previous.sourceSize.width || sourceSize.height !== previous.sourceSize.height)) {
+      throw Error('屏幕图像尺寸已变化，请重新截取全屏。');
     }
+    const image = crop ? full.crop(crop) : full;
     const { width, height } = image.getSize();
     const jpeg = image.toJPEG(86);
     if (!jpeg.length) throw Error('无法读取桌面截图。');
-    const canvas = { x: 0, y: 0, width, height };
+    const frame: Frame = { display, monitor, sourceSize, region: crop ?? { x: 0, y: 0, width, height }, focus, host };
     const main = host && {
       ...this.mainWindow(host),
-      bounds: project(host.window, bounds, canvas), assistant_panel: project(host.panel, bounds, canvas),
-      ...(host.focused && host.collapse && { assistant_collapse_button: project(host.collapse, bounds, canvas) }),
-      ...(host.focused && host.stop && { assistant_stop_button: project(host.stop, bounds, canvas) }),
+      bounds: project(host.window, frame), assistant_panel: project(host.panel, frame),
+      ...(host.focused && host.collapse && { assistant_collapse_button: project(host.collapse, frame) }),
+      ...(host.focused && host.stop && { assistant_stop_button: project(host.stop, frame) }),
     };
     const origin = previous ? '【局部截图】以本图左上角为原点，不加裁切偏移。' : '【桌面观察】';
     this.observation = { text: `${origin}本图 ${width} × ${height} 像素。左上角 (0, 0)，中心 (${Math.floor(width / 2)}, ${Math.floor(height / 2)})，右下角 (${width - 1}, ${height - 1})。`,
       url: buildDataUrl(jpeg, 'image/jpeg') };
     this.holdExpired = false;
-    this.frame = { display, monitor, bounds, width, height, focus, host };
+    this.frame = frame;
     return ok(previous ? '已获取局部截图' : '已获取桌面截图', {
       width, height, display_id: String(display.id), active_window: active, main_window: main,
-      displays: displays.map(d => ({ id: String(d.id), label: d.label })),
+      ...(crop && { image_coordinates: { x: [0, width - 1], y: [0, height - 1] } }),
     });
   }
 
@@ -267,10 +276,11 @@ export class ComputerUse {
     const frame = this.frame && this.currentFrame();
     const data = { display_id: display && String(display.id), system_position: point };
     if (frame && frame.display.id === display?.id) {
-      const { bounds } = frame;
-      const x = Math.floor((point.x - bounds.x) * frame.width / bounds.width);
-      const y = Math.floor((point.y - bounds.y) * frame.height / bounds.height);
-      if (x >= 0 && x < frame.width && y >= 0 && y < frame.height) return ok('已定位鼠标', { ...data, x, y });
+      const { monitor, sourceSize, region } = frame;
+      const center = process.platform === 'win32' ? 0.5 : 0;
+      const x = Math.floor((point.x - monitor.x + center) * sourceSize.width / monitor.width) - region.x;
+      const y = Math.floor((point.y - monitor.y + center) * sourceSize.height / monitor.height) - region.y;
+      if (x >= 0 && x < region.width && y >= 0 && y < region.height) return ok('已定位鼠标', { ...data, x, y });
     }
     return ok(frame ? '鼠标不在当前截图内' : '已获取鼠标的系统坐标', data);
   }
