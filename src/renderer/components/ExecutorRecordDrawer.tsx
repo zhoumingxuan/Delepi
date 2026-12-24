@@ -6,7 +6,7 @@
  * 展开动效 width 200ms ease-out + overflow:hidden（挂载后 0→目标宽过渡）。
  *
  * 结构：
- * - 标题区（56px）：任务名（14px/600 省略号）+ 状态 Tag + CloseOutlined 关闭钮（28×28）；
+ * - 标题区：任务名、关闭按钮和任务状态；
  * - 时间线滚动区：左侧 2px colorSplit 轨道 + 8px 状态圆点；思考条目（头部"思考 #seq · HH:mm:ss"
  *   12px colorTextTertiary，running 补"思考中"徽标与圆点高亮；正文 13px/22px/colorText：running
  *   纯文本 pre-wrap+闪烁光标，completed 经 RichMarkdown 渲染、折叠按渲染后高度（132px 裁切）判定）；工具条目（ToolOutlined + displayName + 三态徽标：
@@ -26,12 +26,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactElement } from 'react';
 import { App, Button, Input, Tag, Typography, theme } from 'antd';
-import { DockTitle } from './DockLayout';
+import { DockClose, DockTitle } from './DockLayout';
 import {
   ArrowUpOutlined,
   CheckCircleFilled,
   CloseCircleFilled,
-  CloseOutlined,
   LoadingOutlined,
   ToolOutlined,
 } from '@ant-design/icons';
@@ -713,54 +712,13 @@ export function ExecutorRecordDrawer(options: {
   return (
     <div className="workspace-inspector executor-record" style={{ background: token.colorBgContainer }}>
       <style>{PANEL_KEYFRAMES}{THINKING_MARKDOWN_SCOPE_CSS}</style>
-      {/* 标题区（48px）：任务名 + 状态 Tag + 关闭钮 */}
-      <div
-        style={{
-          height: 56,
-          minHeight: 56,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          padding: '0 12px',
-          borderBottom: `1px solid ${token.colorBorderSecondary}`,
-          flexShrink: 0,
-        }}
-      >
-        <DockTitle pane="inspector" className="record-title">
-        <span
-          title={taskView.taskName || '子智能体任务'}
-          style={{
-            fontSize: 14,
-            fontWeight: 600,
-            color: token.colorText,
-            overflow: 'hidden',
-            whiteSpace: 'nowrap',
-            textOverflow: 'ellipsis',
-            minWidth: 0,
-            flex: 1,
-          }}
-        >
+      <DockTitle pane="inspector" label="任务执行记录" className="task-heading record-title">
+        <span title={taskView.taskName || '子智能体任务'} style={{ color: token.colorText }}>
           {taskView.taskName || '子智能体任务'}
         </span>
-        </DockTitle>
+        <DockClose label="关闭任务执行记录" onClose={onClose} />
         {statusTagOf(taskView.status)}
-        <Button
-          type="text"
-          size="small"
-          icon={<CloseOutlined style={{ fontSize: 14 }} />}
-          aria-label="关闭任务执行记录"
-          title="关闭任务执行记录"
-          onClick={onClose}
-          style={{
-            width: 28,
-            height: 28,
-            minWidth: 28,
-            flexShrink: 0,
-            padding: 0,
-            color: token.colorTextTertiary,
-          }}
-        />
-      </div>
+      </DockTitle>
 
       {/* 时间线滚动区 */}
       <div style={{ position: 'relative', flex: 1, minHeight: 0 }}>

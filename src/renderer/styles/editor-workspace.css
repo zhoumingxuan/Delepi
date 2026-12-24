@@ -10,13 +10,18 @@
 }
 .editor-file > .editor-bar { padding-block-start: .45em; }
 .editor-heading {
-  display: flex; flex: none; align-items: center; gap: 6px; min-height: var(--workspace-header-height);
+  display: flex; flex: none; align-items: center; gap: .375em; min-height: var(--workspace-header-height);
+  padding-inline: .5em;
   border-bottom: 1px solid var(--line, #e2e7ee); font-size: 16px;
 }
 .editor-heading .ant-btn-text:enabled { color: #526787; }
+.editor-heading .ant-btn, .editor-heading .editor-preview-toggle { flex: none; }
 .editor-heading strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.editor-heading > strong:first-child { margin-inline-start: .625em; }
-.editor-heading-spacer, .editor-heading .editor-language { margin-inline-end: auto; }
+.editor-heading .editor-language { margin-inline-end: auto; }
+.editor-heading-actions {
+  margin-inline-start: auto; display: flex; align-items: center; justify-content: flex-end;
+  flex: none; max-width: 65%; flex-wrap: wrap; gap: inherit;
+}
 
 .editor-workspace {
   position: relative; display: flex; min-width: 0; min-height: 0; height: 100%; flex: 1;
@@ -72,5 +77,3 @@
   outline: 2px dashed #4681ca;
 }
 .document-editor .editor-surface > .file-preview { min-width: 0; min-height: 0; max-height: none; flex: 1; padding-inline: 0; }
-.document-editor > .editor-heading { flex-wrap: wrap; }
-.document-editor > .editor-heading strong { flex: 0 1 auto; }

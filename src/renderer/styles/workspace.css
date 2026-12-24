@@ -198,8 +198,10 @@
 .chat-rich-markdown table { display: block; width: fit-content; }
 .chat-rich-markdown :is(code,pre), .diff-view pre, .file-preview pre { font-family: Consolas, 'DejaVu Sans Mono', monospace; font-size: 13px; }
 .workspace-inspector { width: min(50%, var(--inspector-width, clamp(320px, 28vw, 432px))); flex: none; border-left: 1px solid var(--line); }
-.workspace-inspector .task-heading { font-weight: 600; font-size: 15px; }
-.task-heading > button:last-child { margin-left: auto; }
+.workspace-inspector .task-heading {
+  font-weight: 600; font-size: 15px; padding-inline: .75em; min-height: var(--workspace-header-height);
+  height: auto; gap: .25em;
+}
 .inspector-scroll { overflow: auto; padding: 18px 15px; }
 .inspector-scroll > .delegate-batch { padding-block: .5em; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .task-row { border-bottom: 1px solid var(--line); padding: 12px 4px; overflow-wrap: anywhere; }

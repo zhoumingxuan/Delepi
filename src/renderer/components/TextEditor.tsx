@@ -2,13 +2,13 @@ import { FileConflict } from './FileConflict';
 import { useFileChanges } from '../hooks/useFileChanges';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject, type ReactNode } from 'react';
 import { Alert, App, Button } from 'antd';
-import { CloseOutlined, ExpandOutlined, LayoutOutlined, MinusOutlined, CopyOutlined, ReloadOutlined, SaveOutlined, SearchOutlined } from '@ant-design/icons';
+import { ExpandOutlined, LayoutOutlined, MinusOutlined, CopyOutlined, ReloadOutlined, SaveOutlined, SearchOutlined } from '@ant-design/icons';
 import { basicSetup, minimalSetup } from 'codemirror';
 import { CompareFile } from './CompareFile';
 import { FileLoading, FilePages } from './FileControls';
 import type { TextDocument, TextEncoding } from '@shared/project-files';
 import { DocumentPreview } from './DocumentPreview';
-import { DockTitle } from './DockLayout';
+import { DockClose, DockTitle } from './DockLayout';
 import { usePanelDocument } from './PanelWindow';
 import { VersionButton } from './ProjectVersions';
 import { acceptCompletion, autocompletion, startCompletion } from '@codemirror/autocomplete';
@@ -233,6 +233,7 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
     }}>
     <DockTitle pane="editor" className="editor-heading" disabled={!wide}>
       {heading}
+      {onClose && !tabs && <DockClose label="关闭编辑器" disabled={pending} onClose={() => discard(onClose)} />}
       <span className="editor-language" role="status"
         title={!showPreview && !readOnly && label !== plain.label ? '语法提示 (Alt+/ 或 Ctrl+空格)' : undefined}>
         {page ? info?.encoding?.toUpperCase() : readOnly || (preview ? '预览' : label)}
@@ -245,7 +246,6 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
       {!wide && onMinimize && <Button type="text" title="收起编辑器" aria-label="收起编辑器"
         icon={<MinusOutlined />} onClick={onMinimize} />}
       {windowButton}
-      {onClose && <Button type="text" icon={<CloseOutlined />} aria-label="关闭编辑器" disabled={pending} onClick={() => discard(onClose)} />}
     </DockTitle>
     {tabs}
     <div className="editor-surface">

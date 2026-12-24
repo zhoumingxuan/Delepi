@@ -1,6 +1,6 @@
 import { memo, useMemo, useState } from 'react';
 import { Button } from 'antd';
-import { CloseOutlined, RightOutlined } from '@ant-design/icons';
+import { RightOutlined } from '@ant-design/icons';
 import { getDelegateTaskGroup } from '@shared/delegate-batch';
 import type { TimelineMessage } from '../lib/delegate-timeline';
 import { DelegateBatch } from './DelegateBatch';
@@ -8,7 +8,7 @@ import type { ExecutorTaskView } from '../hooks/useExecutorTaskRecords';
 import { isDelegatedExecutorToolCall, taskOutput } from '../lib/task-output';
 import { TaskTime, formatElapsedTime } from '../hooks/useElapsedSeconds';
 import { OutputButton } from './TaskOutput';
-import { DockTitle } from './DockLayout';
+import { DockClose, DockTitle } from './DockLayout';
 interface Props {
   conversationId: string | null;
   messages: TimelineMessage[];
@@ -68,7 +68,8 @@ export const WorkspaceInspector = memo(function WorkspaceInspector(props: Props)
   const tasks = useMemo(() => tasksOf(messages, taskViews, conversationId), [messages, taskViews, conversationId]);
   return <aside className="workspace-inspector">
     <DockTitle pane="inspector" className="task-heading">会话任务
-      <Button aria-label="关闭面板" type="text" icon={<CloseOutlined />} onClick={onClose} /></DockTitle>
+      <DockClose label="关闭面板" title="关闭会话任务面板" onClose={onClose} />
+    </DockTitle>
     <div className="inspector-scroll">
         {!tasks.length && <div className="history-empty">当前对话暂无委派任务</div>}
         {tasks.slice(0, limit).map(t => t.batch

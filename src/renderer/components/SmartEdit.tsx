@@ -1,11 +1,11 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Badge, Button, Collapse, Flex, Input, Typography, type InputRef } from 'antd';
-import { ArrowUpOutlined, ArrowDownOutlined, PlusOutlined, SettingOutlined, DesktopOutlined, CloseOutlined,
+import { Badge, Button, Collapse, Flex, Input, Popconfirm, Typography, type InputRef } from 'antd';
+import { ArrowUpOutlined, ArrowDownOutlined, ClearOutlined, SettingOutlined, DesktopOutlined,
   CopyOutlined, CheckOutlined, LoadingOutlined } from '@ant-design/icons';
 import { fileLocation } from '@shared/project-location';
 import type { ProjectPath } from '@shared/project-files';
 import { selectedAnswer, type AssistantRow, type AssistantSession, type PendingQuestion } from '../lib/smart-edit-origin';
-import { DockTitle } from './DockLayout';
+import { DockClose, DockTitle } from './DockLayout';
 import { ChatMessageContent } from './ChatMessageContent';
 import { QuestionChoices } from './QuestionChoices';
 import { RichMarkdown, STREAMING_ACTIVE, STREAMING_FLUSHED } from './RichMarkdown';
@@ -219,15 +219,19 @@ export const AssistantPanel = memo(function AssistantPanel({ session, onClose, o
   const hotkey = navigator.platform.startsWith('Mac') ? '⌘ ⇧ F12' : 'Ctrl + Shift + F12';
   const desktop = shortcut !== undefined && !pending;
   return <aside className="workspace-inspector assistant-panel" aria-label="智能助手">
-    <DockTitle pane="inspector" className="task-heading">
+    <DockTitle pane="inspector" label="智能助手" className="task-heading">
       <strong>智能助手</strong>
+      <DockClose label="收起智能助手" onClose={onClose} />
       {pending ? <Badge status="warning" text="等待确认" className="assistant-waiting" /> :
         busy && <LoadingOutlined aria-label="处理中" />}
       <Flex className="assistant-actions" align="center">
-        {!!rows.length && <Button type="text" disabled={busy} title="新对话" aria-label="新对话"
-          icon={<PlusOutlined />} onClick={() => { session.newConversation(); field.current?.focus(); }} />}
+        {!!rows.length && <Popconfirm placement="bottom" disabled={busy} title="清空当前对话？"
+          description={input ? '未发送的内容也会被清空，操作无法撤销。' : '清空后无法恢复。'}
+          okText="清空" cancelText="取消" okButtonProps={{ danger: true, disabled: busy }}
+          onConfirm={() => { session.newConversation(); field.current?.focus(); }}>
+          <Button type="text" disabled={busy} title="清空对话" aria-label="清空对话" icon={<ClearOutlined />} />
+        </Popconfirm>}
         <Button type="text" title="助手设置" aria-label="助手设置" icon={<SettingOutlined />} onClick={onSettings} />
-        <Button type="text" title="收起智能助手" aria-label="收起智能助手" icon={<CloseOutlined />} onClick={onClose} />
       </Flex>
     </DockTitle>
     <section className="editor-assistant">

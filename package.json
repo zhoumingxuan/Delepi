@@ -91,6 +91,7 @@
     "@docx-editor.dev/i18n": "2.46.0",
     "@docx-editor.dev/react": "2.46.0",
     "@electron/rebuild": "4.2.0",
+    "@electron/windows-sign": "1.2.2",
     "@types/better-sqlite3": "^7.6.13",
     "@types/echarts": "^4.9.22",
     "@types/js-yaml": "^4.0.9",

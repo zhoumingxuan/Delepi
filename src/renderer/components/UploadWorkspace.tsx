@@ -1,12 +1,12 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Alert, App, Badge, Button, Checkbox, ConfigProvider, Empty, Flex, Listy, Modal, Progress, Spin, Tooltip, Typography, theme, type ListyRef } from 'antd';
 import {
-  ClearOutlined, CloseCircleOutlined, CloseOutlined, CloudUploadOutlined, DeleteOutlined,
+  ClearOutlined, CloseCircleOutlined, CloudUploadOutlined, DeleteOutlined,
   FileOutlined, MinusOutlined, ReloadOutlined, StopOutlined, UpOutlined,
 } from '@ant-design/icons';
 import type { UploadHistoryEntry } from '@shared/project-files';
 import { pending, projectUploads as queue, uploadDirectory, type UploadItem } from '../lib/project-uploads';
-import { DockTitle, usePaneSide, WorkspaceStatus } from './DockLayout';
+import { DockClose, DockTitle, usePaneSide, WorkspaceStatus } from './DockLayout';
 import { PaneDivider } from './PaneDivider';
 import { PanelWindow, WindowButton } from './PanelWindow';
 import '../styles/project-uploads.css';
@@ -248,13 +248,12 @@ export function UploadWorkspace({ children }: { children: ReactNode }) {
       <aside className="project-uploads" aria-label="上传队列" data-collapsed={collapsed}>
         <DockTitle pane="uploads" className="upload-heading" disabled={!!popup}>
           <strong>上传队列</strong>
+          {!popup && <DockClose label="关闭上传队列" title={busy ? '关闭面板，上传继续' : undefined} onClose={close} />}
           <UploadSummary collapsed={collapsed} />
           <ClearButton />
           {!popup && <Button type="text" className="upload-toggle" size="small" title={toggle} aria-label={toggle}
             onClick={() => collapse(!collapsed)} icon={collapsed ? <UpOutlined /> : <MinusOutlined />} />}
           <WindowButton popup={popup} label="上传队列" move={next => { collapse(false); detach(next); }} />
-          {!popup && <Button type="text" size="small" title={busy ? '关闭面板，上传继续' : '关闭上传队列'} aria-label="关闭上传队列"
-            onClick={close} icon={<CloseOutlined />} />}
         </DockTitle>
         {!collapsed && <ConfigProvider componentSize="small" theme={{ algorithm: theme.compactAlgorithm }}>
           <UploadList />

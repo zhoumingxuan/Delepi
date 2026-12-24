@@ -1,7 +1,7 @@
-.assistant-panel .task-heading { background: #fff; }
+.assistant-panel .task-heading { background: #fff; flex-wrap: wrap; }
 .assistant-panel .task-heading strong { font-weight: 600; white-space: nowrap; }
 .assistant-actions { margin-inline-start: auto; }
-.assistant-actions .ant-btn { color: #50617b; }
+.assistant-actions .ant-btn { color: #50617b; width: 1.875rem; height: 1.875rem; }
 .editor-assistant {
   display: flex; flex-direction: column; min-height: 0; min-width: 0; flex: 1;
   color: #20344d; font-size: .975em; background: #f5f7fb;

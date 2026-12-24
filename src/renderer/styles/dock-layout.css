@@ -12,15 +12,43 @@
 [data-editor=left] .editor-workspace[data-docked=true],
 [data-inspector=left] .workspace-inspector { border-width: 0; border-right: 1px solid #dfe6ef; }
 :is([data-editor=top], [data-editor=bottom]) .editor-workspace[data-docked=true] {
-  height: min(calc(100dvh - 340px), var(--editor-height, 45vh));
-  width: 100%; border-width: 0; border-block: 1px solid #dfe6ef;
+  height: min(calc(100% - 340px), var(--editor-height, 45vh));
+  width: 100%; border-width: 0;
 }
 :is([data-inspector=top], [data-inspector=bottom]) .workspace-content .workspace-inspector {
   position: static; width: 100%; height: min(50%, var(--inspector-height, 38vh));
-  border-width: 0; border-block: 1px solid var(--line); box-shadow: none;
+  border-width: 0; box-shadow: none;
+}
+:is([data-editor=top], [data-editor=bottom]) .editor-workspace[data-docked=true],
+:is([data-inspector=top], [data-inspector=bottom]) .workspace-content .workspace-inspector {
+  --workspace-header-height: 2.75rem;
+}
+[data-editor=top] .editor-workspace[data-docked=true],
+[data-inspector=top] .workspace-content .workspace-inspector { border-bottom: 1px solid var(--line, #dfe6ef); }
+[data-editor=bottom] .editor-workspace[data-docked=true],
+[data-inspector=bottom] .workspace-content .workspace-inspector { border-top: 1px solid var(--line, #dfe6ef); }
+.dock-close.ant-btn {
+  flex: none; color: #61738b; font-size: .8125rem;
+  width: 1.625rem; height: 1.625rem;
 }
 .workspace-content .workspace-main { min-height: 0; }
 .workspace-content .executor-record { overflow: hidden; }
+/* 上下停靠后，按对话区实际剩余高度给输入框留出空间。 */
+:is(.workspace-layout, .workspace-content, .terminal-layout):has(> .pane-divider[aria-orientation=horizontal]) .start-workspace,
+.upload-layout:has(.project-uploads) .start-workspace { container: dock-start / size; }
+@container dock-start (height < 35rem) {
+  .workspace .start-workspace .compose-wrap { padding-block: 1em; }
+  .workspace .start-heading .brand-wave { height: min(16cqh, 5em); }
+  .workspace .start-heading h1 { margin-block: 0 .55em; }
+  .workspace .start-workspace .examples { margin-top: 1em; }
+}
+@container dock-start (height < 26rem) {
+  .workspace .start-heading .brand-wave { display: none; }
+  .workspace .start-workspace .compose-wrap { padding-block: .6em; }
+}
+@container dock-start (height < 16rem) {
+  .workspace .start-heading { display: none; }
+}
 .pane-divider[aria-orientation=horizontal] { width: auto; height: 0; cursor: row-resize; }
 .pane-divider[aria-orientation=horizontal]::after { inset: -4px 0; }
 .pane-divider[aria-orientation=horizontal]:is(:hover,:active,:focus-visible)::before { inset: -1px 0; }
@@ -30,7 +58,8 @@
 .dock-title .dock-grip.ant-btn { color: #8696ad; cursor: grab; font-size: 16px; flex: none; }
 .dock-title .dock-grip.ant-btn:hover { color: #2465b4; background: #e7effa; }
 .brand .dock-grip { order: 1; margin-left: auto; }
-.record-title { display: flex; align-items: center; flex: 1; min-width: 0; gap: 6px; }
+.record-title > span[title] { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.record-title .ant-tag { flex: none; margin-inline-start: auto; }
 .dock-preview { position: fixed; z-index: 1200; pointer-events: none; padding: 8px; }
 .dock-preview > div { position: absolute; inset: 7px; display: grid; place-content: center; }
 .dock-preview[data-side] > div {
@@ -58,6 +87,19 @@
   .workspace .sidebar-footer .nav-item { padding: 0; width: auto; gap: 3px; font-size: 12px; }
   .workspace .start-workspace .compose-wrap { padding: 10px 0; }
   .workspace .reply-workspace .compose-wrap { padding: 6px 0; }
+}
+@container stage (height < 30rem) {
+  .workspace-layout:has(> .pane-divider[aria-orientation=horizontal]) .workspace-sidebar {
+    .brand { padding-block: .3em; }
+    .nav-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); padding-inline: .65em; }
+    .nav-actions .nav-item { grid-column: auto; justify-content: center; }
+    .nav-actions kbd { display: none; }
+    .project-tabs { margin-block-start: 0; }
+    .remote-root { margin-block: 0; }
+    .remote-list { padding-block: 0; }
+    .sidebar-footer { padding-block: .2em; }
+    .sidebar-footer .nav-item { flex-direction: row; min-height: 2.25em; }
+  }
 }
 @container stage (min-width: 740px) and (max-width: 980px) {
   .workspace-layout .workspace-sidebar { max-width: 32cqw; }

@@ -27,7 +27,7 @@ extraResources:
       - "**/*"
 mac:
   target: dmg
-  icon: resources/icon.png
+  icon: resources/icon-mac.icns
   fileAssociations:
     - name: 文本与代码
       role: Editor

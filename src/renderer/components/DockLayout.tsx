@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { Button, Dropdown } from 'antd';
 import { createPortal } from 'react-dom';
-import { HolderOutlined } from '@ant-design/icons';
+import { CloseOutlined, HolderOutlined } from '@ant-design/icons';
 import '../styles/dock-layout.css';
 
 const sides = { left: '左侧', right: '右侧', top: '上方', bottom: '下方' };
@@ -88,8 +88,15 @@ function dropSide(pane: Pane, rect: DOMRect, x: number, y: number) {
   return distance[edge] <= .35 ? edge : undefined;
 }
 
-export function DockTitle({ pane, children, className = '', disabled = false }: {
-  pane: Pane; children: ReactNode; className?: string; disabled?: boolean;
+export function DockClose({ label, title = label, disabled, onClose }: {
+  label: string; title?: string; disabled?: boolean; onClose: () => void;
+}) {
+  return <Button type="text" size="small" className="dock-close" icon={<CloseOutlined />}
+    aria-label={label} title={title} disabled={disabled} onClick={onClose} />;
+}
+
+export function DockTitle({ pane, label = labels[pane], children, className = '', disabled = false }: {
+  pane: Pane; label?: string; children: ReactNode; className?: string; disabled?: boolean;
 }) {
   const { layout, place, reset } = useContext(Dock);
   const [preview, setPreview] = useState<{ side?: Side; rect: DOMRect }>();
@@ -151,7 +158,7 @@ export function DockTitle({ pane, children, className = '', disabled = false }: 
       onClick: ({ key }) => key === 'reset' ? reset() : place(pane, key as Side),
     }}>
       <Button className="dock-grip" type="text" size="small" icon={<HolderOutlined />}
-        title="拖动标题调整布局，点击选择位置" aria-label={labels[pane] + '布局'} />
+        title="拖动标题调整布局，点击选择位置" aria-label={label + '布局'} />
     </Dropdown>}
     {children}
     {preview && createPortal(<div className="dock-preview" data-side={preview.side} style={{

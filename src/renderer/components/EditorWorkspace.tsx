@@ -8,6 +8,7 @@ import { CloseOutlined, EditOutlined, EyeOutlined, SplitCellsOutlined, MergeCell
 import { createEditingFiles } from '../lib/editing-files';
 import { displayPath, fileKind, previewFormat, type PreviewFormat, type WorkspaceFile } from '../lib/workspace-files';
 import '../styles/editor-workspace.css';
+import { DockClose, DockTitle } from './DockLayout';
 import { PanelWindow, WindowButton, separateWindow } from './PanelWindow';
 
 const TextEditor = lazy(() => import('./TextEditor'));
@@ -337,14 +338,17 @@ export function EditorWorkspace({ workspace, docked, wide, onToggle, standalone,
       render: (actions, content, footer) =>
         <section className={'text-editor file-viewer document-editor' + (kind === 'word' || kind === 'sheet' ? ' office-viewer' : '')}
           hidden={!visible} data-group={tab.group} data-docked={!tab.popup && docked}>
-          <div className="editor-heading">{heading}<span className="editor-heading-spacer" />{actions}
-            {!tab.popup && !standalone && <Button type="text" aria-label={wide ? (docked ? '放大编辑区' : '与对话并排') : '收起编辑器'}
-              icon={!wide ? <MinusOutlined /> : docked ? <ExpandOutlined /> : <LayoutOutlined />}
-              onClick={wide ? onToggle : () => minimize(true)} />}
-            {controls}
-            {!surface && <Button type="text" icon={<CloseOutlined />} aria-label="关闭编辑器"
-              onClick={() => tab.guard.current?.(close)} />}
-          </div>{bar}{content}{footer}
+          <DockTitle pane="editor" className="editor-heading" disabled={!!tab.popup || !wide}>
+            {heading}
+            {!surface && !multiple && <DockClose label="关闭编辑器" onClose={() => tab.guard.current?.(close)} />}
+            <div className="editor-heading-actions">
+              {actions}
+              {!tab.popup && !standalone && <Button type="text" aria-label={wide ? (docked ? '放大编辑区' : '与对话并排') : '收起编辑器'}
+                icon={!wide ? <MinusOutlined /> : docked ? <ExpandOutlined /> : <LayoutOutlined />}
+                onClick={wide ? onToggle : () => minimize(true)} />}
+              {controls}
+            </div>
+          </DockTitle>{bar}{content}{footer}
         </section>,
     });
     return <TextEditor file={tab.file} preview={tab.preview} guard={tab.guard} docked={!tab.popup && docked}

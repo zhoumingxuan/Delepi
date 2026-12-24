@@ -18,8 +18,8 @@
 @container editor (width < 30em) {
   .text-editor .editor-bar { flex-wrap: wrap; gap: .15em; }
   .text-editor .editor-bar > span:first-child { flex-basis: 100%; }
-  .text-editor .editor-heading { flex-wrap: wrap; gap: .25em; }
-  .text-editor .editor-heading .editor-language { max-width: 10em; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+  .text-editor .editor-heading { gap: .25em; }
+  .text-editor .editor-heading .editor-language { max-width: 20%; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 }
 .editor-error { padding: 8px 12px; background: #fff4ea; border-radius: 6px; margin-bottom: 10px; color: #943f19; }
 .editor-mount, .editor-mount .cm-editor { height: 100%; }

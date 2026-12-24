@@ -7,17 +7,6 @@
 .upload-layout[data-uploads=bottom] { flex-direction: column; }
 .upload-layout[data-uploads=top] { flex-direction: column-reverse; }
 .upload-layout[data-uploads=left] { flex-direction: row-reverse; }
-.upload-layout:has(.project-uploads) .start-workspace { container: upload-start / size; }
-@container upload-start (height < 35rem) {
-  .workspace .start-workspace .compose-wrap { padding-block: 1em; }
-  .workspace .start-heading .brand-wave { height: min(16cqh, 5em); }
-  .workspace .start-heading h1 { margin-block: 0 .55em; }
-  .workspace .start-workspace .examples { margin-top: 1em; }
-}
-@container upload-start (height < 26rem) {
-  .workspace .start-heading .brand-wave { display: none; }
-  .workspace .start-workspace .compose-wrap { padding-block: .6em; }
-}
 .project-uploads {
   flex: none; display: flex; flex-direction: column; min-height: 0; min-width: 0;
   width: min(50%, var(--uploads-width, 40%)); background: white;
@@ -78,6 +67,6 @@
 .project-uploads .uploads-empty { margin: auto; padding: 1em; overflow: auto; }
 @container transfers (width < 25rem) {
   .upload-heading { gap: 0; padding-inline: .35em; flex-wrap: wrap; }
-  .upload-heading strong { margin-right: auto; }
+  .upload-heading .upload-summary + button { margin-inline-start: auto; }
   .upload-heading .upload-summary { order: 1; flex-basis: 100%; padding-inline: .6em; }
 }
