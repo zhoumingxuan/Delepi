@@ -1,10 +1,10 @@
 import { useFileChanges } from '../hooks/useFileChanges';
-import { lazy, Suspense, useEffect, useState, useRef } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Alert, Button } from 'antd';
 import { CodeHighlighter } from '@ant-design/x';
 import { copyText, fileKind, localUrl, type WorkspaceFile } from '../lib/workspace-files';
-import type { WordMode, WordEditor } from './WordPreview';
-import { notifyFileSaved, EditorAssistant } from './SmartEdit';
+import type { WordMode } from './WordPreview';
+import { notifyFileSaved } from './SmartEdit';
 import { DiffView } from './DiffView';
 import { CompareFile } from './CompareFile';
 import { FileLoading, FilePages } from './FileControls';
@@ -72,13 +72,6 @@ export default function FilePreview({ file, conversationId, onQuote, editor, wor
   const [officeData, setOfficeData] = useState<ArrayBuffer>();
   const [pdfSource, setPdfSource] = useState<BinarySource>();
   const [revision, setRevision] = useState(0);
-  const word = useRef<WordEditor | null>(null);
-  function captureWord() {
-    if (!word.current) return;
-    const selection = word.current.query({ type: 'selectedText' });
-    return selection ? { text: selection, selection: true } :
-      { text: word.current.query({ type: 'paragraphs' }).map(p => p.text).join('\n'), selection: false };
-  }
   async function saveWord(data: ArrayBuffer) {
     const target = file.remote ?? { kind: 'local' as const, path: file.target };
     const result = await window.electronAPI.projectFiles.saveWord(target, { version: await versionOf(officeData!), data });
@@ -150,7 +143,7 @@ export default function FilePreview({ file, conversationId, onQuote, editor, wor
       action={<Button size="small" onClick={() => setRevision(n => n + 1)}>重试</Button>} />;
     if (kind === 'pdf' && pdfSource) return <PdfPages source={pdfSource} onQuote={onQuote} />;
     if (kind === 'sheet' && officeData) return <SheetPreview data={officeData} onQuote={onQuote} />;
-    if (kind === 'word' && officeData) return <WordPreview editorRef={word} onSelection={onWordSelection}
+    if (kind === 'word' && officeData) return <WordPreview onSelection={onWordSelection}
       data={officeData} mode={wordMode} onMode={onWordMode} remote={!!file.remote}
       onSave={file.uploaded || copyOpen || external ? undefined : saveWord} />;
     return content ?? <FileLoading progress={progress} />;
@@ -160,5 +153,5 @@ export default function FilePreview({ file, conversationId, onQuote, editor, wor
       : external === 'rename' ? '文件或上级目录已改名，请从新位置打开。' : '文件已删除，当前显示的是此前的预览。'} />}
     <Suspense fallback={<FileLoading />}>{preview()}</Suspense>
   </div>;
-  return editor ? <div className="editor-surface">{view}<EditorAssistant file={file} capture={kind === 'word' ? captureWord : undefined} /></div> : view;
+  return editor ? <div className="editor-surface">{view}</div> : view;
 }

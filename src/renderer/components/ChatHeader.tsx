@@ -1,13 +1,15 @@
-import { memo, useState } from 'react';
+import { memo, useState, useSyncExternalStore } from 'react';
+import type { AssistantSession } from '../lib/smart-edit-origin';
+import { SmartEditIcon } from './SmartEditIcon';
 import { ResumeEditor } from './EditorWorkspace';
-import { Button, Empty, Input, Modal } from 'antd';
+import { Badge, Button, Empty, Input, Modal } from 'antd';
 import {
-  ApartmentOutlined, CodeOutlined, DownOutlined, MenuFoldOutlined,
+  ApartmentOutlined, CodeOutlined, LoadingOutlined, DownOutlined, MenuFoldOutlined,
   MenuUnfoldOutlined, PlusOutlined, SearchOutlined, SettingOutlined,
 } from '@ant-design/icons';
 import type { SidebarConversation } from './Sidebar';
 
-export type Panel = 'tasks';
+export type Panel = 'tasks' | 'assistant';
 
 interface HeaderProps {
   title: string;
@@ -19,11 +21,22 @@ interface HeaderProps {
   onQuestion: () => void;
   collapsed: boolean;
   panel: Panel | null;
+  assistant: AssistantSession;
   onMenuClick: () => void;
   onSettingsClick: () => void;
   onSearch: () => void;
   onNewChat: () => void;
   onPanel: (panel: Panel) => void;
+}
+
+function AssistantButton({ assistant, panel, onPanel }: Pick<HeaderProps, 'assistant' | 'panel' | 'onPanel'>) {
+  const status = useSyncExternalStore(assistant.subscribe, assistant.status);
+  const waiting = status === 'waiting';
+  const busy = status === 'busy' || status === 'computer';
+  return <Button type="text" aria-pressed={panel === 'assistant'} aria-label="智能助手"
+    title={waiting ? '智能助手 · 等待确认' : busy ? '智能助手 · 处理中' : '智能助手'}
+    icon={busy ? <LoadingOutlined /> : <Badge dot={waiting} color="orange"><SmartEditIcon /></Badge>}
+    onClick={() => onPanel('assistant')}><span className="assistant-label">智能助手</span></Button>;
 }
 
 export const ChatHeader = memo(function ChatHeader(props: HeaderProps) {
@@ -51,8 +64,9 @@ export const ChatHeader = memo(function ChatHeader(props: HeaderProps) {
       <ResumeEditor />
       {props.onOpenTerminal && <Button type="text" title="打开终端窗口" aria-label="打开终端窗口"
         icon={<CodeOutlined />} onClick={props.onOpenTerminal}><span className="terminal-label">打开终端窗口</span></Button>}
-      <Button type="text" aria-pressed={panel === 'tasks'} icon={<ApartmentOutlined />}
-        onClick={() => onPanel('tasks')}>任务</Button>
+      <AssistantButton assistant={props.assistant} panel={panel} onPanel={onPanel} />
+      <Button type="text" aria-label="任务" title="会话任务" aria-pressed={panel === 'tasks'} icon={<ApartmentOutlined />}
+        onClick={() => onPanel('tasks')}><span className="task-label">任务</span></Button>
       {collapsed && <Button type="text" icon={<SettingOutlined />} aria-label="设置" title="设置" onClick={props.onSettingsClick} />}
     </div>
   </header>;

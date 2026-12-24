@@ -1,7 +1,6 @@
 import { targetKey, projectDirectory } from '@shared/project-ssh';
-import { AssistantContext, createAssistantSession } from '../lib/smart-edit-origin';
 import {
-  createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState,
+  createContext, lazy, Suspense, useCallback, useContext, useLayoutEffect, useRef, useState,
   type DragEvent, type ReactElement, type ReactNode, type RefObject,
 } from 'react';
 import { Button, Dropdown, Spin } from 'antd';
@@ -15,7 +14,6 @@ const TextEditor = lazy(() => import('./TextEditor'));
 type Group = 0 | 1;
 type Tab = {
   popup?: Window;
-  assistant?: ReturnType<typeof createAssistantSession>;
   id: string; file: WorkspaceFile; preview?: PreviewFormat; group: Group; active: boolean; dirty: boolean;
   guard: RefObject<((action: () => void) => void) | null>;
 };
@@ -86,29 +84,12 @@ export function useEditorWorkspace(initialPath?: string | null) {
   const [tabs, render] = useState<Tab[]>(() => initialPath ? [newTab(fileAt(initialPath), 0)] : []);
   const panels = tabs.filter(tab => !tab.popup);
   const current = useRef(tabs);
-  const openFiles = useCallback((id: string) => current.current
-    .filter(tab => tab.assistant?.id === id)
-    .map(({ file, active }) => ({ path: file.remote?.relative ?? file.target, visible: active })), []);
   const set = useCallback((update: (prev: Tab[]) => Tab[]) => {
     const prev = current.current;
     const next = update(prev);
     if (prev === next) return;
     current.current = next;
-    const retained = new Set(next.map(t => t.assistant));
-    for (const session of new Set(prev.map(t => t.assistant))) {
-      if (session && !retained.has(session)) session.close();
-    }
     render(next);
-  }, []);
-  useLayoutEffect(() => () => {
-    for (const session of new Set(current.current.map(t => t.assistant))) session?.close();
-  }, []);
-  useEffect(() => {
-    function reset() {
-      for (const session of new Set(current.current.map(t => t.assistant))) session?.newConversation();
-    }
-    window.addEventListener('smart-edit-configured', reset);
-    return () => window.removeEventListener('smart-edit-configured', reset);
   }, []);
   const [minimized, minimize] = useState(false);
   const focused = useRef<Group>(0);
@@ -122,20 +103,19 @@ export function useEditorWorkspace(initialPath?: string | null) {
       set(prev => activate(prev.map(t => t.id === id && t.preview !== preview ? { ...t, preview } : t), id));
       return;
     }
-    // 同一路径在不同项目中有独立的文档、窗口和问答上下文。
+    // 同一路径在不同项目中有独立的文档和窗口。
     const dock = tabs.find(t => !t.popup);
     const key = scope(file);
     const another = dock && scope(dock.file) !== key;
-    const owner = another ? tabs.find(t => t.popup && !t.popup.closed && scope(t.file) === key) : dock;
-    const popup = another ? owner?.popup ?? separateWindow(file.name, true) : undefined;
+    const popup = another ? tabs.find(t => t.popup && !t.popup.closed && scope(t.file) === key)?.popup
+      ?? separateWindow(file.name, true) : undefined;
     if (another && !popup) return;
     const tab = newTab(file, popup ? 0 : focused.current, preview);
     tab.popup = popup;
-    tab.assistant = owner?.assistant ?? (file.project?.projectId ? createAssistantSession(file.project, openFiles) : undefined);
     set(prev => activate([...prev, tab], id));
     if (popup) popup.focus();
     else minimize(false);
-  }, [set, openFiles]);
+  }, [set]);
   const openFile = useCallback((path: string, standalone: boolean) => {
     const file = fileAt(path);
     const id = fileKey(file);
@@ -166,18 +146,15 @@ export function useEditorWorkspace(initialPath?: string | null) {
     const tabs = current.current;
     const dock = tabs.find(t => !t.popup);
     if (!popup && dock && scope(dock.file) !== scope(tab.file)) return;
-    const shared = tabs.some(t => t !== tab && t.popup === tab.popup && t.id !== tab.id);
-    const assistant = !popup && dock ? dock.assistant : shared && tab.file.project
-      ? createAssistantSession(tab.file.project, openFiles) : tab.assistant;
     set(prev => {
-      const next = prev.map(t => t.id === tab.id ? { ...t, popup, assistant, group: 0 as const, active: false } : t);
+      const next = prev.map(t => t.id === tab.id ? { ...t, popup, group: 0 as const, active: false } : t);
       return popup ? normalize(next) : activate(next, tab.id);
     });
     if (!popup) {
       minimize(false);
       window.electronAPI.showWorkspace?.();
     }
-  }, [set, openFiles]);
+  }, [set]);
   return { tabs, panels, set, files, focused, open, openFile, separateInitial, close, move, minimize, minimized, visible: !!panels.length && !minimized };
 }
 
@@ -397,9 +374,7 @@ export function EditorWorkspace({ workspace, docked, wide, onToggle, standalone,
     }}>
     {tabs.map(tab => <PanelWindow key={tab.id} popup={tab.popup}
       onWindowClose={() => workspace.close(tab)} onBeforeClose={tab.dirty ? () => tab.guard.current?.(() => workspace.close(tab)) : undefined}>
-      <AssistantContext.Provider value={tab.active && (tab.popup || !minimized) ? tab.assistant : null}>
       <Suspense fallback={tab.active && <Spin />}>{body(tab)}</Suspense>
-      </AssistantContext.Provider>
     </PanelWindow>)}
     {split && <GroupDivider vertical={vertical} />}
   </div></>;

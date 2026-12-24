@@ -20,7 +20,7 @@
  * - useSettings / useFileUpload hooks 接口签名
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useProjectRoot } from '../hooks/useProjectRoot';
 import { App as AntApp } from 'antd';
 import { CloudServerOutlined, DisconnectOutlined, LoadingOutlined, ReloadOutlined } from '@ant-design/icons';
@@ -31,6 +31,8 @@ import { groupDelegateBatches } from '../lib/delegate-timeline';
 import { ChatHeader, QuickOpen, type Panel } from './ChatHeader';
 import { useViewerBindings } from './FileViewer';
 import { WorkspaceInspector } from './WorkspaceInspector';
+import { AssistantPanel } from './SmartEdit';
+import { createAssistantSession } from '../lib/smart-edit-origin';
 import { PaneDivider } from './PaneDivider';
 import { TerminalWorkspace, useTerminals } from './TerminalWorkspace';
 import { UploadWorkspace } from './UploadWorkspace';
@@ -842,6 +844,14 @@ const { check } = useConfigReadiness();
     return () => observer.disconnect();
   }, []);
   const [panel, setPanel] = useState<Panel | null>(null);
+  const [assistant] = useState(createAssistantSession);
+  useEffect(() => {
+    window.addEventListener('smart-edit-configured', assistant.newConversation);
+    return () => {
+      window.removeEventListener('smart-edit-configured', assistant.newConversation);
+      assistant.close();
+    };
+  }, [assistant]);
   const showHistory = useCallback(() => setDirectory(null), []);
   const insertPath = useCallback((path: string) => draftActions.current?.append(path), []);
   const dismissPanel = useCallback(() => setPanel(null), []);
@@ -852,7 +862,7 @@ const { check } = useConfigReadiness();
     window.addEventListener('resize', resize);
     return () => window.removeEventListener('resize', resize);
   }, []);
-  useLayoutEffect(() => setPanel(null), [draftKey]);
+  useLayoutEffect(() => setPanel(current => current === 'tasks' ? null : current), [draftKey]);
   const { activeTaskView, openTask, closePanel, activeDelegateCallId } = executorRecords;
   const selectProject = useCallback(async (id: string) => {
     const rows = await selectHistory(id);
@@ -901,6 +911,7 @@ const { check } = useConfigReadiness();
     if (project) void browseProject(project.id, !project.isLocal && target?.kind !== 'local');
   }, [project, target?.kind, browseProject]);
   const openQuestion = useCallback(() => questionRef.current?.(), []);
+  const openAssistantSettings = useCallback(() => handleGoToConfig('assistant'), [handleGoToConfig]);
   const openModel = useCallback(() => handleGoToConfig('model'), [handleGoToConfig]);
   const toggleDirectory = useCallback(() => {
     if (directoryOpen) showHistory();
@@ -992,7 +1003,7 @@ const { check } = useConfigReadiness();
           onProject={openProject}
           runState={activeQuestionId ? '等待确认' : showCancel ? runningTask ? '执行中' : '正在回复' : null}
           onQuestion={openQuestion}
-          collapsed={collapsed} panel={recordOpen ? 'tasks' : panel}
+          collapsed={collapsed} assistant={assistant} panel={recordOpen ? 'tasks' : panel}
           model={conversationReadiness?.profileName || (conversationModelReady && configConfigured ? '模型方案' : '配置模型')}
           onMenuClick={toggleSidebar} onPanel={togglePanel} onSearch={openSearch} onNewChat={handleNewChat}
           onSettingsClick={openModel} />
@@ -1011,10 +1022,13 @@ const { check } = useConfigReadiness();
           directoryProblem={viewingTarget && !collapsed ? access.problem : undefined}
           pendingFiles={pendingFiles} onAddFiles={addPendingFiles} onRemoveFile={removePendingFile} />
       </main>
-      {panel && !recordOpen && <PaneDivider pane="inspector" />}
+      {panel && !recordOpen && <PaneDivider key={panel} pane="inspector" />}
       {panel === 'tasks' && !recordOpen && <WorkspaceInspector
         conversationId={conversationId} messages={timeline} taskViews={executorRecords.taskViews}
         executorPanel={executorPanel} onClose={dismissPanel} />}
+      <Activity mode={panel === 'assistant' && !recordOpen ? 'visible' : 'hidden'}>
+        <AssistantPanel session={assistant} onClose={dismissPanel} onSettings={openAssistantSettings} />
+      </Activity>
       {quick && <QuickOpen conversations={quick}
         onSelect={reveal} onClose={() => setQuick(null)}
         commands={[
@@ -1023,6 +1037,7 @@ const { check } = useConfigReadiness();
           ...(browsingRemote || projectUploads.snapshot().length ? [{ label: '打开上传队列', run: projectUploads.show }] : []),
           ...(project?.path ? [{ label: '浏览本机目录', run: () => browseProject(project.id, false) }] : []),
           ...(project?.isLocal === false && project.ssh ? [{ label: '浏览远端目录', run: () => browseProject(project.id, true) }] : []),
+          { label: '智能助手', run: () => { closePanel(); setPanel('assistant'); } },
           { label: '会话任务', run: () => { closePanel(); setPanel('tasks'); } },
           { label: '人员与技能', run: () => handleGoToConfig('team') },
           { label: '记忆管理', run: () => handleGoToConfig('memory') },

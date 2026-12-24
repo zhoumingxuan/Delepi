@@ -26,17 +26,19 @@ import { checkRoot } from '../modules/project-files/root';
 import { officeCopies, preview, saveWord } from '../modules/project-files/office';
 import { pythonManager } from '../modules/python';
 import { configManager } from '../modules/config/config-manager';
+import type { EditRequest } from '@shared/smart-edit';
 import { createSmartEditService } from '../modules/smart-edit/service';
+import { readAssistantHost } from '../modules/smart-edit/desktop-host';
 import { toMemoryDisplayItem } from '../tools/memory-tools';
 
-// 主窗口和独立编辑器共用同一份配置、记忆库和文件服务。编辑会话按各编辑器的 ID 隔离。
+// 每个主窗口独立维护助手会话，文件服务与编辑器共用。
 export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () => void) {
   const owner = mainWindow.webContents;
   const ownerId = owner.id;
   const uploads = createProjectUploads(mainWindow);
   registerTaskNotifications(mainWindow);
   const panels = registerWorkspacePanels(mainWindow);
-  registerScreenLock(mainWindow, panels.setLocked);
+
   owner.ipc.on(IPC_DIALOG.SHOW_WORKSPACE, event => {
     if (event.senderFrame !== owner.mainFrame) return;
     showWindow(mainWindow);
@@ -65,26 +67,9 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () 
   });
   let pythonReady: Promise<unknown> | undefined;
   const smartEdit = createSmartEditService(readSmartEditSettings, value => saveSetting('smartEdit', value),
-    async rect => {
-      const { x, y, width, height } = rect;
-      const source = panels.captureWindow(rect.panel);
-      if (!source?.isFocused() || ![x, y, width, height].every(Number.isInteger) ||
-          x < 0 || y < 0 || width < 32 || height < 32 || width * height > 16000000) return;
-      const image = await source.webContents.capturePage({ x, y, width, height });
-      if (image.isEmpty()) return;
-      const size = image.getSize();
-      // getSize 返回逻辑尺寸。仅含高 DPI 表示时，先折算成实际像素再生成 1x JPEG。
-      const factors = image.getScaleFactors();
-      const density = factors.includes(1) ? 1 : factors[0];
-      const scale = Math.min(density, Math.sqrt((1024 * 768) / (size.width * size.height)));
-      const scaled = scale !== 1 || density !== 1 ? image.resize({
-        width: Math.max(1, Math.floor(size.width * scale)),
-        height: Math.max(1, Math.floor(size.height * scale)),
-      }) : image;
-      return scaled.toJPEG(86);
-    }, {
-      activeMemoryItems: origin => listActiveMemories(ACTIVE_MEMORY_LIMIT, origin)
-        .map(record => toMemoryDisplayItem(record, origin.conversationId)),
+    {
+      activeMemoryItems: () => listActiveMemories(ACTIVE_MEMORY_LIMIT).map(record => toMemoryDisplayItem(record)),
+      desktopHost: () => readAssistantHost(mainWindow),
       async preparePython() {
         if (configManager.getSettings().useBuiltinPython) {
           await (pythonReady ??= pythonManager.init().finally(() => { pythonReady = undefined; }));
@@ -92,6 +77,10 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () 
       },
       send: event => { if (!owner.isDestroyed()) owner.send(IPC_PROJECT_FILES.ASSISTANT_EVENT, event); },
     });
+  registerScreenLock(mainWindow, locked => {
+    panels.setLocked(locked);
+    if (locked) smartEdit.stop();
+  });
   const releaseResources = () => {
     smartEdit.close();
     closeWindowProjects(ownerId, uploads.busy() ? uploads.stop() : undefined);
@@ -145,7 +134,8 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () 
     return true;
   });
 
-  handleFile(IPC_PROJECT_FILES.SMART_EDIT, smartEdit.handle);
+  handleFile(IPC_PROJECT_FILES.SMART_EDIT, (request: EditRequest) => panels.isLocked() && request.action === 'ask'
+    ? Promise.resolve({ error: '请先解锁 Delepi。' }) : smartEdit.handle(request));
   handleFile(IPC_PROJECT_FILES.LIST, list);
   handleFile(IPC_PROJECT_FILES.REFRESH_REMOTE, refreshRemote);
   handleFile(IPC_PROJECT_FILES.SELECT_UPLOAD, uploads.select);

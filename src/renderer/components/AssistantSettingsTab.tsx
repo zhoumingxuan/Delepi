@@ -51,7 +51,7 @@ export function AssistantSettingsTab({ effortOptions }: { effortOptions: { value
         setMcp(undefined);
         setSavedMcp(undefined);
         setTools(undefined);
-        if (!result.keepConversation) window.dispatchEvent(new Event('smart-edit-configured'));
+        window.dispatchEvent(new Event('smart-edit-configured'));
         message.success('智能助手配置已保存');
       }
     } catch { setError('保存失败，请重试'); }
@@ -63,7 +63,7 @@ export function AssistantSettingsTab({ effortOptions }: { effortOptions: { value
       <Typography.Title level={5} style={{ margin: 0 }}><SmartEditIcon /> 智能助手</Typography.Title>
     </Flex>
     <Typography.Paragraph type="secondary" style={{ margin: '0.3em 0 .8em' }}>
-      编辑器中的助手可答疑、检索和分析数据，无法直接修改文件。所有项目共用此处配置的独立模型。
+      智能助手使用独立模型，可答疑、检索本机资料和分析数据。
     </Typography.Paragraph>
     <Form layout="vertical" disabled={busy} onFinish={() => save(form, key, mcp === savedMcp ? undefined : mcp)}>
       <div className="assistant-fields">
@@ -96,16 +96,8 @@ export function AssistantSettingsTab({ effortOptions }: { effortOptions: { value
         <Typography.Text type="secondary">默认展开思考过程</Typography.Text>
       </Flex>
       </div>
-      <Flex gap="small" align="center" wrap style={{ marginBlockStart: '.65em' }}>
-        <Flex gap="small" align="center">
-          <Switch aria-label="录入记忆前确认" checked={form.confirmMemory !== false}
-            onChange={confirmMemory => setForm({ ...form, confirmMemory })} />
-          录入记忆前确认
-        </Flex>
-        <Typography.Text type="secondary">关闭后，助手会自动将记忆录入当前项目。</Typography.Text>
-      </Flex>
       <Typography.Paragraph type="secondary" style={{ margin: '.4em 0 .8em' }}>
-        默认使用多模态模型，提问时会发送当前文件或选区、活跃记忆和编辑区截图。纯文本模型请关闭多模态。更改模型或 MCP 配置后，编辑器将开始新对话。
+        多模态模型可按需获取屏幕截图并操作本机。截图会发送到上方配置的模型服务。更改配置后，助手将开始新对话。
       </Typography.Paragraph>
       <details className="assistant-mcp" ref={mcpPanel} onToggle={e => {
         if (e.currentTarget.open && mcp === undefined) void loadMcp();

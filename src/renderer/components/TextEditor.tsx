@@ -8,7 +8,6 @@ import { CompareFile } from './CompareFile';
 import { FileLoading, FilePages } from './FileControls';
 import type { TextDocument, TextEncoding } from '@shared/project-files';
 import { DocumentPreview } from './DocumentPreview';
-import { EditorAssistant } from './SmartEdit';
 import { DockTitle } from './DockLayout';
 import { usePanelDocument } from './PanelWindow';
 import { VersionButton } from './ProjectVersions';
@@ -74,7 +73,6 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
   const panelDocument = usePanelDocument();
   const { modal } = App.useApp();
   const [canUndo, setCanUndo] = useState(false);
-  const [selected, setSelected] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
   const mount = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
@@ -137,7 +135,6 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
           EditorState.readOnly.of(!!result.readOnly), EditorView.editable.of(!result.readOnly),
           EditorView.contentAttributes.of({ 'aria-label': '文件内容', spellcheck: 'false' }),
           EditorView.updateListener.of(update => {
-            if (update.selectionSet || update.docChanged) setSelected(!update.state.selection.main.empty);
             if (update.docChanged) {
               setCanUndo(undoDepth(update.state) > 0);
               setCanRedo(redoDepth(update.state) > 0);
@@ -150,7 +147,6 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
       editor.current = view;
       saved.current = { doc: view.state.doc, version: result.version };
       setCanUndo(false);
-      setSelected(false);
       setCanRedo(false);
       setInfo({ page: result.page, size: result.size, encoding: result.encoding, format: result.format });
       setLabel(mode.label);
@@ -201,7 +197,6 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
     return () => { guard.current = null; };
   });
   const ready = !loading && !!editor.current;
-  const openAssistant = useRef<(() => void) | null>(null);
   useFileChanges(file, action => {
     const view = editor.current;
     if (action !== 'save' || saving.current || (view && !saved.current?.doc.eq(view.state.doc))) {
@@ -233,9 +228,6 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
       if (!showPreview && ready && !readOnly && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'h'
         && mount.current?.contains(e.target as Node)) {
         e.preventDefault(); e.stopPropagation(); find.openReplace(editor.current!);
-      }
-      if (openAssistant.current && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') {
-        e.preventDefault(); e.stopPropagation(); openAssistant.current();
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); void save(); }
     }}>
@@ -292,13 +284,6 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
         </div>
         {page && <FilePages page={page} size={info!.size} disabled={loading || !!external} onChange={switchPage} />}
       </div>
-      <EditorAssistant file={file} openRef={openAssistant} selected={selected} capture={() => {
-        const state = editor.current?.state;
-        if (!state || !ready) return;
-        const { from, to, empty } = state.selection.main;
-        if (empty && (page || state.doc.length > 1024 * 1024)) return;
-        return { text: empty ? state.doc.toString() : state.doc.sliceString(from, to), selection: !empty };
-      }} />
     </div>
   </section>;
 }

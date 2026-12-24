@@ -5,6 +5,10 @@
 }
 .text-editor[hidden] { display: none; }
 .text-editor[data-docked=true] { padding-block-end: 12px; }
+.editor-surface, .editor-file {
+  display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1;
+}
+.editor-file > .editor-bar { padding-block-start: .45em; }
 .editor-heading {
   display: flex; flex: none; align-items: center; gap: 6px; min-height: var(--workspace-header-height);
   border-bottom: 1px solid var(--line, #e2e7ee); font-size: 16px;

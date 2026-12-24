@@ -62,10 +62,5 @@ export function registerWorkspacePanels(main: BrowserWindow) {
       else win.showInactive();
     }
   }
-  function captureWindow(name?: string) {
-    if (locked) return;
-    if (!name) return main;
-    return name.startsWith('delepi-panel-editor-') ? panels.get(name) : undefined;
-  }
-  return { setLocked, captureWindow };
+  return { setLocked, isLocked: () => locked };
 }

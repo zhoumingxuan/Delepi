@@ -1,25 +1,21 @@
-import path from 'node:path';
-import { memoryChoices, type AssistantMemory, type AssistantQuestion, type EditorProject } from '../../../shared/smart-edit';
+import type { AssistantQuestion } from '../../../shared/smart-edit';
+import type { ComputerUse } from '../../tools/computer-use/computer-use';
 import { fsSearch } from '../../tools/fs-search';
 import { InspectMedia } from '../../tools/inspect-media';
-import { executeQueryMemories, executeRecordMemories } from '../../tools/memory-tools';
+import { executeQueryMemories } from '../../tools/memory-tools';
 import { readFileTool } from '../../tools/read-file';
 import type { ToolResult } from '../../tools/result';
 import { runWithPython } from '../../tools/run-with-python';
-import type { RunShellWithSsh } from '../../tools/run-shell-with-ssh';
 import type { ModelConfig } from '../llm/openai-client';
-import { loginCredentials } from '../ssh/credentials';
 import type { EditMcp } from './mcp';
 import { withScratch } from './temporary';
 import { toolPrompts } from './tool-prompts';
 
 export type AssistantToolContext = {
-  project: EditorProject;
+  computer?: ComputerUse;
   signal: AbortSignal;
   askUser: (prompt: Omit<AssistantQuestion, 'questionId'>) => Promise<string>;
-  confirmMemory: boolean;
   preparePython: () => Promise<void>;
-  sshShell: RunShellWithSsh;
   visionModelConfig?: ModelConfig;
   mcp?: EditMcp;
 };
@@ -27,23 +23,36 @@ export type AssistantToolContext = {
 type Arguments = Record<string, unknown>;
 type Handler = (args: Arguments, callId: string) => ToolResult | Promise<ToolResult>;
 
-// 预览只接受能原样展示的记忆。库内查重、关联校验和整批写入由公共录入器完成。
-function isMemory(value: unknown): value is AssistantMemory {
-  if (!value || typeof value !== 'object') return false;
-  const { id, type, title, content, applicable_scenes, related_ids } = value as AssistantMemory;
-  return Number.isSafeInteger(id) && id > 0 &&
-    [type, title, content, applicable_scenes].every(text => typeof text === 'string' && text.trim()) &&
-    applicable_scenes.length <= 500 && (related_ids === undefined ||
-      (Array.isArray(related_ids) && related_ids.every(item => Number.isSafeInteger(item) && item > 0)));
+// 共享工具保留原有协议。助手只将本轮判断、溯源和续读所需的信息送回模型。
+function assistantResult(name: string, result: ToolResult) {
+  const { success, message, data } = result;
+  if (!data || typeof data === 'string') return { success, message, data };
+  if (name === 'run_with_python') {
+    const { returncode, stdout, stderr } = data;
+    return {
+      success, message: !success || message.includes('\n') ? message : undefined,
+      data: { returncode, stdout, stderr: stderr || undefined },
+    };
+  }
+  if (!success) return { success, message, data };
+  if (name === 'read_file') {
+    const { file_name, file_size, read_start_line, read_line_count, total_lines, read_content } = data;
+    // 共享工具的 read_end_line 是请求上限，可能超过截断位置或文件末尾。
+    const end = typeof read_start_line === 'number' && typeof read_line_count === 'number' && read_line_count > 0
+      ? read_start_line + read_line_count - 1 : undefined;
+    return {
+      success, message: end ? undefined : message,
+      data: { file_name, file_size, read_start_line, read_end_line: end, read_line_count, total_lines, read_content },
+    };
+  }
+  return { success, data };
 }
 
-// 每次问答独立绑定项目、取消信号和 MCP 连接。工具声明和执行入口在同一处配对。
-export function createAssistantTools({ project, signal, askUser, confirmMemory, preparePython, sshShell, visionModelConfig, mcp }: AssistantToolContext) {
+export function createAssistantTools({ signal, askUser, preparePython, computer, visionModelConfig, mcp }: AssistantToolContext) {
   const handlers = new Map<string, Handler>();
   const tools: EditMcp['tools'] = [];
   function register(name: keyof typeof toolPrompts, parameters: object, run: Handler) {
-    const prompt = toolPrompts[name].description;
-    const description = typeof prompt === 'function' ? prompt(project.kind === 'ssh') : prompt;
+    const { description } = toolPrompts[name];
     tools.push({ type: 'function', function: {
       name, description, parameters: { type: 'object', additionalProperties: false, ...parameters },
     } });
@@ -74,79 +83,100 @@ export function createAssistantTools({ project, signal, askUser, confirmMemory, 
       end_time: { type: 'string', description: toolPrompts.query_memories.end_time },
     },
     oneOf: [{ required: ['ids'] }, { required: ['start_time', 'end_time'] }],
-  }, args => executeQueryMemories(args, project.conversationId));
+  }, args => executeQueryMemories(args));
 
-  const memory = toolPrompts.record_memories;
-  register('record_memories', {
+  register('read_file', {
     properties: {
-      memories: {
-        type: 'array', minItems: 1, description: memory.memories,
-        items: {
-          type: 'object', additionalProperties: false,
-          properties: {
-            id: { type: 'integer', minimum: 1, description: memory.id },
-            type: { type: 'string', minLength: 1, description: memory.type },
-            title: { type: 'string', minLength: 1, description: memory.title },
-            content: { type: 'string', minLength: 1, description: memory.content },
-            applicable_scenes: { type: 'string', minLength: 1, maxLength: 500, description: memory.applicable_scenes },
-            related_ids: { type: 'array', items: { type: 'integer', minimum: 1 }, description: memory.related_ids },
-          },
-          required: ['id', 'type', 'title', 'content', 'applicable_scenes'],
-        },
-      },
+      path: { type: 'string', description: toolPrompts.read_file.path },
+      start_line: { type: 'integer', minimum: 1, description: toolPrompts.read_file.start_line },
+      end_line: { type: 'integer', minimum: 1, description: toolPrompts.read_file.end_line },
+      encoding: { type: 'string', default: 'utf-8', description: toolPrompts.read_file.encoding },
+      include_total_lines: { type: 'boolean', default: false, description: toolPrompts.read_file.include_total_lines },
     },
-    required: ['memories'],
-  }, async ({ memories }, callId) => {
-    if (!project.projectId) throw Error('未绑定项目，无法录入记忆。');
-    if (!Array.isArray(memories) || !memories.length || !memories.every(isMemory)) {
-      throw Error('请检查记忆的 ID、类型、标题、内容、适用条件及关联记忆 ID。');
-    }
-    if (confirmMemory !== false) {
-      if (new Set(memories.map(item => item.id)).size !== memories.length) throw Error('同批次的记忆 ID 不能重复。');
-      const question = memories.length === 1 ? '将以下内容录入当前项目的记忆？' : `将以下 ${memories.length} 条内容录入当前项目的记忆？`;
-      const answer = await askUser({ callId, question, options: [...memoryChoices], memories });
-      if (answer !== memoryChoices[0]) {
-        return { success: false, code: 'MEMORY_REJECTED', message: '用户已拒绝录入，本次未写入记忆。' };
-      }
-    }
-    signal.throwIfAborted();
-    return executeRecordMemories({ memories }, { projectId: project.projectId });
-  });
+    required: ['path', 'start_line'],
+  }, args => readFileTool(args, { signal }));
 
-  function resolveFile(value: unknown) {
-    if (project.kind !== 'local' || !project.projectDirectory || typeof value !== 'string' || !value.trim()) return value;
-    return path.resolve(project.projectDirectory, value);
+  register('fs_search', {
+    properties: {
+      directory: { type: 'string', description: toolPrompts.fs_search.directory },
+      file_path: { type: 'string', description: toolPrompts.fs_search.file_path },
+      depth: { type: 'integer', minimum: 0, maximum: 3, default: 0, description: toolPrompts.fs_search.depth },
+      content: { type: 'string', description: toolPrompts.fs_search.content },
+      regex: { type: 'boolean', default: false, description: toolPrompts.fs_search.regex },
+      case_sensitive: { type: 'boolean', default: false, description: toolPrompts.fs_search.case_sensitive },
+    },
+    required: ['content'], oneOf: [{ required: ['directory'] }, { required: ['file_path'] }],
+  }, args => fsSearch(args, { signal }));
+
+  if (computer) {
+    const coordinate = { type: 'integer', minimum: 0 };
+    const dimension = { type: 'integer', minimum: 1 };
+    const shot = toolPrompts.computer_screenshot;
+    register('computer_screenshot', {
+      properties: {
+        display_id: { type: 'string', description: shot.display_id },
+        region: {
+          type: 'object', description: shot.region, additionalProperties: false,
+          properties: { x: coordinate, y: coordinate, width: dimension, height: dimension },
+          required: ['x', 'y', 'width', 'height'],
+        },
+        delay_ms: { type: 'integer', minimum: 0, maximum: 10000, description: shot.delay_ms },
+      },
+    }, args => computer.execute('computer_screenshot', args));
+
+    const mouse = toolPrompts.computer_mouse;
+    register('computer_mouse', {
+      properties: {
+        action: { type: 'string', enum: ['position', 'move', 'click', 'double_click', 'right_click', 'middle_click', 'scroll', 'drag', 'down', 'up'], description: mouse.action },
+        button: { type: 'string', enum: ['left', 'middle', 'right'], description: mouse.button },
+        modifiers: { type: 'array', items: { type: 'string', enum: ['ctrl', 'alt', 'shift', 'meta'] }, description: mouse.modifiers },
+        duration_ms: { ...coordinate, maximum: computer.maxDurationMs, description: mouse.duration_ms },
+        x: { type: 'integer', minimum: 0, description: mouse.x },
+        y: { type: 'integer', minimum: 0, description: mouse.y },
+        end_x: { type: 'integer', minimum: 0, description: mouse.end_x },
+        end_y: { type: 'integer', minimum: 0, description: mouse.end_y },
+        delta: { type: 'integer', description: mouse.delta },
+        axis: { type: 'string', enum: ['horizontal', 'vertical'], description: mouse.axis },
+      }, required: ['action'],
+      anyOf: [{ properties: { action: { const: 'position' } } }, { required: ['x', 'y'] }],
+    }, args => computer.execute('computer_mouse', args));
+
+    const keyboard = toolPrompts.computer_keyboard;
+    register('computer_keyboard', {
+      properties: {
+        action: { type: 'string', enum: ['type', 'press', 'down', 'up', 'clipboard_read', 'clipboard_write'], description: keyboard.action },
+        duration_ms: { ...coordinate, maximum: computer.maxDurationMs, description: keyboard.duration_ms },
+        text: { type: 'string', minLength: 1, description: keyboard.text },
+        keys: { type: 'array', items: { type: 'string' }, minItems: 1, description: keyboard.keys },
+      }, oneOf: [
+        { required: ['text'], properties: { action: { enum: ['type', 'clipboard_write'] } } },
+        { required: ['keys'], properties: { action: { enum: ['press', 'down', 'up'] } } },
+        { required: ['action'], properties: { action: { const: 'clipboard_read' } } },
+      ],
+    }, args => computer.execute('computer_keyboard', args));
+
+    const window = toolPrompts.computer_window;
+    register('computer_window', {
+      properties: {
+        action: { type: 'string', enum: ['list', 'active', 'activate'], description: window.action },
+        window_id: { type: 'string', description: window.window_id },
+      }, required: ['action'],
+    }, args => computer.execute('computer_window', args));
   }
 
-  if (project.kind === 'local') {
-    const files = { executionTarget: project, signal };
-    register('read_file', {
+  if (visionModelConfig) {
+    const prompts = toolPrompts.inspect_media;
+    register('inspect_media', {
       properties: {
-        path: { type: 'string', description: toolPrompts.read_file.path },
-        start_line: { type: 'integer', minimum: 1, description: toolPrompts.read_file.start_line },
-        end_line: { type: 'integer', minimum: 1, description: toolPrompts.read_file.end_line },
-        encoding: { type: 'string', default: 'utf-8', description: toolPrompts.read_file.encoding },
-        include_total_lines: { type: 'boolean', default: false, description: toolPrompts.read_file.include_total_lines },
+        file_path: { type: 'string', description: prompts.file_path },
+        type: { type: 'string', enum: ['image', 'video'], description: prompts.type, default: 'image' },
+        query_target: { type: 'string', description: prompts.query_target },
       },
-      required: ['path', 'start_line'],
-    }, args => readFileTool({ ...args, path: resolveFile(args.path) }, files));
-
-    register('fs_search', {
-      properties: {
-        directory: { type: 'string', description: toolPrompts.fs_search.directory },
-        file_path: { type: 'string', description: toolPrompts.fs_search.file_path },
-        depth: { type: 'integer', minimum: 0, maximum: 3, default: 0, description: toolPrompts.fs_search.depth },
-        content: { type: 'string', description: toolPrompts.fs_search.content },
-        regex: { type: 'boolean', default: false, description: toolPrompts.fs_search.regex },
-        case_sensitive: { type: 'boolean', default: false, description: toolPrompts.fs_search.case_sensitive },
-      },
-      required: ['content'],
-    }, args => fsSearch({
-      ...args,
-      directory: resolveFile(args.directory || (args.file_path ? undefined : '.')),
-      file_path: resolveFile(args.file_path),
-    }, files));
+      required: ['file_path', 'query_target'],
+    }, args => InspectMedia(args, { visionModelConfig, signal }));
   }
+
+  if (mcp) tools.push(...mcp.tools);
 
   register('run_with_python', {
     properties: {
@@ -164,46 +194,17 @@ export function createAssistantTools({ project, signal, askUser, confirmMemory, 
     });
   });
 
-  if (project.kind === 'ssh') {
-    const prompts = toolPrompts.run_shell_with_project;
-    register('run_shell_with_project', {
-      properties: {
-        command: { type: 'string', description: prompts.command },
-        connect_id: { type: 'integer', minimum: 1, description: prompts.connect_id },
-        run_dir: { type: 'string', description: prompts.run_dir },
-        timeout: { type: 'number', maximum: 3600, description: prompts.timeout },
-        suspend: { type: 'boolean', default: false, description: prompts.suspend },
-      },
-      required: ['command'],
-    }, args => sshShell.run(args, async () => ({
-      ...project.ssh, credentials: await loginCredentials(project.ssh),
-    }), signal));
-  }
-
-  if (visionModelConfig) {
-    const prompts = toolPrompts.inspect_media;
-    register('inspect_media', {
-      properties: {
-        file_path: { type: 'string', description: prompts.file_path },
-        type: { type: 'string', enum: ['image', 'video'], description: prompts.type, default: 'image' },
-        query_target: { type: 'string', description: prompts.query_target },
-      },
-      required: ['file_path', 'query_target'],
-    }, args => InspectMedia({ ...args, file_path: resolveFile(args.file_path) }, { visionModelConfig, signal }));
-  }
-
-  async function execute(name: string, raw: string, callId: string) {
+  async function execute(name: string, input: unknown, callId: string) {
     signal.throwIfAborted();
     const run = handlers.get(name);
-    const args = JSON.parse(raw);
-    if (!args || typeof args !== 'object' || Array.isArray(args)) throw Error('工具参数应为 JSON 对象');
-    if (run) return run(args, callId);
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('工具参数应为 JSON 对象');
+    const args = input as Arguments;
+    if (run) return assistantResult(name, await run(args, callId));
     const route = mcp?.routes.get(name);
     if (!route) throw Error('智能助手不支持此工具');
     const { content, structuredContent, isError } = await route.client.callTool({ name: route.name, arguments: args }, { signal });
     return { success: !isError, content, structuredContent, isError };
   }
 
-  if (mcp) tools.push(...mcp.tools);
   return { tools, execute };
 }

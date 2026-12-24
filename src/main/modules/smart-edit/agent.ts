@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import type { AssistantEvent, AssistantQuestion, AssistantUpdate, EditRequest, EditSettings, EditorProject, EditorRect } from '../../../shared/smart-edit';
-import { RunShellWithSsh } from '../../tools/run-shell-with-ssh';
+import type { AssistantEvent, AssistantQuestion, AssistantUpdate, EditRequest, EditSettings } from '../../../shared/smart-edit';
+import { ComputerUse, type DesktopHost } from '../../tools/computer-use/computer-use';
+import { supportsDesktopInput } from '../../tools/computer-use/desktop-input';
 import { formatCurrentDateTime } from '../../utils/helper';
-import { buildDataUrl } from '../../utils/model-image';
 import { initAdapterWithFallback } from '../llm/adapters/adapter-factory';
 import type { ProtocolAdapter } from '../llm/adapters/protocol-adapter';
 import { connectMcp, type EditMcp } from './mcp';
@@ -12,20 +12,19 @@ import { createAssistantTools } from './tools';
 
 type Question = Extract<EditRequest, { action: 'ask' }>;
 export type AssistantActions = {
-  capture: (rect: EditorRect) => Promise<Buffer | undefined>;
-  activeMemoryItems: (project: EditorProject) => unknown[];
+  desktopHost?: () => Promise<DesktopHost | undefined>;
+  activeMemoryItems: () => unknown[];
   preparePython: () => Promise<void>;
   send: (event: AssistantEvent) => void;
 };
 
 export class SmartEditAssistant {
-  private readonly sshShell = new RunShellWithSsh();
   private mcp?: EditMcp;
   private controller?: AbortController;
-  private pending?: { requestId: string; questionId: string; choices?: string[]; resolve: (answer: string) => void };
+  private pending?: { requestId: string; questionId: string; resolve: (answer: string) => void };
   private history: AssistantHistory = { background: '', messages: [] };
 
-  constructor(readonly project: EditorProject, private readonly actions: AssistantActions) {}
+  constructor(private readonly actions: AssistantActions) {}
 
   newConversation() {
     if (!this.controller) this.history = { background: '', messages: [] };
@@ -37,7 +36,6 @@ export class SmartEditAssistant {
       throw Error('问题已失效。');
     }
     if (typeof answer !== 'string' || !answer.trim()) throw Error('请选择或填写答案。');
-    if (pending.choices && !pending.choices.includes(answer)) throw Error('请选择是否录入记忆。');
     pending.resolve(answer);
   }
 
@@ -51,7 +49,7 @@ export class SmartEditAssistant {
         this.pending = undefined;
       };
       const cancel = () => { clear(); reject(signal.reason); };
-      this.pending = { requestId, questionId, choices: prompt.memories ? prompt.options : undefined,
+      this.pending = { requestId, questionId,
         resolve: answer => { clear(); resolve(answer); } };
       signal.addEventListener('abort', cancel, { once: true });
       try { emit({ type: 'question', questionId, ...prompt }); }
@@ -59,15 +57,14 @@ export class SmartEditAssistant {
     });
   }
 
-  stop() {
-    this.controller?.abort();
+  stop(reason?: string) {
+    this.controller?.abort(reason);
     this.controller = undefined;
     this.mcp?.close();
     this.mcp = undefined;
   }
 
   destroy() {
-    this.sshShell.destroy();
     this.stop();
     this.history = { background: '', messages: [] };
   }
@@ -75,30 +72,29 @@ export class SmartEditAssistant {
   async askAssistant(settings: EditSettings, apiKey: string, request: Question, readMcpConfig: () => string) {
     if (this.controller) throw new Error('请等待当前回答完成。');
     const askedAt = formatCurrentDateTime();
-    const { requestId, source, question, rect } = request;
+    const { requestId, question } = request;
     const { baseUrl, model, multimodal, showThinking, thinkingLevel } = settings;
-    const { project, actions, sshShell } = this;
+    const { actions } = this;
     const controller = new AbortController();
     this.controller = controller;
     const { signal } = controller;
     const emit = (update: AssistantUpdate) => {
       if (!signal.aborted) actions.send({ requestId, update });
     };
+    const computer = multimodal && supportsDesktopInput()
+      ? new ComputerUse(signal, reason => this.stop(reason), shortcut => emit({ type: 'computer', shortcut }), actions.desktopHost) : undefined;
     let adapter: ProtocolAdapter | undefined;
     try {
-      const image = multimodal && rect && !source.selection ? await actions.capture(rect).catch(() => undefined) : undefined;
-      signal.throwIfAborted();
       if (settings.hasMcp && !this.mcp) {
         const mcp = await connectMcp(readMcpConfig(), signal);
         signal.throwIfAborted();
         this.mcp = mcp;
       }
-      const systemMessage = buildSmartEditSystemPrompt(project, actions.activeMemoryItems(project));
+      const systemMessage = buildSmartEditSystemPrompt(actions.activeMemoryItems(), !!computer);
       const api = { baseUrl, model, apiKey: apiKey || 'no-key' };
       const { tools, execute } = createAssistantTools({
-        project, signal, sshShell, mcp: this.mcp, preparePython: actions.preparePython,
+        signal, computer, mcp: this.mcp, preparePython: actions.preparePython,
         visionModelConfig: multimodal ? api : undefined,
-        confirmMemory: settings.confirmMemory,
         askUser: prompt => this.askUser(requestId, signal, emit, prompt),
       });
       const setup = await initAdapterWithFallback({
@@ -111,34 +107,35 @@ export class SmartEditAssistant {
         if (delta && (type === 'content' || showThinking)) emit({ type, delta });
       });
 
-      const files = request.files.map(file => file.path === source.path ? {
-        ...file, current: true,
-        ...(source.text && { [source.selection ? 'selection' : 'editor']: source.text }),
-      } : file);
-      const text = `## 用户最新输入内容
-      \`\`\`
-      - 时间：\`${askedAt}\`
-      - 内容：\`${question}\`
-      \`\`\`
-
-      ## 用户当前打开的文件列表(** 用户当前可见的文件 **)
-      \`\`\`json
-      ${JSON.stringify(files)}
-      \`\`\`
-      `;
-      const user = { role: 'user', content: image
-        ? [{ type: 'text', text }, { type: 'image_url', image_url: { url: buildDataUrl(image, 'image/jpeg') } }]
-        : text };
+      const user = { role: 'user', content: `## 用户最新输入内容
+- 时间：${askedAt}
+- 内容：
+${question}` };
       const context = createAssistantContext(this.history, systemMessage, user, api, signal,
         status => emit({ type: 'compression', status }));
       const { messages } = context;
+      let requestMessages: typeof messages | undefined;
       while (true) {
         signal.throwIfAborted();
-        await context.step();
-        signal.throwIfAborted();
-        const turn = await adapter.sendMessage(messages, { multimodal, signal, includeUsage: true });
+        if (!requestMessages) {
+          await context.step();
+          signal.throwIfAborted();
+          const observation = computer?.takeObservation();
+          requestMessages = observation ? [...messages, observation] : messages;
+        }
+        const turn = await adapter.sendMessage(requestMessages, { multimodal, signal, includeUsage: true });
         signal.throwIfAborted();
         const { content, reasoning, finished, toolCalls } = turn;
+        // 整批参数可解析后才写入历史、发送输入。解析失败沿用本轮请求和截图。
+        let args: unknown[];
+        try {
+          args = toolCalls.map(call => JSON.parse(call.function.arguments));
+        } catch {
+          computer?.cancelHeldInput();
+          emit({ type: 'discardMessage' });
+          continue;
+        }
+        requestMessages = undefined;
         if (finished.status !== 'completed') throw new Error(finished.error?.message ??
           (finished.incompleteReason === 'content_filter' ? '模型服务拦截了这次回答' : '回答未完成，请缩小问题范围后重试'));
         messages.push(turn.assistantMessage ?? { role: 'assistant', content: content || null,
@@ -153,13 +150,23 @@ export class SmartEditAssistant {
           return;
         }
         const firstQuestion = toolCalls.find(call => call.function.name === 'ask_user');
-        const run = async (item: typeof toolCalls[number]) => {
+        if (firstQuestion) computer?.pause();
+        let desktopFailed = false;
+        const run = async (item: typeof toolCalls[number], input: unknown) => {
           const { id, function: call } = item;
           let result;
           try {
             if (call.name === 'ask_user' && item !== firstQuestion) throw Error('每次只确认一件事。请根据用户的答复判断是否需要追问。');
-            result = await execute(call.name, call.arguments, id);
+            if (call.name.startsWith('computer_')) {
+              if (firstQuestion) throw Error('请先等待用户答复，再操作电脑。');
+              if (desktopFailed) throw Error('上一步桌面操作失败，请重新查看界面。');
+            }
+            result = await execute(call.name, input, id);
           } catch (error) {
+            if (call.name.startsWith('computer_')) {
+              desktopFailed = true;
+              computer?.cancelHeldInput();
+            }
             result = { success: false, message: error instanceof Error ? error.message : '工具执行失败' };
           }
           signal.throwIfAborted();
@@ -167,18 +174,21 @@ export class SmartEditAssistant {
           emit({ type: 'result', id, success: result.success, result: content });
           return { role: 'tool' as const, tool_call_id: id, content };
         };
-        // 每轮只发起一个普通提问。记忆确认按调用顺序逐次展示，其他工具仍并行执行。
-        let dialog: Promise<unknown> | undefined;
-        const results = await Promise.all(toolCalls.map(call => {
-          const confirm = call.function.name === 'record_memories' && settings.confirmMemory !== false;
-          if (call !== firstQuestion && !confirm) return run(call);
-          const job = dialog ? dialog.then(() => run(call)) : run(call);
-          dialog = job;
+        // 同一桌面的操作按模型给出的顺序执行，其余工具保持并行。
+        let desktop: Promise<unknown> = Promise.resolve();
+        const results = await Promise.all(toolCalls.map((call, index) => {
+          if (!call.function.name.startsWith('computer_')) return run(call, args[index]);
+          const job = desktop.then(() => run(call, args[index]));
+          desktop = job;
           return job;
         }));
         messages.push(...results);
       }
+    } catch (error) {
+      if (signal.aborted) throw Error(typeof signal.reason === 'string' ? signal.reason : '已停止回答');
+      throw error;
     } finally {
+      computer?.close();
       adapter?.close();
       if (this.controller === controller) this.controller = undefined;
     }

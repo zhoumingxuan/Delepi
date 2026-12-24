@@ -8,7 +8,7 @@ import '@docx-editor.dev/core/styles/editor.css';
 import { wordReadOnlyReason } from '@shared/word-document';
 
 export type WordMode = 'view' | 'editing' | 'dirty' | 'saving';
-export type WordEditor = Parameters<NonNullable<ComponentProps<typeof DocxEditor.Root>['onReady']>>[0];
+type WordEditor = Parameters<NonNullable<ComponentProps<typeof DocxEditor.Root>['onReady']>>[0];
 
 type WordProps = {
   data: ArrayBuffer;
@@ -16,7 +16,6 @@ type WordProps = {
   onMode: (mode: WordMode) => void;
   onSave?: (data: ArrayBuffer) => Promise<string | undefined>;
   remote: boolean;
-  editorRef: RefObject<WordEditor | null>;
   onSelection?: (text: string) => void;
 };
 
@@ -125,7 +124,7 @@ function WordPages({ editing, saving, children }: {
   </div>;
 }
 
-export default function WordPreview({ data, mode, onMode, onSave, remote, editorRef, onSelection }: WordProps) {
+export default function WordPreview({ data, mode, onMode, onSave, remote, onSelection }: WordProps) {
   const { message, modal } = App.useApp();
   const container = useRef<HTMLDivElement>(null);
   const input = useRef<InputRef>(null);
@@ -138,17 +137,15 @@ export default function WordPreview({ data, mode, onMode, onSave, remote, editor
   const saving = mode === 'saving';
 
   useEffect(() => {
-    if (!editor) return;
-    editorRef.current = editor;
-    const unsubscribe = onSelection && editor.on('selectionChange', () => {
+    if (!editor || !onSelection) return;
+    const unsubscribe = editor.on('selectionChange', () => {
       onSelection(editor.query({ type: 'selectedText' }).replace(/^\n+|\n+$/g, ''));
     });
     return () => {
       unsubscribe?.();
-      editorRef.current = null;
-      onSelection?.('');
+      onSelection('');
     };
-  }, [editor, editorRef, onSelection]);
+  }, [editor, onSelection]);
 
   function cancel() {
     const discard = () => {

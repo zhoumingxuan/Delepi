@@ -1,74 +1,19 @@
-import { Fragment, memo, useCallback, useContext, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
-import { Badge, Button, Collapse, Flex, Input, Tag, Typography, type InputRef } from 'antd';
-import { ArrowUpOutlined, ArrowDownOutlined, UpOutlined, DownOutlined, PlusOutlined, InfoCircleOutlined,
-  CopyOutlined, CheckOutlined, DatabaseOutlined, FileTextOutlined, HistoryOutlined, ArrowRightOutlined, LoadingOutlined } from '@ant-design/icons';
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Badge, Button, Collapse, Flex, Input, Typography, type InputRef } from 'antd';
+import { ArrowUpOutlined, ArrowDownOutlined, PlusOutlined, SettingOutlined, DesktopOutlined, CloseOutlined,
+  CopyOutlined, CheckOutlined, LoadingOutlined } from '@ant-design/icons';
 import { fileLocation } from '@shared/project-location';
 import type { ProjectPath } from '@shared/project-files';
-import { memoryChoices, type AssistantMemory } from '@shared/smart-edit';
-import { AssistantContext, selectedAnswer, type AssistantRow, type AssistantSession, type PendingQuestion } from '../lib/smart-edit-origin';
-import { fileKind, type WorkspaceFile } from '../lib/workspace-files';
+import { selectedAnswer, type AssistantRow, type AssistantSession, type PendingQuestion } from '../lib/smart-edit-origin';
+import { DockTitle } from './DockLayout';
 import { ChatMessageContent } from './ChatMessageContent';
 import { QuestionChoices } from './QuestionChoices';
 import { RichMarkdown, STREAMING_ACTIVE, STREAMING_FLUSHED } from './RichMarkdown';
 import { SmartEditIcon } from './SmartEditIcon';
 import '../styles/smart-edit.css';
 
-const assistantScope = '助手提供解答和建议，不直接修改文件。';
-const [saveMemory, skipMemory] = memoryChoices;
-
-function previewLine(content: string) {
-  const [first, next] = content.slice(0, 360).trim().split(/\r?\n/, 2);
-  if (/^(```|~~~)/.test(first)) return '查看代码';
-  if (/^\|/.test(first) || (first.includes('|') && /^\s*:?-+\s*\|/.test(next))) return '查看表格';
-  return first.replace(/^([#>]+|[-*+])\s+/, '').replace(/!?\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\*\*|__|`/g, '');
-}
-
 export function notifyFileSaved(file: ProjectPath) {
   window.dispatchEvent(new CustomEvent('smart-edit-applied', { detail: fileLocation(file) }));
-}
-
-// 坐标与遮挡检测均使用编辑器当前所在的文档。
-function editorRect(panel: HTMLElement | null) {
-  const doc = panel?.ownerDocument;
-  const host = doc?.defaultView;
-  if (!panel || !host || !doc.hasFocus()) return;
-  const root = panel.closest('.editor-surface');
-  const content = root?.querySelector('.editor-body, .sheet-scroll, .word-pages, article[data-quotable]');
-  if (!root || !content) return;
-  const box = content.getBoundingClientRect();
-  const outer = root.getBoundingClientRect();
-  const x = Math.ceil(Math.max(0, outer.left, box.left)), y = Math.ceil(Math.max(0, outer.top, box.top));
-  const width = Math.floor(Math.min(host.innerWidth, outer.right, box.right) - x);
-  const height = Math.floor(Math.min(host.innerHeight, outer.bottom, box.bottom) - y);
-  if (width < 32 || height < 32) return;
-  for (const dx of [4, width / 2, width - 4]) {
-    for (const dy of [4, height / 2, height - 4]) {
-      if (!content.contains(doc.elementFromPoint(x + dx, y + dy))) return;
-    }
-  }
-  return { x, y, width, height, panel: host === window ? undefined : host.name };
-}
-
-type Props = {
-  file: WorkspaceFile;
-  selected?: boolean;
-  openRef?: RefObject<(() => void) | null>;
-  capture?: () => { text: string; selection: boolean } | undefined;
-};
-
-function previewText(panel: HTMLElement | null) {
-  const root = panel?.closest('.editor-surface');
-  const element = root?.querySelector<HTMLElement>('.sheet-scroll, article[data-quotable]');
-  return { text: element?.innerText };
-}
-
-export function EditorAssistant(props: Props) {
-  const session = useContext(AssistantContext);
-  if (session === null) return null;
-  if (!session) return <div className="assistant-unbound" role="note">
-    <InfoCircleOutlined />请从项目中打开文件以使用智能助手。
-  </div>;
-  return <AssistantPanel session={session} {...props} />;
 }
 
 function CopyAnswer({ text }: { text: string }) {
@@ -88,36 +33,8 @@ function CopyAnswer({ text }: { text: string }) {
   }}>{feedback ? <>{feedback === '已复制' && <CheckOutlined />}{feedback}</> : <CopyOutlined />}</Button>;
 }
 
-function MemoryList({ entries, showRelations }: { entries: AssistantMemory[]; showRelations?: boolean }) {
-  return <div className="assistant-memory-list">
-    {entries.map(entry => <article key={entry.id} className="assistant-memory-entry">
-      <Flex align="baseline" gap="small">
-        <Tag bordered={false}>{entry.type}</Tag><strong>{entry.title}</strong>
-      </Flex>
-      <div>{entry.content}</div>
-      <div className="assistant-memory-scope"><span>适用场景</span>{entry.applicable_scenes}</div>
-      {showRelations && !!entry.related_ids?.length && <div className="assistant-memory-scope"><span>关联记忆</span>{entry.related_ids.join('、')}</div>}
-    </article>)}
-  </div>;
-}
-
-function MemoryResult({ entries, saved }: { entries: AssistantMemory[]; saved: boolean }) {
-  return <Collapse ghost size="small" className="assistant-memory-result" items={[{
-    key: 'memory',
-    label: <Flex align="center" gap="small">
-      <span>{saved ? '已录入项目记忆' : '未录入记忆'}</span>
-      <Typography.Text type="secondary" ellipsis>{entries.length > 1 ? `共 ${entries.length} 条` : entries[0].title}</Typography.Text>
-    </Flex>,
-    children: <MemoryList entries={entries} showRelations />,
-  }]} />;
-}
-
 function visibleTools(row: AssistantRow) {
-  return row.tools?.filter(({ toolCall, status }) => {
-    if (toolCall?.name === 'ask_user') return status === 'error';
-    if (toolCall?.name !== 'record_memories') return true;
-    return (status === 'success' || status === 'error') && !row.confirmations?.some(entry => entry.callId === toolCall.callId);
-  }) ?? [];
+  return row.tools?.filter(({ toolCall, status }) => toolCall?.name !== 'ask_user' || status === 'error') ?? [];
 }
 
 // 以第一段思考或工具调用为锚点。流式追加、并发结果乱序到达都不会重置用户的展开选择。
@@ -161,15 +78,14 @@ const ProcessGroup = memo(function ProcessGroup({ steps, active, onInspect }: {
   }));
 
 const Row = memo(function Row({ row, loading }: { row: AssistantRow; loading: boolean }) {
-  if (row.question) return <div className="assistant-question"><small>{row.file}</small>{row.question}</div>;
+  if (row.question) return <div className="assistant-question">{row.question}</div>;
   if (row.compression) return <div role="status" className="assistant-compression">
     {row.compression === 'in-progress' ? <><LoadingOutlined /> 正在压缩上下文…</> :
       row.compression === 'completed' ? '上下文已压缩' : '压缩未完成，已保留原对话'}
   </div>;
   if (row.error) return <div role="status">{row.error}</div>;
-  if (row.confirmations) return row.confirmations.map(({ callId, question, answer, memories }) => memories
-    ? <MemoryResult key={callId} entries={memories} saved={answer === saveMemory} />
-    : <Fragment key={callId}>
+  if (row.confirmations) return row.confirmations.map(({ callId, question, answer }) =>
+    <Fragment key={callId}>
       <RichMarkdown content={question} />
       <div className="assistant-question">{answer}</div>
     </Fragment>);
@@ -181,15 +97,7 @@ const Row = memo(function Row({ row, loading }: { row: AssistantRow; loading: bo
 });
 
 function Question({ session, pending }: { session: AssistantSession; pending: PendingQuestion }) {
-  const title = useId();
-  const { question, options, choice, customAnswer, submitted, memories } = pending;
-  if (memories) return <div className="assistant-choices assistant-memory-request" role="group" aria-labelledby={title}>
-    <Flex align="baseline" gap="small" id={title} className="assistant-prompt" aria-live="polite">
-      <DatabaseOutlined /><strong>{question}</strong>
-    </Flex>
-    <MemoryList entries={memories} />
-    {pending.error && <Typography.Text type="danger" role="alert">{pending.error}</Typography.Text>}
-  </div>;
+  const { question, options, choice, customAnswer, submitted } = pending;
   return <QuestionChoices question={question} options={options} choice={choice} customAnswer={customAnswer}
     disabled={!!submitted} error={pending.error} onChoose={session.choose} onSubmit={() => session.answer(pending.questionId)} />;
 }
@@ -227,7 +135,8 @@ const History = memo(function History({ rows, busy, pending, session }: {
   const follow = useRef(true);
   const pauseFollow = useCallback(() => { follow.current = false; }, []);
   const [away, setAway] = useState(false);
-  const latest = rows.findLast(row => row.question);
+  const target = pending?.questionId ?? rows.findLast(row => row.question);
+  const lastTarget = useRef<typeof target>(undefined);
   function toEnd() {
     const node = history.current;
     if (node) node.scrollTop = node.scrollHeight;
@@ -251,7 +160,12 @@ const History = memo(function History({ rows, busy, pending, session }: {
     node.scrollTop += question.getBoundingClientRect().top - node.getBoundingClientRect().top;
     trackPosition();
   }
-  useLayoutEffect(showLatest, [latest, pending?.questionId]);
+  useLayoutEffect(() => {
+    // 面板恢复时保留阅读位置。新一轮对话或新的待答问题才主动定位。
+    if (lastTarget.current === target) return;
+    lastTarget.current = target;
+    showLatest();
+  }, [target]);
   useLayoutEffect(() => {
     if (follow.current && !pending) toEnd();
   }, [rows, pending]);
@@ -280,143 +194,71 @@ const History = memo(function History({ rows, busy, pending, session }: {
   </div>;
 });
 
-function AssistantResize({ session, height }: { session: AssistantSession; height: number }) {
-  const drag = useRef<{ y: number; height: number; total: number } | null>(null);
-  const resize = (next: number) => session.resize(Math.min(85, Math.max(15, Math.round(next))));
-  return <div className="assistant-resize" tabIndex={0} role="separator" aria-label="智能助手高度"
-    aria-orientation="horizontal" aria-valuemin={15} aria-valuemax={85} aria-valuenow={height}
-    title="拖动调整高度，双击恢复"
-    onDoubleClick={() => session.resize()}
-    onPointerDown={event => {
-      if (event.button !== 0) return;
-      const panel = event.currentTarget.parentElement!;
-      const total = panel.parentElement!.clientHeight;
-      if (!total) return;
-      event.preventDefault();
-      event.currentTarget.setPointerCapture(event.pointerId);
-      drag.current = { y: event.clientY, height: panel.getBoundingClientRect().height, total };
-    }}
-    onPointerMove={event => {
-      const start = drag.current;
-      if (start) resize((start.height + start.y - event.clientY) * 100 / start.total);
-    }}
-    onLostPointerCapture={() => { drag.current = null; }}
-    onKeyDown={event => {
-      const panel = event.currentTarget.parentElement!;
-      const current = panel.clientHeight * 100 / panel.parentElement!.clientHeight;
-      if (event.key === 'ArrowUp') resize(current + 5);
-      else if (event.key === 'ArrowDown') resize(current - 5);
-      else if (event.key === 'Home') resize(15);
-      else if (event.key === 'End') resize(85);
-      else if (event.key === 'Enter') session.resize();
-      else return;
-      event.preventDefault();
-    }} />;
-}
-
-function AssistantPanel({ session, file, capture, openRef, selected }: Props & { session: AssistantSession }) {
-  const { expanded, busy, rows, input, pending, height } = useSyncExternalStore(session.subscribe, session.snapshot);
-  const panel = useRef<HTMLElement>(null);
+export const AssistantPanel = memo(function AssistantPanel({ session, onClose, onSettings }: {
+  session: AssistantSession; onClose: () => void; onSettings: () => void;
+}) {
+  const { input, rows, busy, pending, shortcut } = useSyncExternalStore(session.subscribe, session.snapshot);
   const field = useRef<InputRef>(null);
-  const change = session.setInput;
-  const path = file.remote?.relative ?? file.target;
-  const visible = !pending || session.showsQuestion(path);
-  useLayoutEffect(() => {
-    if (!openRef || !visible) return;
-    openRef.current = () => { session.expand(true); field.current?.focus(); };
-    return () => { openRef.current = null; };
-  }, [session, openRef, visible]);
-  useLayoutEffect(() => {
-    if (expanded) field.current?.focus();
-  }, [expanded]);
-  if (!visible) return null;
-  function send() {
-    if (busy || !input.trim()) return;
-    const context = capture ? capture() : previewText(panel.current);
-    if (!expanded) session.expand(true);
-    void session.ask(input.trim(), { name: file.name, path, ...context,
-      kind: kind === 'word' || kind === 'sheet' ? kind : 'text' }, editorRect(panel.current));
-  }
-  const address = session.project.kind === 'ssh' ? session.project.ssh.host : '本机';
-  const origin = [file.projectName, address].filter(Boolean).join(' · ');
-  const inputLabel = selected ? '针对选中内容提问…' : expanded ? (rows.length ? '继续提问…' : '向智能助手提问…') : assistantScope;
-  const lastQuestion = !expanded && !pending && rows.findLast(row => row.question);
-  const recent = rows.at(-1);
-  const waiting = pending && <Badge className="assistant-waiting" status="warning" text="待确认" role="status" />;
-  const kind = fileKind(file.name);
-  const examples = selected ? ['这段内容是什么意思？', '这段内容有哪些问题？']
-    : kind === 'code' ? ['这段代码有什么作用？', '哪些地方可能出错？']
-    : kind === 'sheet' ? ['汇总表格数据', '查找异常值'] : ['概括文件内容', '提取关键信息'];
-  return <section className="editor-assistant" ref={panel} aria-label="智能助手" data-open={expanded} data-conversation={!!rows.length}
-    data-pending={!!pending} data-resized={!!height}
-    style={expanded && rows.length && (height || !pending) ? { height: (height ?? 46) + '%' } : undefined}
-    onKeyDown={e => {
-      e.stopPropagation();
-      if (e.key === 'Escape' && !e.nativeEvent.isComposing) session.expand(false);
-    }}>
-    {expanded && !!rows.length && <AssistantResize session={session} height={height ?? 46} />}
-    {lastQuestion && <Button className="assistant-recent" type="text" size="small" aria-label="查看历史对话"
-      onClick={() => session.expand(true)}>
-      <HistoryOutlined />
-      <span className="assistant-recent-question">{lastQuestion.question}</span>
-      <span className="assistant-recent-answer">{recent?.compression === 'in-progress' ? '正在压缩上下文…' :
-        recent?.error || (recent?.content && previewLine(recent.content)) || (busy ? '正在回答…' : '查看历史对话')}</span>
-      <ArrowRightOutlined />
-    </Button>}
-    <div className="assistant-head">
-      {expanded ? <>
-        <div className="assistant-title">{busy && !pending ? <LoadingOutlined /> : <SmartEditIcon />}<strong>智能助手</strong></div>
-        <span className="assistant-origin" title={origin}>{file.projectName || address}</span>
-        {!!rows.length && !pending && <span className="assistant-hint" title={assistantScope}>
-          <InfoCircleOutlined /><span>{assistantScope}</span>
-        </span>}
-        {waiting}
-        {!!rows.length && !busy && <Button type="text" size="small" title="新对话" aria-label="新对话"
+  const [multimodal, setMultimodal] = useState<boolean>();
+  const [unconfigured, setUnconfigured] = useState(false);
+  useEffect(() => {
+    let active = true;
+    function refresh() {
+      void window.electronAPI.projectFiles.smartEdit({ action: 'settings' }).then(result => {
+        if (active && 'settings' in result) {
+          setUnconfigured(!result.settings.baseUrl || !result.settings.model);
+          setMultimodal(result.settings.multimodal);
+        }
+      }).catch(() => {});
+    }
+    refresh();
+    window.addEventListener('smart-edit-configured', refresh);
+    return () => { active = false; window.removeEventListener('smart-edit-configured', refresh); };
+  }, []);
+  const send = () => { if (!busy && input.trim()) void session.ask(input.trim()); };
+  const hotkey = navigator.platform.startsWith('Mac') ? '⌘ ⇧ F12' : 'Ctrl + Shift + F12';
+  const desktop = shortcut !== undefined && !pending;
+  return <aside className="workspace-inspector assistant-panel" aria-label="智能助手">
+    <DockTitle pane="inspector" className="task-heading">
+      <strong>智能助手</strong>
+      {pending ? <Badge status="warning" text="等待确认" className="assistant-waiting" /> :
+        busy && <LoadingOutlined aria-label="处理中" />}
+      <Flex className="assistant-actions" align="center">
+        {!!rows.length && <Button type="text" disabled={busy} title="新对话" aria-label="新对话"
           icon={<PlusOutlined />} onClick={() => { session.newConversation(); field.current?.focus(); }} />}
-        <Button type="text" size="small" title="收起智能助手" aria-label="收起智能助手" icon={<DownOutlined />} onClick={() => session.expand(false)} />
-      </> : <Button className="assistant-toggle" type="text" size="small" title={assistantScope} aria-label="展开智能助手"
-        aria-expanded={false} onClick={() => session.expand(true)}>
-        {busy && !pending ? <LoadingOutlined /> : <SmartEditIcon />}<strong>智能助手</strong><UpOutlined />
-      </Button>}
-    </div>
-    {expanded && !rows.length && <div className="assistant-scope">
-      <InfoCircleOutlined /><span>可以提问、查资料或分析数据。助手不会直接修改文件，你可以参考建议手动编辑。</span>
-    </div>}
-    {!!rows.length && <History rows={rows} busy={busy} pending={pending} session={session} />}
-    {expanded && !rows.length && !input && <Flex wrap gap="small" className="assistant-examples">
-      {examples.map(text => <Button key={text} variant="filled" color="default" icon={<ArrowRightOutlined />} iconPlacement="end" onClick={() => {
-        change(text); field.current?.focus({ cursor: 'end' });
-      }}>{text}</Button>)}
-    </Flex>}
-    {pending ? expanded ? <Flex justify="end" gap="small" wrap className="assistant-answer-actions">
-      <Button type="text" onClick={session.stop}>停止回答</Button>
-      {pending.memories ? <Flex gap="small" key={pending.questionId} className="assistant-memory-actions">
-        <Button loading={pending.submitted === skipMemory} disabled={!!pending.submitted}
-          onClick={() => session.answer(pending.questionId, skipMemory)}>{skipMemory}</Button>
-        <Button type="primary" loading={pending.submitted === saveMemory} disabled={!!pending.submitted}
-          onClick={() => session.answer(pending.questionId, saveMemory)}>
-          {pending.memories.length > 1 ? '全部录入' : '录入记忆'}
-        </Button>
-      </Flex> : <Button type="primary" loading={!!pending.submitted} disabled={!selectedAnswer(pending).trim()}
-        onClick={() => session.answer(pending.questionId)}>提交答案</Button>}
-    </Flex> : <Button type="text" className="assistant-resume" onClick={() => session.expand(true)}>
-      {waiting}<Typography.Text ellipsis>{previewLine(pending.question)}</Typography.Text><ArrowRightOutlined />
-    </Button> : <div className="assistant-compose">
-      <Input.TextArea ref={field} variant="borderless" autoSize={{ minRows: 1, maxRows: 4 }} aria-label="向智能助手提问"
-        placeholder={inputLabel} value={input} onChange={e => change(e.target.value)}
-        onPressEnter={e => {
-          if (e.shiftKey || e.nativeEvent.isComposing) return;
-          e.preventDefault();
-          send();
-        }} />
-      {expanded && <span className="assistant-source" title={file.target}>
-        <FileTextOutlined /><span>{file.name}</span>{selected && <em>选区</em>}
-      </span>}
-      {!expanded && !input && !busy && openRef && <kbd>{navigator.platform.startsWith('Mac') ? '⌘ I' : 'Ctrl I'}</kbd>}
-      {busy ? <Button type="primary" shape="circle" title="停止回答" aria-label="停止回答" onClick={session.stop}
-        icon={<span className="assistant-stop" />} /> :
-        <Button type="primary" shape="circle" disabled={!input.trim()} title="发送" aria-label="发送"
-          onClick={send} icon={<ArrowUpOutlined />} />}
-    </div>}
-  </section>;
-}
+        <Button type="text" title="助手设置" aria-label="助手设置" icon={<SettingOutlined />} onClick={onSettings} />
+        <Button type="text" title="收起智能助手" aria-label="收起智能助手" icon={<CloseOutlined />} onClick={onClose} />
+      </Flex>
+    </DockTitle>
+    <section className="editor-assistant">
+      {desktop && <div className="assistant-control" role="status">
+        <DesktopOutlined />桌面操作中
+        {shortcut && <span>{hotkey} 停止</span>}
+      </div>}
+      {!!rows.length ? <History rows={rows} busy={busy} pending={pending} session={session} /> :
+        <div className="assistant-welcome">
+          <SmartEditIcon />
+          <strong>{unconfigured ? '连接助手模型' : '有什么可以帮你？'}</strong>
+          {unconfigured ? <Button onClick={onSettings} type="primary">配置模型</Button> :
+            <span>可以提问、查找本机资料或分析数据。{multimodal && '需要操作电脑时，助手会将屏幕截图发送给模型。'}</span>}
+        </div>}
+      {pending ? <Flex justify="end" gap="small" wrap className="assistant-answer-actions">
+        <Button type="text" onClick={session.stop}>停止回答</Button>
+        <Button type="primary" loading={!!pending.submitted} disabled={!selectedAnswer(pending).trim()}
+          onClick={() => session.answer(pending.questionId)}>提交答案</Button>
+      </Flex> : <div className="assistant-compose">
+        <Input.TextArea ref={field} variant="borderless" autoSize={{ minRows: 1, maxRows: 4 }} aria-label="向智能助手提问"
+          placeholder={rows.length ? '继续提问…' : '向智能助手提问…'} value={input} onChange={e => session.setInput(e.target.value)}
+          onPressEnter={e => {
+            if (e.shiftKey || e.nativeEvent.isComposing) return;
+            e.preventDefault();
+            send();
+          }} />
+        {busy ? <Button type="primary" danger={desktop} shape="circle" title={desktop ? '停止操作' : '停止回答'}
+          aria-label={desktop ? '停止操作' : '停止回答'} onClick={session.stop} icon={<span className="assistant-stop" />} /> :
+          <Button type="primary" shape="circle" disabled={!input.trim() || unconfigured} title="发送" aria-label="发送"
+            onClick={send} icon={<ArrowUpOutlined />} />}
+      </div>}
+    </section>
+  </aside>;
+});
