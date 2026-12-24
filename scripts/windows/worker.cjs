@@ -13,6 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const net = require('node:net');
+const { spawnSync } = require('node:child_process');
 
 // 由更新程序维护的自有文件台账：记录本版本安装后 Delepi 拥有的文件（不含台账自身）。
 const LEDGER = 'resources/delepi-files.json';
@@ -173,6 +174,30 @@ function connect() {
     });
   });
 }
+function stopInstalledProcesses(root) {
+  // 更新器也由 Delepi.exe 运行，且可能是主程序的后代。只匹配本次安装的应用和内置程序。
+  const powershell=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+  const result=spawnSync(powershell,['-NoProfile','-NonInteractive','-Command',String.raw`
+    $ErrorActionPreference = 'Stop'
+    $root = [Environment]::CurrentDirectory
+    $app = [IO.Path]::Combine($root, 'Delepi.exe')
+    $resources = [IO.Path]::Combine($root, 'resources\')
+    for ($i = 0; $i -le 5; $i++) {
+      $running = Get-CimInstance Win32_Process -Property ProcessId,ExecutablePath | Where-Object {
+        $exe = $_.ExecutablePath
+        $_.ProcessId -ne ${process.ppid} -and ($exe -eq $app -or ($exe -and $exe.StartsWith($resources, [StringComparison]::OrdinalIgnoreCase)))
+      }
+      if (!$running) { exit 0 }
+      if ($i -eq 5) { exit 1 }
+      foreach ($item in $running) {
+        $proc = Get-Process -Id $item.ProcessId -ErrorAction SilentlyContinue
+        if ($proc.Path -eq $item.ExecutablePath) { $proc | Stop-Process -Force -ErrorAction SilentlyContinue }
+      }
+      Start-Sleep -Milliseconds 250
+    }
+  `],{cwd:root,windowsHide:true,timeout:15000});
+  check(result.status===0,'无法结束 Delepi 相关进程，请退出 Delepi 后重试。');
+}
 async function run(root,dir,version) {
   const plan=read(path.join(__dirname,'plan.json'));
   const work=__dirname;
@@ -181,16 +206,8 @@ async function run(root,dir,version) {
     console.log('正在校验更新包内容');
     const {ops,ledger}=await prepare(root,work,plan,version);
     const identity=installedIdentity(root);
-    if(auth) {
-      await new Promise(resolve=>auth.socket.end('READY\n',resolve));
-      for(let i=0;i<120;i++) {
-        let running=true;
-        try { process.kill(auth.pid,0); } catch(error) { if(error.code==='ESRCH') running=false; }
-        if(!running) break;
-        check(i<119,'请先结束运行中的任务并退出 Delepi');
-        await new Promise(resolve=>setTimeout(resolve,250));
-      }
-    }
+    if(auth) await new Promise(resolve=>auth.socket.end('READY\n',resolve));
+    stopInstalledProcesses(root);
     check(installedIdentity(root)===identity,'安装版本发生变化');
     console.log('正在更新应用');
     await commit(root,work,ops);

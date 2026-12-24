@@ -148,7 +148,8 @@ ${roleSectionText(prompt, 'constraints')}
 ${roleSectionText(prompt, 'writing')}
 
 # 最终输出
-${delivery.prompt}
+${delivery.prompt}${delivery.protocol === 'report' ? `
+- **【权威简报】仅限纯文本，严禁以 Base64 格式内嵌【图片/视频/音频】等任何二进制内容。** 即使要求逐字引用，也必须剔除原文中的二进制编码数据，仅以文字说明相关事实并引用原文件的绝对路径。` : ''}
 
 ${options.mcpSection ?? ''}
 `.trim();
