@@ -315,7 +315,11 @@ export class ComputerUse {
         throw Error('输入焦点已改变，请重新截图确认输入位置。');
       }
     }
-    await this.input.perform(action, this.signal, () => this.checkFocus(frame));
+    const result = await this.input.perform(action, this.signal, () => this.checkFocus(frame));
+    if (result === 'recheck_focus') {
+      this.frame = undefined;
+      return ok('按键已发送，原截图已失效。继续键鼠操作前，请重新截图确认焦点。');
+    }
     return ok('键鼠输入已发送');
   }
 

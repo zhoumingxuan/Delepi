@@ -69,6 +69,19 @@ function parseKeys(names: string[], modifiersOnly = false) {
   return chord;
 }
 
+// 启动器和窗口切换可能在松键后异步接管焦点，此时读取前台窗口仍可能得到旧标识。
+function maySwitchFocus(chord: Key[]) {
+  const [first, last] = chord;
+  if (process.platform === 'darwin') {
+    return chord.length === 2 && first === keys.get('meta') && (last === keys.get('space') || last === keys.get('tab'));
+  }
+  if (chord.length === 1) return first === keys.get('meta');
+  return chord.length === 2 && (
+    (first === keys.get('meta') && last === keys.get('s')) ||
+    (first === keys.get('alt') && last === keys.get('tab'))
+  );
+}
+
 function windowsMonitorReader() {
   const ffi: typeof koffi = createRequire(__filename)('koffi');
   const user = ffi.load('user32.dll');
@@ -272,7 +285,7 @@ export class DesktopInputSession {
     }
   }
 
-  async perform(action: DesktopInput, signal: AbortSignal, checkFocus: () => void): Promise<void> {
+  async perform(action: DesktopInput, signal: AbortSignal, checkFocus: () => void): Promise<'recheck_focus' | void> {
     if (this.running) throw Error('上一项桌面操作尚未完成。');
     this.running = true;
     const epoch = this.epoch;
@@ -317,14 +330,15 @@ export class DesktopInputSession {
         const chord = parseKeys(action.keys);
         if (action.type === 'key_up') {
           if (chord.some(key => !this.held.has(key))) throw Error('只能松开当前助手按住的键。');
-          for (const key of chord.reverse()) this.release(key);
-          return;
+          for (let i = chord.length - 1; i >= 0; i--) this.release(chord[i]);
+        } else {
+          const added = chord.filter(key => !key[2] || !this.held.has(key));
+          for (const key of added) this.press(key);
+          if (action.type === 'key_down') return;
+          if (duration) await wait(duration);
+          for (const key of added.reverse()) this.release(key);
         }
-        const added = chord.filter(key => !key[2] || !this.held.has(key));
-        for (const key of added) this.press(key);
-        if (action.type === 'key_down') return;
-        if (duration) await wait(duration);
-        for (const key of added.reverse()) this.release(key);
+        if (!this.holding && maySwitchFocus(chord)) return 'recheck_focus';
         return;
       }
 
