@@ -171,21 +171,25 @@ function macDriver(ffi: typeof koffi): WindowDriver {
     list() {
       checkAccess();
       const result: DesktopWindow[] = [];
+      const unread = new Set<number>();
       for (const pid of appPids()) {
         const app = createApp(pid);
-        if (!app) continue;
+        if (!app) { unread.add(pid); continue; }
         try {
           timeout(app, 0.15);
-          attribute(app, 'AXWindows', list => {
+          const scanned = attribute(app, 'AXWindows', list => {
             for (let i = 0, length = count(list); i < length; i++) {
               result.push(describe(item(list, i), pid, true));
             }
+            return true;
           });
+          if (!scanned) unread.add(pid);
         } finally { release(app); }
       }
       const current = new Set(result.map(entry => entry.id));
       for (const [id, saved] of known) {
-        if (!current.has(id)) { release(saved.ref); known.delete(id); }
+        // AX 查询超时不能证明窗口已关闭，保留其标识直到成功枚举或进程退出。
+        if (!unread.has(saved.pid) && !current.has(id)) { release(saved.ref); known.delete(id); }
       }
       return result;
     },
@@ -259,13 +263,16 @@ export class DesktopWindows {
     signal.throwIfAborted();
     if (typeof id !== 'string' || !id) throw Error(missing);
     const driver = this.native;
-    if (this.activeId() !== id) driver.activate(id);
+    let matched = this.activeId() === id;
+    if (!matched) driver.activate(id);
     const deadline = Date.now() + 1000;
     do {
       signal.throwIfAborted();
       if (this.driver !== driver) throw Error('窗口操作已结束。');
       const current = driver.active(true);
-      if (current?.id === id) return current;
+      // 切窗过渡期间可能只有一帧命中目标，确认焦点已稳定再回报成功。
+      if (current?.id === id && matched) return current;
+      matched = current?.id === id;
       await delay(40, undefined, { signal });
     } while (Date.now() < deadline);
     throw Error('目标窗口未获得焦点，请手动切换到该窗口后重试。');

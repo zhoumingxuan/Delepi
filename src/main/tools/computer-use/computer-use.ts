@@ -18,6 +18,7 @@ type Frame = {
 const stopShortcut = 'CommandOrControl+Shift+F12';
 const maxHoldMs = 5_000;
 const maxDurationMs = 10_000;
+const focusRetryMs = 40;
 
 function sameRect(a?: Rectangle, b?: Rectangle) {
   return a === b || (!!a && !!b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height);
@@ -136,7 +137,8 @@ export class ComputerUse {
   private readonly windows = new DesktopWindows();
   private readonly input = new DesktopInputSession();
   private frame?: Frame;
-  private readonly observations: { text: string; url: string; displayId: number }[] = [];
+  private observation?: { text: string; url: string };
+  private capturing = false;
   private registered?: boolean;
   private watch?: ReturnType<typeof setInterval>;
   private holdTimeout?: ReturnType<typeof setTimeout>;
@@ -146,11 +148,20 @@ export class ComputerUse {
     private readonly onStart: (shortcut: boolean) => void,
     private readonly readHost?: () => Promise<DesktopHost | undefined>) {}
 
-  private checkFocus(frame: Frame) {
-    if (!frame.focus || this.windows.activeId() !== frame.focus) {
-      this.frame = undefined;
-      throw Error('前台窗口已变化或无法识别，请核对窗口并重新截图。');
-    }
+  // 切窗时系统可能短暂返回空标识。只复查空值，不等待其他窗口自行切回。
+  private async foregroundId() {
+    const id = this.windows.activeId();
+    if (id || this.input.holding) return id;
+    await delay(focusRetryMs, undefined, { signal: this.signal });
+    return this.windows.activeId();
+  }
+
+  private checkFocus(frame: Frame, id: string | undefined, inProgress = false) {
+    if (id && id === frame.focus) return;
+    this.frame = undefined;
+    const reason = id ? `前台窗口已切换至 ${id}` : '无法识别前台窗口';
+    if (inProgress) throw Error(`${reason}，操作中断，输入可能已部分生效。请先核实结果。`);
+    throw Error(`${reason}，本次输入未发送。若目标仍为 ${frame.focus}，请先激活该窗口，再截图定位。`);
   }
 
   private currentFrame() {
@@ -168,7 +179,7 @@ export class ComputerUse {
   private async checkedHost(frame: Frame) {
     const host = await this.readHost?.();
     this.signal.throwIfAborted();
-    this.checkFocus(frame);
+    this.checkFocus(frame, await this.foregroundId());
     if (host?.focused !== frame.host?.focused || !sameRect(host?.window, frame.host?.window) ||
         !sameRect(host?.panel, frame.host?.panel) || !sameRect(host?.collapse, frame.host?.collapse)) {
       this.frame = undefined;
@@ -187,7 +198,16 @@ export class ComputerUse {
         })),
       });
     }
-    const { display_id, delay_ms = 0, region } = args;
+    if (this.observation || this.capturing) throw Error('本轮已请求截图，下一张请在收到本图后截取。');
+    this.capturing = true;
+    try {
+      return await this.captureImage(args);
+    } finally {
+      this.capturing = false;
+    }
+  }
+
+  private async captureImage({ display_id, delay_ms = 0, region }: Args): Promise<ToolResult> {
     if (display_id === undefined) throw Error('请为截图指定目标屏幕的 display_id。');
     if (typeof delay_ms !== 'number' || !Number.isInteger(delay_ms) || delay_ms < 0 || delay_ms > 10000) {
       throw Error('截图等待时间应为 0 到 10000 毫秒。');
@@ -204,7 +224,7 @@ export class ComputerUse {
     const thumbnailSize = { width: Math.round(monitor.width * density), height: Math.round(monitor.height * density) };
     const host = this.readHost ? await this.readHost() : undefined;
     this.signal.throwIfAborted();
-    const focus = this.windows.activeId();
+    const focus = await this.foregroundId();
     if (heldFrame && focus !== heldFrame.focus) this.release();
     const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize });
     this.signal.throwIfAborted();
@@ -215,7 +235,11 @@ export class ComputerUse {
     const source = sources.find(item => item.display_id === String(display.id)) ??
       (displays.length === 1 && sources.length === 1 && !sources[0].display_id ? sources[0] : undefined);
     if (!source || source.thumbnail.isEmpty()) throw Error('无法获取该显示器的画面，请检查屏幕录制权限。');
-    const active = this.windows.active();
+    let active = this.windows.active();
+    if (focus && !active && !heldFrame) {
+      await delay(focusRetryMs, undefined, { signal: this.signal });
+      active = this.windows.active();
+    }
     if (active?.id !== focus) throw Error('截图过程中前台窗口已改变，请重新截图。');
     const full = nativePixels(source.thumbnail);
     const sourceSize = full.getSize();
@@ -231,14 +255,14 @@ export class ComputerUse {
       ...(host.focused && host.collapse && { assistant_collapse_button: project(host.collapse, frame) }),
       ...(host.focused && host.stop && { assistant_stop_button: project(host.stop, frame) }),
     };
-    const origin = crop ? '【局部截图】鼠标以本图左上角为原点，不加裁切偏移。' : '【桌面观察】';
-    this.observations.push({
-      displayId: display.id,
+    const origin = !focus ? '【仅供查看】未识别到前台窗口，键鼠操作前须重新截图。'
+      : crop ? '【局部截图】鼠标以本图左上角为原点，不加裁切偏移。' : '【桌面观察】';
+    this.observation = {
       text: `${origin}本图 ${width} × ${height} 像素。左上角 (0, 0)，中心 (${Math.floor(width / 2)}, ${Math.floor(height / 2)})，右下角 (${width - 1}, ${height - 1})。`,
       url: buildDataUrl(jpeg, 'image/jpeg'),
-    });
+    };
     this.holdExpired = false;
-    this.frame = frame;
+    this.frame = focus ? frame : undefined;
     return ok(crop ? '已获取局部截图' : '已获取桌面截图', {
       width, height, display_id: String(display.id), active_window: active, main_window: main,
       ...(crop && { full_screen_size: sourceSize, image_coordinates: { x: [0, width - 1], y: [0, height - 1] } }),
@@ -291,7 +315,7 @@ export class ComputerUse {
   private async run(name: string, args: Args) {
     if (name === 'computer_screenshot') return this.capture(args);
     if (name === 'computer_window') return this.windowAction(args);
-    if (this.observations.length) throw Error('请先查看本轮返回的截图，再决定下一步操作。');
+    if (this.observation) throw Error('请先查看本轮返回的截图，再决定下一步操作。');
     if (name === 'computer_mouse' && args.action === 'position') return this.cursor();
     if (name === 'computer_keyboard' && args.action === 'clipboard_read') {
       if (args.keys !== undefined || args.text !== undefined) throw Error('读取剪贴板时无需提供输入内容。');
@@ -318,10 +342,17 @@ export class ComputerUse {
         throw Error('输入焦点已改变，请重新截图确认输入位置。');
       }
     }
-    const result = await this.input.perform(action, this.signal, () => this.checkFocus(frame));
+    const result = await this.input.perform(action, this.signal, inProgress =>
+      this.checkFocus(frame, this.windows.activeId(), inProgress));
     if (result === 'recheck_focus') {
       this.frame = undefined;
       return ok('按键已发送，原截图已失效。继续键鼠操作前，请重新截图确认焦点。');
+    }
+    // 点击、回车等动作本身就可能切窗，及时废弃旧定位，避免下一次输入才发现。
+    if (!this.input.holding && action.type !== 'move' && action.type !== 'scroll' && action.type !== 'type'
+      && await this.foregroundId() !== frame.focus) {
+      this.frame = undefined;
+      return ok('输入已发送，原截图已失效。继续键鼠操作前，请重新截图定位。');
     }
     return ok('键鼠输入已发送');
   }
@@ -354,7 +385,7 @@ export class ComputerUse {
         }, maxHoldMs);
         const frame = this.frame;
         this.watch = setInterval(() => {
-          try { this.checkFocus(frame); }
+          try { this.checkFocus(frame, this.windows.activeId()); }
           catch { this.pause(); }
         }, 150);
       }
@@ -383,17 +414,16 @@ export class ComputerUse {
   pause() {
     this.release();
     this.frame = undefined;
-    this.observations.length = 0;
+    this.observation = undefined;
   }
 
   takeObservation() {
-    if (!this.observations.length) return;
-    // 同一批次的图片仅随下一次请求发送，键鼠定位始终只使用最新帧。
-    const shots = this.observations.splice(0);
-    return { role: 'user', content: shots.flatMap((shot, index) => [
-      { type: 'text', text: shots.length === 1 ? shot.text : `【图 ${index + 1} · display_id=${shot.displayId}】${shot.text}` },
+    const shot = this.observation;
+    this.observation = undefined;
+    if (shot) return { role: 'user', content: [
+      { type: 'text', text: shot.text },
       { type: 'image_url', image_url: { url: shot.url } },
-    ]) };
+    ] };
   }
 
   close = () => {

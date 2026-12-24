@@ -62,10 +62,9 @@ export const toolPrompts = {
 
   computer_screenshot: {
     description: `
-【自动化操作优先】
+【高优先级】
 【选屏】已知 display_id 时直接截图，无需列屏。查询屏幕时不填任何参数，获取全部屏幕的标识、主屏标记及布局。
 【桌面观察】返回屏幕标识、截图尺寸和当前画面。目标清晰时直接使用本图，键鼠输入另行调用。
-【多区截图】多个选区互不依赖时，在同一轮按指定顺序分别调用。图片仅随本批结果返回。
 【窗口定位】active_window 标识前台窗口。main_window 中的 bounds 标出主窗口范围，assistant_panel 标出助手面板，assistant_collapse_button 标出收起按钮。区域坐标仅在本图内有效，实际可见范围以画面为准。
 `,
     display_id: '目标屏幕标识。全屏和局部截图均必填。',
@@ -75,8 +74,8 @@ export const toolPrompts = {
 
   computer_mouse: {
     description: `
-【自动化操作优先】
-【坐标基准】除 position 外，起点取本轮最新截图的整数像素坐标。左上角为原点，x 向右、y 向下，无需换算。
+【高优先级】
+【坐标基准】除 position 外，使用最新有效截图的图内整数像素坐标。左上角为原点，x 向右、y 向下。局部截图不加裁切偏移。
 【点击定位】直接点击目标区域中心，无需先移动鼠标。
 【位置查询】position 无需截图，返回系统坐标 system_position。光标在最新截图内时另返回图内 x 和 y。
 `,
@@ -96,8 +95,8 @@ export const toolPrompts = {
 
   computer_keyboard: {
     description: `
-【自动化操作优先】
-【输入目标】键盘操作绑定本轮最新有效截图中的前台窗口（active_window）。输入位置明确时直接输入。同一目标连续输入沿用上一步定位，禁止额外截图或点击确认焦点。
+【高优先级】
+【输入目标】键盘操作绑定本轮最新有效截图中的前台窗口（active_window）。输入位置明确时直接输入。定位仍有效时，连续输入无需重复截图或点击确认焦点。
 【键盘输入】原文 text 与按键 keys 互斥。提交前须依据已有输入记录核对内容。切换输入目标的快捷键须单独发送。
 【剪贴板】仅在用户明确要求时直接读写剪贴板文本。读写无需截图，写入会替换原内容，不会执行粘贴。
 `,
@@ -109,7 +108,7 @@ export const toolPrompts = {
 
   computer_window: {
     description: `
-【自动化操作优先】
+【高优先级】
 【窗口辨识】以窗口标识区分同名窗口。active 返回前台窗口 active_window 与可识别的主窗口 main_window。list 已包含 active 的结果，同一时点无需分别查询。
 【激活结果】activate 仅在目标已获得焦点时返回成功。以返回的 active_window 为准，无需再次确认。旧截图失效，后续需要键鼠输入时再截图。
 `,

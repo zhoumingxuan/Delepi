@@ -285,25 +285,25 @@ export class DesktopInputSession {
     }
   }
 
-  async perform(action: DesktopInput, signal: AbortSignal, checkFocus: () => void): Promise<'recheck_focus' | void> {
+  async perform(action: DesktopInput, signal: AbortSignal, checkFocus: (inProgress: boolean) => void): Promise<'recheck_focus' | void> {
     if (this.running) throw Error('上一项桌面操作尚未完成。');
     this.running = true;
     const epoch = this.epoch;
-    const check = () => {
+    const check = (inProgress: boolean) => {
       signal.throwIfAborted();
-      checkFocus();
       if (this.epoch !== epoch) throw Error('桌面输入已停止。');
+      checkFocus(inProgress);
     };
     const wait = async (ms: number) => {
       while (ms > 0) {
         const slice = Math.min(ms, 25);
         await delay(slice, undefined, { signal });
-        check();
+        check(true);
         ms -= slice;
       }
     };
     try {
-      check();
+      check(false);
       const device = getDriver();
       device.checkAccess?.();
       if (signal !== this.signal) {
