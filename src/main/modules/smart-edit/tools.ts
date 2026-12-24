@@ -122,6 +122,7 @@ export function createAssistantTools({ signal, askUser, preparePython, computer,
         },
         delay_ms: { type: 'integer', minimum: 0, maximum: 10000, description: shot.delay_ms },
       },
+      oneOf: [{ maxProperties: 0 }, { required: ['display_id'] }],
     }, args => computer.execute('computer_screenshot', args));
 
     const mouse = toolPrompts.computer_mouse;

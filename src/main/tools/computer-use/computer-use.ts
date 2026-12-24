@@ -34,21 +34,23 @@ function project(rect: Rectangle | undefined, { monitor, sourceSize, region }: F
   if (right > x && bottom > y) return { x, y, width: right - x, height: bottom - y };
 }
 
-function selectedBounds({ region, display }: Frame, value: unknown) {
+function screenRegion(value: unknown, displayId: number): Rectangle {
   const rect = value as Rectangle;
-  const retry = `请省略 region，使用 display_id="${display.id}" 重新截取全屏。`;
   for (const field of ['x', 'y', 'width', 'height'] as const) {
     const min = field === 'x' || field === 'y' ? 0 : 1;
     if (!Number.isSafeInteger(rect?.[field]) || rect[field] < min) {
-      throw Error(`截图参数 region.${field} 须为${min ? '正整数' : '非负整数'}。${retry}`);
+      throw Error(`截图参数 region.${field} 须为${min ? '正整数' : '非负整数'}。请指定 display_id="${displayId}" 重试。`);
     }
   }
+  return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+}
+
+function checkScreenRegion(rect: Rectangle, size: Size, displayId: number) {
   const right = rect.x + rect.width, bottom = rect.y + rect.height;
   const reasons = [];
-  if (right > region.width) reasons.push(`x + width = ${right}，超过图宽 ${region.width}`);
-  if (bottom > region.height) reasons.push(`y + height = ${bottom}，超过图高 ${region.height}`);
-  if (reasons.length) throw Error(`截图区域越界，${reasons.join('，')}。${retry}`);
-  return { x: region.x + rect.x, y: region.y + rect.y, width: rect.width, height: rect.height };
+  if (right > size.width) reasons.push(`x + width = ${right}，超过全屏图宽 ${size.width}`);
+  if (bottom > size.height) reasons.push(`y + height = ${bottom}，超过全屏图高 ${size.height}`);
+  if (reasons.length) throw Error(`截图区域越界，${reasons.join('，')}。请指定 display_id="${displayId}" 并调整选区。`);
 }
 
 function nativePixels(image: NativeImage) {
@@ -76,7 +78,7 @@ function position(frame: Frame, x: unknown, y: unknown) {
     const local = region.width !== sourceSize.width || region.height !== sourceSize.height;
     throw Error(`坐标超出截图范围。请使用图内整数坐标，x 为 0 至 ${region.width - 1}，y 为 0 至 ${region.height - 1}。${local ? '局部截图以本图左上角为原点，不叠加裁切偏移。' : ''}`);
   }
-  // 在像素空间累加裁切偏移，最后一次性转换为系统坐标，保留 Retina 的奇数像素边界。
+  // 鼠标使用图内坐标，只加本次裁切偏移，再转换为系统坐标。
   return {
     x: monitor.x + Math.floor((region.x + x + 0.5) * monitor.width / sourceSize.width),
     y: monitor.y + Math.floor((region.y + y + 0.5) * monitor.height / sourceSize.height),
@@ -134,7 +136,7 @@ export class ComputerUse {
   private readonly windows = new DesktopWindows();
   private readonly input = new DesktopInputSession();
   private frame?: Frame;
-  private observation?: { text: string; url: string };
+  private readonly observations: { text: string; url: string; displayId: number }[] = [];
   private registered?: boolean;
   private watch?: ReturnType<typeof setInterval>;
   private holdTimeout?: ReturnType<typeof setTimeout>;
@@ -175,34 +177,32 @@ export class ComputerUse {
     return host;
   }
 
-  private async capture({ display_id, delay_ms = 0, region }: Args): Promise<ToolResult> {
-    if (typeof delay_ms !== 'number' || !Number.isInteger(delay_ms) || delay_ms < 0 || delay_ms > 10000) {
-      throw Error('截图等待时间应为 0 到 10000 毫秒。');
-    }
-    if (delay_ms) await delay(delay_ms, undefined, { signal: this.signal });
-    const displays = screen.getAllDisplays();
-    if (display_id === undefined && region === undefined) {
+  private async capture(args: Args): Promise<ToolResult> {
+    if (!Object.keys(args).length) {
       const primaryId = screen.getPrimaryDisplay().id;
       return ok('已获取显示器列表', {
-        displays: displays.map(display => ({
+        displays: screen.getAllDisplays().map(display => ({
           display_id: String(display.id), label: display.label, is_primary: display.id === primaryId,
           system_bounds: inputBounds(display), scale_factor: display.scaleFactor,
         })),
       });
     }
-    const heldFrame = this.input.holding ? this.frame : undefined;
-    const previous = region === undefined ? undefined : this.currentFrame();
-    this.frame = undefined;
-    if (previous && display_id !== undefined && display_id !== String(previous.display.id)) {
-      throw Error('局部截图不能跨显示器。请省略 region 截取目标显示器的全屏画面。');
+    const { display_id, delay_ms = 0, region } = args;
+    if (display_id === undefined) throw Error('请为截图指定目标屏幕的 display_id。');
+    if (typeof delay_ms !== 'number' || !Number.isInteger(delay_ms) || delay_ms < 0 || delay_ms > 10000) {
+      throw Error('截图等待时间应为 0 到 10000 毫秒。');
     }
-    const display = previous?.display ?? displays.find(d => String(d.id) === display_id);
+    if (delay_ms) await delay(delay_ms, undefined, { signal: this.signal });
+    const displays = screen.getAllDisplays();
+    const heldFrame = this.input.holding ? this.frame : undefined;
+    const display = displays.find(d => String(d.id) === display_id);
+    this.frame = undefined;
     if (!display) throw Error('找不到指定显示器。请重新获取屏幕列表及布局，不填任何参数。');
-    const monitor = previous?.monitor ?? inputBounds(display);
-    const crop = previous && selectedBounds(previous, region);
+    const monitor = inputBounds(display);
+    const crop = region === undefined ? undefined : screenRegion(region, display.id);
     const density = process.platform === 'darwin' ? display.scaleFactor : 1;
     const thumbnailSize = { width: Math.round(monitor.width * density), height: Math.round(monitor.height * density) };
-    const host = previous ? await this.checkedHost(previous) : this.readHost ? await this.readHost() : undefined;
+    const host = this.readHost ? await this.readHost() : undefined;
     this.signal.throwIfAborted();
     const focus = this.windows.activeId();
     if (heldFrame && focus !== heldFrame.focus) this.release();
@@ -219,9 +219,7 @@ export class ComputerUse {
     if (active?.id !== focus) throw Error('截图过程中前台窗口已改变，请重新截图。');
     const full = nativePixels(source.thumbnail);
     const sourceSize = full.getSize();
-    if (previous && (sourceSize.width !== previous.sourceSize.width || sourceSize.height !== previous.sourceSize.height)) {
-      throw Error('屏幕图像尺寸已变化，请重新截取全屏。');
-    }
+    if (crop) checkScreenRegion(crop, sourceSize, display.id);
     const image = crop ? full.crop(crop) : full;
     const { width, height } = image.getSize();
     const jpeg = image.toJPEG(86);
@@ -233,14 +231,17 @@ export class ComputerUse {
       ...(host.focused && host.collapse && { assistant_collapse_button: project(host.collapse, frame) }),
       ...(host.focused && host.stop && { assistant_stop_button: project(host.stop, frame) }),
     };
-    const origin = previous ? '【局部截图】以本图左上角为原点，不加裁切偏移。' : '【桌面观察】';
-    this.observation = { text: `${origin}本图 ${width} × ${height} 像素。左上角 (0, 0)，中心 (${Math.floor(width / 2)}, ${Math.floor(height / 2)})，右下角 (${width - 1}, ${height - 1})。`,
-      url: buildDataUrl(jpeg, 'image/jpeg') };
+    const origin = crop ? '【局部截图】鼠标以本图左上角为原点，不加裁切偏移。' : '【桌面观察】';
+    this.observations.push({
+      displayId: display.id,
+      text: `${origin}本图 ${width} × ${height} 像素。左上角 (0, 0)，中心 (${Math.floor(width / 2)}, ${Math.floor(height / 2)})，右下角 (${width - 1}, ${height - 1})。`,
+      url: buildDataUrl(jpeg, 'image/jpeg'),
+    });
     this.holdExpired = false;
     this.frame = frame;
-    return ok(previous ? '已获取局部截图' : '已获取桌面截图', {
+    return ok(crop ? '已获取局部截图' : '已获取桌面截图', {
       width, height, display_id: String(display.id), active_window: active, main_window: main,
-      ...(crop && { image_coordinates: { x: [0, width - 1], y: [0, height - 1] } }),
+      ...(crop && { full_screen_size: sourceSize, image_coordinates: { x: [0, width - 1], y: [0, height - 1] } }),
     });
   }
 
@@ -254,7 +255,9 @@ export class ComputerUse {
   private async windowAction({ action, window_id }: Args) {
     if (action === 'activate') {
       if (typeof window_id !== 'string' || !window_id) throw Error('请指定要激活的窗口标识。');
-      this.pause();
+      // 切换窗口使键鼠定位失效，已截取的画面仍须随本批结果返回。
+      this.release();
+      this.frame = undefined;
       const active = await this.windows.activate(window_id, this.signal);
       // activate 在返回前已核对系统前台窗口，模型可直接据此判定切换结果。
       return ok('已激活窗口。', { active_window: { ...active, focused: true } });
@@ -286,9 +289,9 @@ export class ComputerUse {
   }
 
   private async run(name: string, args: Args) {
-    if (this.observation) throw Error('请先查看本轮返回的截图，再决定下一步操作。');
     if (name === 'computer_screenshot') return this.capture(args);
     if (name === 'computer_window') return this.windowAction(args);
+    if (this.observations.length) throw Error('请先查看本轮返回的截图，再决定下一步操作。');
     if (name === 'computer_mouse' && args.action === 'position') return this.cursor();
     if (name === 'computer_keyboard' && args.action === 'clipboard_read') {
       if (args.keys !== undefined || args.text !== undefined) throw Error('读取剪贴板时无需提供输入内容。');
@@ -380,15 +383,17 @@ export class ComputerUse {
   pause() {
     this.release();
     this.frame = undefined;
-    this.observation = undefined;
+    this.observations.length = 0;
   }
 
   takeObservation() {
-    const shot = this.observation;
-    this.observation = undefined;
-    if (shot) return { role: 'user', content: [
-      { type: 'text', text: shot.text }, { type: 'image_url', image_url: { url: shot.url } },
-    ] };
+    if (!this.observations.length) return;
+    // 同一批次的图片仅随下一次请求发送，键鼠定位始终只使用最新帧。
+    const shots = this.observations.splice(0);
+    return { role: 'user', content: shots.flatMap((shot, index) => [
+      { type: 'text', text: shots.length === 1 ? shot.text : `【图 ${index + 1} · display_id=${shot.displayId}】${shot.text}` },
+      { type: 'image_url', image_url: { url: shot.url } },
+    ]) };
   }
 
   close = () => {

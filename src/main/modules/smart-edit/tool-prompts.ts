@@ -63,12 +63,13 @@ export const toolPrompts = {
   computer_screenshot: {
     description: `
 【自动化操作优先】
-【选屏】已知目标屏幕标识时直接截图。未知时先获取屏幕列表及布局，不填任何参数。
-【桌面观察】单独调用，返回显示器标识、截图尺寸和当前画面。目标清晰时直接使用本图。
+【选屏】已知 display_id 时直接截图，无需列屏。查询屏幕时不填任何参数，获取全部屏幕的标识、主屏标记及布局。
+【桌面观察】返回屏幕标识、截图尺寸和当前画面。目标清晰时直接使用本图，键鼠输入另行调用。
+【多区截图】多个选区互不依赖时，在同一轮按指定顺序分别调用。图片仅随本批结果返回。
 【窗口定位】active_window 标识前台窗口。main_window 中的 bounds 标出主窗口范围，assistant_panel 标出助手面板，assistant_collapse_button 标出收起按钮。区域坐标仅在本图内有效，实际可见范围以画面为准。
 `,
-    display_id: '显示器标识，取自 displays。全屏截图必填，局部截图沿用上一张图所在的屏幕。',
-    region: '仅在细节不清时局部重截。以上一张截图的左上角为原点，按像素指定起点和宽高。重截后原点重置。',
+    display_id: '目标屏幕标识。全屏和局部截图均必填。',
+    region: '仅在需要局部画面时指定。每次均以所选屏幕的全屏原图左上角为原点，按像素指定起点和宽高。',
     delay_ms: '截图前等待的毫秒数，取值 0 至 10000，默认 0。',
   },
 
@@ -109,7 +110,7 @@ export const toolPrompts = {
   computer_window: {
     description: `
 【自动化操作优先】
-【窗口辨识】以窗口标识区分同名窗口。active 和 list 均返回可识别的主窗口 main_window 与前台窗口 active_window，按需选用其一。
+【窗口辨识】以窗口标识区分同名窗口。active 返回前台窗口 active_window 与可识别的主窗口 main_window。list 已包含 active 的结果，同一时点无需分别查询。
 【激活结果】activate 仅在目标已获得焦点时返回成功。以返回的 active_window 为准，无需再次确认。旧截图失效，后续需要键鼠输入时再截图。
 `,
     action: '查询主窗口或前台窗口用 active。需要其他窗口标识时用 list。切换窗口用 activate。',
