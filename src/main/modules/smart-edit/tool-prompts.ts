@@ -70,7 +70,7 @@ export const toolPrompts = {
 【高优先级】
 【选屏】已知 display_id 时直接截图，无需列屏。查询屏幕时不填任何参数，获取全部屏幕的标识、主屏标记及布局。
 【桌面观察】返回屏幕标识、截图尺寸和当前画面。键鼠输入另行调用。
-【窗口定位】active_window 标识前台窗口。main_window 中的 bounds 标出主窗口范围，assistant_panel 标出助手面板，assistant_collapse_button 标出收起按钮。区域坐标仅在本图内有效，实际可见范围以画面为准。
+【窗口定位】active_window 标识前台窗口。main_window 中的 bounds 标出主窗口范围，assistant_panel 标出助手面板，assistant_collapse_button 标出收起按钮。区域均采用所选屏幕的全屏像素坐标，实际可见范围以画面为准。
 `,
     display_id: '目标屏幕标识。全屏和局部截图均必填。',
     region: '仅在需要局部画面时指定。每次均以所选屏幕的全屏原图左上角为原点，按像素指定起点和宽高。',
@@ -80,9 +80,9 @@ export const toolPrompts = {
   computer_mouse: {
     description: `
 【高优先级】
-【坐标基准】除 position 外，使用最新有效截图的图内整数像素坐标。左上角为原点，x 向右、y 向下。局部截图不加裁切偏移。
-【点击定位】直接点击目标区域中心，无需先移动鼠标。
-【位置查询】position 无需截图，返回系统坐标 system_position。光标在最新截图内时另返回图内 x 和 y。
+【屏幕坐标】以最新截图所属屏幕的左上角为 (0, 0)，向右、向下为正。鼠标起点与终点均用该屏幕的整数像素坐标。局部截图与窗口回图不重置原点。
+【点击定位】依据控件边界定位中心。相邻控件按行列间距校准，直接点击，无需先移动鼠标。
+【位置查询】position 无需截图，返回系统坐标 system_position。光标在最新截图内时另返回屏幕像素坐标 x 和 y。
 `,
     action: '左键单击用 click，双击只调用一次 double_click。拖动优先用 drag。',
     button: '仅用于同轮配对的 down 与 up，默认左键。只能松开本次操作中按住的鼠标键。',

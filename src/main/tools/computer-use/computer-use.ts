@@ -27,15 +27,24 @@ function sameRect(a?: Rectangle, b?: Rectangle) {
   return a === b || (!!a && !!b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height);
 }
 
-// 将系统区域投影到全屏位图，再按当前选区裁切，所有返回值都以当前图左上角为原点。
+// 选区只裁切可见范围，坐标原点始终是所选屏幕左上角。
 function project(rect: Rectangle | undefined, { monitor, sourceSize, region }: Pick<Frame, 'monitor' | 'sourceSize' | 'region'>): Rectangle | undefined {
   if (!rect) return;
   const left = rect.x - monitor.x, top = rect.y - monitor.y;
-  const x = Math.max(0, Math.floor(left * sourceSize.width / monitor.width) - region.x);
-  const y = Math.max(0, Math.floor(top * sourceSize.height / monitor.height) - region.y);
-  const right = Math.min(region.width, Math.ceil((left + rect.width) * sourceSize.width / monitor.width) - region.x);
-  const bottom = Math.min(region.height, Math.ceil((top + rect.height) * sourceSize.height / monitor.height) - region.y);
+  const x = Math.max(region.x, Math.floor(left * sourceSize.width / monitor.width));
+  const y = Math.max(region.y, Math.floor(top * sourceSize.height / monitor.height));
+  const right = Math.min(region.x + region.width, Math.ceil((left + rect.width) * sourceSize.width / monitor.width));
+  const bottom = Math.min(region.y + region.height, Math.ceil((top + rect.height) * sourceSize.height / monitor.height));
   if (right > x && bottom > y) return { x, y, width: right - x, height: bottom - y };
+}
+
+function axisMarks(start: number, length: number) {
+  return [start, start + Math.floor(length / 4), start + Math.floor(length / 2),
+    start + Math.floor(3 * length / 4), start + length - 1].join('、');
+}
+
+function inRegion(region: Rectangle, x: number, y: number) {
+  return x >= region.x && x < region.x + region.width && y >= region.y && y < region.y + region.height;
 }
 
 function screenRegion(value: unknown, displayId: number): Rectangle {
@@ -105,15 +114,13 @@ function screenshotDelay(value: unknown) {
 
 function position(frame: Frame, x: unknown, y: unknown) {
   const { monitor, sourceSize, region } = frame;
-  if (typeof x !== 'number' || !Number.isInteger(x) || x < 0 || x >= region.width ||
-      typeof y !== 'number' || !Number.isInteger(y) || y < 0 || y >= region.height) {
-    const local = region.width !== sourceSize.width || region.height !== sourceSize.height;
-    throw Error(`坐标超出截图范围。请使用图内整数坐标，x 为 0 至 ${region.width - 1}，y 为 0 至 ${region.height - 1}。${local ? '局部截图以本图左上角为原点，不叠加裁切偏移。' : ''}`);
+  if (typeof x !== 'number' || !Number.isInteger(x) || typeof y !== 'number' || !Number.isInteger(y) || !inRegion(region, x, y)) {
+    throw Error(`坐标超出截图范围。请使用屏幕整数像素坐标，x 为 ${region.x} 至 ${region.x + region.width - 1}，y 为 ${region.y} 至 ${region.y + region.height - 1}。`);
   }
-  // 鼠标使用图内坐标，只加本次裁切偏移，再转换为系统坐标。
+  // 从屏幕位图像素中心映射到系统桌面，裁切偏移已包含在坐标中。
   return {
-    x: monitor.x + Math.floor((region.x + x + 0.5) * monitor.width / sourceSize.width),
-    y: monitor.y + Math.floor((region.y + y + 0.5) * monitor.height / sourceSize.height),
+    x: monitor.x + Math.floor((x + 0.5) * monitor.width / sourceSize.width),
+    y: monitor.y + Math.floor((y + 0.5) * monitor.height / sourceSize.height),
   };
 }
 
@@ -298,14 +305,13 @@ export class ComputerUse {
     const status = !focus ? '【仅供查看】未识别到前台窗口，键鼠操作前须重新截图。'
       : target ? `window_id="${target.id}"。`
       : origin === '桌面截图' ? '' : '输入已发送，以下为操作后的最新画面。';
-    const area = crop ? `【局部截图】region=${JSON.stringify(crop)}，${target ? '相对于该屏幕左上角，' : ''}仅供复用截图范围。
-【鼠标定位】computer_mouse 的 x、y 以本图左上角为原点。裁切偏移由系统处理，禁止换算为全屏坐标。` : '【截图选区】整屏。';
+    const { x, y } = frame.region;
     this.observation = {
       text: `【${label}】display_id="${display.id}"。${status}
-${area}
 【判读依据】当前画面已在上下文中，直接判读。${focus ? '目标可见时依据本图定位，禁止重复截图。' : ''}
 【处理边界】即使已知文件路径，也不得用磁盘文件代替屏幕实况，禁止转存或调用工具复查本图。
-【图内坐标】${width} × ${height} 像素。左上角 (0, 0)，中心 (${Math.floor(width / 2)}, ${Math.floor(height / 2)})，右下角 (${width - 1}, ${height - 1})。`,
+【屏幕坐标】本图 ${width} × ${height} 像素，左上角 (${x}, ${y})。鼠标使用屏幕绝对坐标。
+【四等分定位】x 从左到右为 ${axisMarks(x, width)}，y 从上到下为 ${axisMarks(y, height)}。`,
       url: buildDataUrl(jpeg, 'image/jpeg'),
       size: { width, height },
     };
@@ -313,7 +319,7 @@ ${area}
     this.frame = focus ? frame : undefined;
     return ok(crop ? '已获取局部截图' : '已获取桌面截图', {
       width, height, display_id: String(display.id), active_window: active, main_window: main,
-      ...(crop && { full_screen_size: sourceSize, image_coordinates: { x: [0, width - 1], y: [0, height - 1] } }),
+      ...(crop && { full_screen_size: sourceSize, screen_coordinates: { x: [x, x + width - 1], y: [y, y + height - 1] } }),
     });
   }
 
@@ -366,10 +372,15 @@ ${area}
     const data = { display_id: display && String(display.id), system_position: point };
     if (frame && frame.display.id === display?.id) {
       const { monitor, sourceSize, region } = frame;
-      const center = process.platform === 'win32' ? 0.5 : 0;
-      const x = Math.floor((point.x - monitor.x + center) * sourceSize.width / monitor.width) - region.x;
-      const y = Math.floor((point.y - monitor.y + center) * sourceSize.height / monitor.height) - region.y;
-      if (x >= 0 && x < region.width && y >= 0 && y < region.height) return ok('已定位鼠标', { ...data, x, y });
+      if (process.platform === 'darwin') {
+        // Retina 的一个逻辑点可覆盖多个像素，选区边缘只取其中可见的像素。
+        const visible = project({ ...point, width: 1, height: 1 }, frame);
+        if (visible) return ok('已定位鼠标', { ...data, x: visible.x, y: visible.y });
+      } else {
+        const x = Math.floor((point.x - monitor.x + 0.5) * sourceSize.width / monitor.width);
+        const y = Math.floor((point.y - monitor.y + 0.5) * sourceSize.height / monitor.height);
+        if (inRegion(region, x, y)) return ok('已定位鼠标', { ...data, x, y });
+      }
     }
     return ok(frame ? '鼠标不在当前截图内' : '已获取鼠标的系统坐标', data);
   }
