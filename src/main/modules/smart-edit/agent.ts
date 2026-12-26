@@ -8,7 +8,7 @@ import type { ProtocolAdapter } from '../llm/adapters/protocol-adapter';
 import { connectMcp, type EditMcp } from './mcp';
 import { buildSmartEditSystemPrompt } from './prompt';
 import { createAssistantContext, type AssistantHistory } from './context-compression';
-import { createAssistantTools } from './tools';
+import { createAssistantTools, inputScreenshotIndex } from './tools';
 
 type Question = Extract<EditRequest, { action: 'ask' }>;
 export type AssistantActions = {
@@ -165,6 +165,7 @@ ${question}` };
         }
         const firstQuestion = toolCalls.find(call => call.function.name === 'ask_user');
         if (firstQuestion) computer?.pause();
+        const screenshotAt = computer ? inputScreenshotIndex(toolCalls, args) : -1;
         let desktopFailed = false;
         const run = async (index: number) => {
           signal.throwIfAborted();
@@ -177,7 +178,7 @@ ${question}` };
               if (firstQuestion) throw Error('请先等待用户答复，再操作电脑。');
               if (desktopFailed) throw Error('上一步桌面操作失败，请重新查看界面。');
             }
-            result = await execute(call.name, args[index], id);
+            result = await execute(call.name, args[index], id, index === screenshotAt);
           } catch (error) {
             if (call.name.startsWith('computer_')) {
               desktopFailed = true;

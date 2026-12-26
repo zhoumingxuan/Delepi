@@ -1,4 +1,9 @@
 // 智能助手的内置工具说明和参数提示。
+export const desktopInputPrompts = {
+  window_id: '取最新截图的 active_window.id。指定后，目标窗口失焦时先激活再输入。',
+  screenshot: '输入后截图。display_id 可与输入所在屏幕不同。仅需操作回执时省略。',
+};
+
 export const toolPrompts = {
   ask_user: {
     description: `
@@ -69,7 +74,7 @@ export const toolPrompts = {
 `,
     display_id: '目标屏幕标识。全屏和局部截图均必填。',
     region: '仅在需要局部画面时指定。每次均以所选屏幕的全屏原图左上角为原点，按像素指定起点和宽高。',
-    delay_ms: '截图前等待的毫秒数，取值 0 至 10000，默认 0。',
+    delay_ms: '截图前等待的毫秒数，取值 0 至 10000。',
   },
 
   computer_mouse: {

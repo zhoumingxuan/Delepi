@@ -14,8 +14,7 @@
  *   失败 CloseCircleFilled colorError；行点击展开 argsPreview/resultPreview 全文——JSON
  *   感知 markdown 渲染（JSON → ```json 代码块，同 ChatMessageContent.renderToolResultContent
  *   与 RichMarkdown）、colorFillQuaternary 背景块 max-height 200px 滚动上限）；
- * - 滚动跟随：贴底/恢复阈值 24px（同 ThinkingBlock FOLLOW_TAIL_RESUME_PX），
- *   跟随期自动到底（behavior:auto）、暂停期悬浮"回到最新"胶囊；滚动事件 rAF 合帧；
+ * - 滚动跟随：定位到记录末尾，上翻暂停，点击“回到最新”或切换任务时恢复。
  * - 条目追加动效：key={seq} 160ms cubic-bezier(0.4,0,0.2,1) 淡入 + translateY(4px→0)；
  * - 归档空态（hasRecords=false）：居中"任务记录已随本轮结束归档"（13px secondary），
  *   标题区保留任务名+终态 Tag，关闭按钮可用。
@@ -23,7 +22,7 @@
  * 全部色值经 theme.useToken() 引用（禁硬编码）；底部含任务级输入区（停止/发送均已接线：停止经 onStopTask → 任务级 IPC 精确停止，发送经 onSendTaskMessage → 任务级消息入队；草稿按 delegateCallId 键控隔离）。
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactElement } from 'react';
 import { App, Button, Input, Tag, Typography, theme } from 'antd';
 import { DockClose, DockTitle } from './DockLayout';
@@ -47,10 +46,9 @@ import type {
   ExecutorUserMessageRecord,
 } from '@shared/types/executor-record';
 import type { ExecutorTaskView } from '../lib/executor-record-messages';
+import { useFollowBottom } from '../hooks/useFollowBottom';
 import { RichMarkdown } from './RichMarkdown';
 
-/** 贴底/恢复阈值（px）——同 ThinkingBlock FOLLOW_TAIL_RESUME_PX=24 */
-const FOLLOW_TAIL_THRESHOLD_PX = 24;
 /** 思考正文折叠态可视高度上限（px）：completed 折叠判定阈值与折叠态 maxHeight 同源（132px hidden） */
 const THINKING_COLLAPSED_MAX_HEIGHT_PX = 132;
 /** 思考正文折叠判定行数（仅 running 纯文本态使用，与 22px 行高线性对应；completed 态按渲染后实际高度判定，见 ThinkingRecordItem） */
@@ -662,50 +660,18 @@ export function ExecutorRecordDrawer(options: {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const followingRef = useRef(true);
   const [showBackToLatest, setShowBackToLatest] = useState(false);
-  const scrollRafRef = useRef<number | null>(null);
-
-/** 滚动判定 rAF 合帧（同 ChatArea 模式） */
-  const evaluateFollowState = useCallback(() => {
-    if (scrollRafRef.current !== null) return;
-    scrollRafRef.current = requestAnimationFrame(() => {
-      scrollRafRef.current = null;
-      const el = scrollRef.current;
-      if (!el) return;
-      const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_TAIL_THRESHOLD_PX;
-      followingRef.current = atBottom;
-      setShowBackToLatest(!atBottom);
-    });
-  }, []);
-
-  useEffect(
-    () => () => {
-      if (scrollRafRef.current !== null) {
-        cancelAnimationFrame(scrollRafRef.current);
-        scrollRafRef.current = null;
-      }
-    },
-    [],
-  );
-
-  /** 内容变化：贴底跟随（behavior:auto，运行中不做平滑滚动防抖动） */
-  useEffect(() => {
-    if (followingRef.current) {
-      const el = scrollRef.current;
-      if (el) {
-        el.scrollTo({ top: el.scrollHeight, behavior: 'auto' });
-      }
-    }
-    evaluateFollowState();
-  }, [taskView.entries, evaluateFollowState]);
+  const { contentRef, endRef, scrollToBottom } = useFollowBottom(scrollRef, followingRef, follow => {
+    followingRef.current = follow;
+    setShowBackToLatest(!follow);
+  });
 
   const scrollToLatest = useCallback(() => {
-    const el = scrollRef.current;
-    if (el) {
-      el.scrollTo({ top: el.scrollHeight, behavior: 'auto' });
-    }
     followingRef.current = true;
     setShowBackToLatest(false);
-  }, []);
+    scrollToBottom();
+  }, [scrollToBottom]);
+
+  useLayoutEffect(scrollToLatest, [taskView.delegateCallId, scrollToLatest]);
 
   const entries: ExecutorRecordEntry[] = taskView.entries ?? [];
 
@@ -724,125 +690,108 @@ export function ExecutorRecordDrawer(options: {
       <div style={{ position: 'relative', flex: 1, minHeight: 0 }}>
         <div
           ref={scrollRef}
-          onScroll={evaluateFollowState}
+          className="executor-record-scroll"
           style={{
             position: 'absolute',
             inset: 0,
             overflowY: 'auto',
+            overflowAnchor: showBackToLatest ? 'auto' : 'none',
             overscrollBehavior: 'contain',
-            padding: '12px 16px',
+            padding: '0.75rem 1rem 0',
           }}
         >
-          {!taskView.hasRecords ? (
-            <div
-              style={{
-                height: '100%',
-                minHeight: 160,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-                任务记录已随本轮结束归档
-              </Typography.Text>
-            </div>
-          ) : entries.length === 0 ? (
-            <div
-              style={{
-                height: '100%',
-                minHeight: 160,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-                {taskView.status === 'aborted' ? '任务已取消，暂无执行记录' : '暂无执行记录'}
-              </Typography.Text>
-            </div>
-          ) : (
-            <div style={{ position: 'relative', paddingLeft: 16 }}>
-              {/* 时间线轨道：2px 竖线 */}
-              <div
-                aria-hidden
-                style={{
-                  position: 'absolute',
-                  left: 3,
-                  top: 4,
-                  bottom: 4,
-                  width: 2,
-                  background: token.colorSplit,
-                }}
-              />
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {entries.map((entry) => {
-                  const dotColor =
-                    entry.kind === 'thinking'
-                      ? entry.status === 'running'
-                        ? token.colorPrimary
-                        : token.colorTextQuaternary
-                      : entry.kind === 'tool'
+          <div ref={contentRef} style={{ display: 'flex', flexDirection: 'column', minHeight: '100%' }}>
+            {!taskView.hasRecords || !entries.length ? (
+              <div style={{ flex: 1, display: 'grid', placeItems: 'center' }}>
+                <Typography.Text type="secondary" style={{ fontSize: 13 }}>
+                  {!taskView.hasRecords ? '任务记录已随本轮结束归档'
+                    : taskView.status === 'aborted' ? '任务已取消，暂无执行记录' : '暂无执行记录'}
+                </Typography.Text>
+              </div>
+            ) : (
+              <div key={taskView.delegateCallId} style={{ position: 'relative', paddingLeft: 16 }}>
+                {/* 时间线轨道：2px 竖线 */}
+                <div
+                  aria-hidden
+                  style={{
+                    position: 'absolute',
+                    left: 3,
+                    top: 4,
+                    bottom: 4,
+                    width: 2,
+                    background: token.colorSplit,
+                  }}
+                />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {entries.map((entry) => {
+                    const dotColor =
+                      entry.kind === 'thinking'
                         ? entry.status === 'running'
                           ? token.colorPrimary
-                          : entry.status === 'completed'
-                            ? token.colorSuccess
-                            : token.colorError
-                        : entry.kind === 'user-message'
-                          ? entry.state === 'queued'
+                          : token.colorTextQuaternary
+                        : entry.kind === 'tool'
+                          ? entry.status === 'running'
                             ? token.colorPrimary
-                            : entry.state === 'delivered'
+                            : entry.status === 'completed'
                               ? token.colorSuccess
-                              : token.colorWarning
-                          : entry.kind === 'assistant-reply'
-                            ? entry.state === 'loading'
+                              : token.colorError
+                          : entry.kind === 'user-message'
+                            ? entry.state === 'queued'
                               ? token.colorPrimary
-                              : entry.state === 'completed'
+                              : entry.state === 'delivered'
                                 ? token.colorSuccess
                                 : token.colorWarning
-                          : entry.kind === 'notice'
-                              ? entry.type === 'context-compression' && entry.status === 'in-progress'
+                            : entry.kind === 'assistant-reply'
+                              ? entry.state === 'loading'
                                 ? token.colorPrimary
-                                : token.colorTextQuaternary
-                            : token.colorTextQuaternary;
-                  return (
-                    <div
-                      key={entry.seq}
-                      style={{
-                        position: 'relative',
-                        animation: 'executor-record-entry-in 160ms cubic-bezier(0.4, 0, 0.2, 1)',
-                      }}
-                    >
-                      {/* 8px 状态圆点 */}
-                      <span
-                        aria-hidden
+                                : entry.state === 'completed'
+                                  ? token.colorSuccess
+                                  : token.colorWarning
+                            : entry.kind === 'notice'
+                                ? entry.type === 'context-compression' && entry.status === 'in-progress'
+                                  ? token.colorPrimary
+                                  : token.colorTextQuaternary
+                              : token.colorTextQuaternary;
+                    return (
+                      <div
+                        key={entry.seq}
                         style={{
-                          position: 'absolute',
-                          left: -16,
-                          top: 5,
-                          width: 8,
-                          height: 8,
-                          borderRadius: '50%',
-                          background: dotColor,
+                          position: 'relative',
+                          animation: 'executor-record-entry-in 160ms cubic-bezier(0.4, 0, 0.2, 1)',
                         }}
-                      />
-                      {entry.kind === 'thinking' ? (
-                        <ThinkingRecordItem record={entry} />
-                      ) : entry.kind === 'tool' ? (
-                        <ToolRecordItem record={entry} />
-                      ) : entry.kind === 'user-message' ? (
-                        <UserMessageRecordItem record={entry} />
-                      ) : entry.kind === 'assistant-reply' ? (
-                        <AssistantReplyRecordItem record={entry} />
-                      ) : (
-                        <NoticeRecordItem record={entry} />
-                      )}
-                    </div>
-                  );
-                })}
+                      >
+                        {/* 8px 状态圆点 */}
+                        <span
+                          aria-hidden
+                          style={{
+                            position: 'absolute',
+                            left: -16,
+                            top: 5,
+                            width: 8,
+                            height: 8,
+                            borderRadius: '50%',
+                            background: dotColor,
+                          }}
+                        />
+                        {entry.kind === 'thinking' ? (
+                          <ThinkingRecordItem record={entry} />
+                        ) : entry.kind === 'tool' ? (
+                          <ToolRecordItem record={entry} />
+                        ) : entry.kind === 'user-message' ? (
+                          <UserMessageRecordItem record={entry} />
+                        ) : entry.kind === 'assistant-reply' ? (
+                          <AssistantReplyRecordItem record={entry} />
+                        ) : (
+                          <NoticeRecordItem record={entry} />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          )}
+            )}
+            <div ref={endRef} className="timeline-end" aria-hidden />
+          </div>
         </div>
 
         {/* 暂停跟随期"回到最新"胶囊 */}

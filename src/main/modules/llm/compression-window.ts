@@ -98,7 +98,7 @@ export function createCompressionTrigger(threshold: number | null, messages: rea
   };
 }
 
-/** 执行智能体按消息数取前 80%，向前调整到工具批次完整且保留区仍有正文的位置。 */
+/** 执行智能体按消息数取前 80%，向前调整到工具批次完整、保留区含完整结束助手消息的位置；不要求助手正文非空。 */
 export function compressionCount(messages: readonly Message[]): number {
   const target = Math.floor(messages.length * 0.8);
   const pending = new Set<string>();
@@ -111,11 +111,7 @@ export function compressionCount(messages: readonly Message[]): number {
     } else {
       if (pending.size) return 0;
       if (message.role === 'assistant') {
-        const content = message.content;
-        if (typeof content === 'string' ? content.trim() :
-          Array.isArray(content) && content.some(part => part.type === 'text' && part.text?.trim())) {
-          end = boundary;
-        }
+        end = boundary;
         for (const call of Array.isArray(message.tool_calls) ? message.tool_calls : []) {
           if (!call.id || pending.has(call.id)) return 0;
           pending.add(call.id);

@@ -27,6 +27,7 @@ import { isDelegatedExecutorToolCall, isMemoryAction } from '../lib/task-output'
 import type { ToolSummary } from './ChatMessageContent';
 import { ToolCallGroupCard, resolveToolGroupStatus } from './ToolCallGroupCard';
 import type { ChatMessage } from '../hooks/useChat';
+import { alignInList, useFollowBottom } from '../hooks/useFollowBottom';
 import type { ExecutorTaskChatMessage } from '../lib/executor-record-messages';
 
 // ============================================================
@@ -213,7 +214,6 @@ interface ChatAreaProps {
   onShowScrollToBottomChange?: (show: boolean) => void;
 /** 滚动收敛：打开/切换对话触发的贴底收敛信号（递增；初值 0 不触发） */
   scrollSettleTick?: number;
-  isStreaming?: boolean;
   messageLoading?: boolean;
   emptyState?: ReactNode;
   children?: ReactNode;
@@ -237,7 +237,6 @@ export const ChatArea = memo(function ChatArea({
   showScrollToBottom = false,
   onShowScrollToBottomChange,
   scrollSettleTick = 0,
-  isStreaming = false,
   messageLoading = false,
   emptyState,
   toolSummaries,
@@ -249,110 +248,10 @@ export const ChatArea = memo(function ChatArea({
   const stickRef = stickToBottomRef ?? internalStickRef;
 /** item 引用缓存（单元粒度）：单元内消息引用未变 ⇒ item 全部派生字段未变 ⇒ 复用整 item（extraInfo 随之稳定） */
   const bubbleItemCacheRef = useRef(new Map<string, BubbleItemType>());
-  /**
-    * 滚动收敛事务（scroll settle）状态与策略：
-    * - 贴底滚动为「持续校正的收敛事务」；
-   *   scrollSettleRafRef 为事务循环帧句柄；scrollSettleIntentRef 为贴底意图（与 stickRef
-   *   的「当前是否贴底」布局读数语义分离）；scrollSettleStateRef 为帧间采样（停滞/稳定判定）。
-   * - 事务存续只受：稳定收口 / 用户手势取消 / 保险上限；不经由贴底 effect 的清理链路。
-   */
-  const scrollSettleRafRef = useRef<number | null>(null);
-  const scrollSettleIntentRef = useRef(false);
-  const scrollSettleStateRef = useRef<{
-    lastTop: number;
-    lastHeight: number;
-    stableFrames: number;
-    reaimCooldown: number;
-    startedAt: number;
-    lastProgressAt: number;
-  } | null>(null);
-  /** 收敛事务策略常量：稳定窗口 ≈0.5s（60Hz）/ 重瞄冷却 4 帧 / 无进展退让 2.5s / 总时长保险 12s */
-  const SCROLL_SETTLE_STABLE_FRAMES = 30;
-  const SCROLL_SETTLE_REAIM_COOLDOWN_FRAMES = 4;
-  const SCROLL_SETTLE_STALL_GIVEUP_MS = 2500;
-  const SCROLL_SETTLE_MAX_MS = 12000;
-
-  const scrollToBottom = useCallback(
-    (behavior: ScrollBehavior = 'smooth') => {
-      const el = scrollRef.current;
-      if (!el) return;
-      // 贴底意图置位：事务存续期间不受「滚动过程中的非底部读数」（第228行覆写）影响
-      scrollSettleIntentRef.current = true;
-      // 首滚 / 重瞄：目标为「最新采样」的真实底部；后续增长由事务循环重瞄持续校正
-      el.scrollTo({ top: el.scrollHeight, behavior });
-      if (scrollSettleRafRef.current !== null) {
-        return; // 已有活动事务：本次仅重瞄（刷新目标），循环继续做落点校正
-      }
-      const state = {
-        lastTop: el.scrollTop,
-        lastHeight: el.scrollHeight,
-        stableFrames: 0,
-        reaimCooldown: SCROLL_SETTLE_REAIM_COOLDOWN_FRAMES,
-        startedAt: performance.now(),
-        lastProgressAt: performance.now(),
-      };
-      scrollSettleStateRef.current = state;
-      const tick = () => {
-        scrollSettleRafRef.current = null;
-        if (!scrollSettleIntentRef.current) {
-          scrollSettleStateRef.current = null;
-          return;
-        }
-        const node = scrollRef.current;
-        if (!node) {
-          scrollSettleStateRef.current = null;
-          return;
-        }
-        const now = performance.now();
-        const top = node.scrollTop;
-        const height = node.scrollHeight;
-        const distance = height - top - node.clientHeight;
-        const moved = Math.abs(top - state.lastTop) >= 0.5;
-        const grown = height !== state.lastHeight;
-        if (moved || grown) {
-          state.lastProgressAt = now;
-        }
-        if (distance <= AT_BOTTOM_THRESHOLD_PX && !moved && !grown) {
-          state.stableFrames += 1;
-          if (state.stableFrames >= SCROLL_SETTLE_STABLE_FRAMES) {
-            // 成功收口：到达底部、无位移、无高度增长，连续稳定
-            scrollSettleStateRef.current = null;
-            scrollSettleIntentRef.current = false;
-            return;
-          }
-        } else {
-          state.stableFrames = 0;
-          if (
-            (now - state.startedAt > SCROLL_SETTLE_MAX_MS ||
-              now - state.lastProgressAt > SCROLL_SETTLE_STALL_GIVEUP_MS) &&
-            distance > AT_BOTTOM_THRESHOLD_PX
-          ) {
-            // 保险 / 无进展退让：受控终止（防病态空转；正常路径远早于此处收口）
-            scrollSettleStateRef.current = null;
-            scrollSettleIntentRef.current = false;
-            return;
-          }
-          if (!moved && distance > AT_BOTTOM_THRESHOLD_PX && state.reaimCooldown <= 0) {
-            // 停滞且未到底：以最新 scrollHeight 重瞄（估高真实化等增长由本次重新采样携带）
-            node.scrollTo({ top: height, behavior });
-            state.reaimCooldown = SCROLL_SETTLE_REAIM_COOLDOWN_FRAMES;
-          }
-        }
-        if (state.reaimCooldown > 0) {
-          state.reaimCooldown -= 1;
-        }
-        state.lastTop = top;
-        state.lastHeight = height;
-        scrollSettleRafRef.current = requestAnimationFrame(tick);
-      };
-      scrollSettleRafRef.current = requestAnimationFrame(tick);
-    },
-    [scrollRef],
-  );
 
   // 阅读历史时，离开最新一页或离开视口底部均可跳到最新消息。
   const pageSize = 48;
-  const [anchor, setAnchor] = useState<{ id: string; index: number } | null>(null);
+  const [anchor, setAnchor] = useState<{ id: string; index: number; toTop?: boolean } | null>(null);
   const [finding, setFinding] = useState(false);
   const [query, setQuery] = useState('');
   const tail = Math.max(0, mergedMessages.length - pageSize);
@@ -360,42 +259,46 @@ export const ChatArea = memo(function ChatArea({
     : Math.max(0, mergedMessages.findIndex(item => item.id === anchor.id));
   const end = Math.min(mergedMessages.length, start + pageSize);
   const visibleMessages = useMemo(() => mergedMessages.slice(start, end), [mergedMessages, start, end]);
+  const changeFollow = useCallback((follow: boolean) => {
+    // 历史页的底部不一定是会话的底部。检索到末尾不足一页时也保留命中位置。
+    if (follow === stickRef.current || (follow && anchor && start !== tail)) return;
+    stickRef.current = follow;
+    onShowScrollToBottomChange?.(!follow);
+    if (follow) setAnchor(null);
+    else if (!anchor && mergedMessages[start]) setAnchor({ id: mergedMessages[start].id, index: start });
+  }, [anchor, start, tail, mergedMessages, stickRef, onShowScrollToBottomChange]);
+  const { contentRef, endRef, scrollToBottom, scrollToItem } = useFollowBottom(scrollRef, stickRef, changeFollow);
+
   const showPage = useCallback((index: number | null) => {
-    if (scrollStateRafRef.current !== null) {
-      cancelAnimationFrame(scrollStateRafRef.current);
-      scrollStateRafRef.current = null;
-    }
-    scrollSettleIntentRef.current = false;
     stickRef.current = index === null;
     onShowScrollToBottomChange?.(index !== null);
-    setAnchor(index === null ? null : { id: mergedMessages[index]!.id, index });
-    requestAnimationFrame(() => {
-      if (index === null) scrollToBottom('auto');
-      else scrollRef.current?.scrollTo({ top: 0 });
-    });
-  }, [mergedMessages, onShowScrollToBottomChange, scrollRef, scrollToBottom, stickRef]);
+    setAnchor(index === null ? null : { id: mergedMessages[index]!.id, index, toTop: true });
+    if (index === null && !anchor) scrollToBottom();
+  }, [anchor, mergedMessages, onShowScrollToBottomChange, scrollToBottom, stickRef]);
+
+  // 主动发送或切换会话时 useChat 会恢复跟随。等最新一页挂载后再定位。
+  useLayoutEffect(() => {
+    if (stickRef.current) {
+      if (anchor) setAnchor(null);
+      else scrollToBottom();
+    } else if (anchor?.toTop) {
+      alignInList(contentRef.current, 'start');
+    }
+  }, [anchor, scrollSettleTick, showScrollToBottom, contentRef, stickRef, scrollToBottom]);
+
   useImperativeHandle(questionRef, () => () => {
     if (!activeQuestionId) return;
-    // 同步提问始终在最新一页，沿用历史翻页的贴底校正，避免离屏消息重新测高后偏移。
+    // 先切回最新一页，再聚焦待回答的问题。
     showPage(null);
     requestAnimationFrame(() => {
-      const list = scrollRef.current;
-      const form = list?.querySelector('.chat-question[data-state="pending"]');
-      if (!list || !form) return;
-      if (form.clientHeight > list.clientHeight) {
-        scrollSettleIntentRef.current = false;
-        stickRef.current = false;
-        form.scrollIntoView({ block: 'start' });
-      }
+      const form = contentRef.current?.querySelector('.chat-question[data-state="pending"]');
+      if (!form) return;
+      scrollToItem(form);
       const field = form.querySelector<HTMLElement>('textarea') ?? form.querySelector<HTMLElement>('input:checked')
         ?? form.querySelector<HTMLElement>('input');
       field?.focus({ preventScroll: true });
     });
-  }, [activeQuestionId, showPage, scrollRef, stickRef]);
-  // 主动发送会重新置位贴底意图。浏览历史期间的普通增量不能移动阅读窗口。
-  useLayoutEffect(() => {
-    if (anchor && stickRef.current && !showScrollToBottom) setAnchor(null);
-  }, [anchor, stickRef, showScrollToBottom, mergedMessages]);
+  }, [activeQuestionId, showPage, contentRef, scrollToItem]);
 
   const search = useCallback((backwards: boolean) => {
     const term = query.trim().toLocaleLowerCase();
@@ -428,115 +331,6 @@ export const ChatArea = memo(function ChatArea({
     window.addEventListener('keydown', find);
     return () => window.removeEventListener('keydown', find);
   }, []);
-
-  const SCROLLABLE_THRESHOLD_PX = 8;
-  const AT_BOTTOM_THRESHOLD_PX = 20;
-
-// reflow 节流：布局属性读取（scrollHeight/clientHeight/scrollTop）经 rAF 对齐，
-  //   同一帧内多次 scroll 事件只读一次布局（滚动期强制同步布局次数合并至帧级）。
-  const scrollStateRafRef = useRef<number | null>(null);
-/** 贴底滚动 rAF 合帧：同帧内多次 mergedMessages 变化只执行一次 scrollTo（强制布局合并至帧级） */
-  const scrollFollowRafRef = useRef<number | null>(null);
-  const updateScrollBottomState = useCallback(() => {
-    if (scrollStateRafRef.current !== null) return; // 同帧多次 scroll 事件只读一次布局
-    scrollStateRafRef.current = requestAnimationFrame(() => {
-      scrollStateRafRef.current = null;
-      const el = scrollRef.current;
-      if (!el) return;
-      const canScroll = el.scrollHeight > el.clientHeight + SCROLLABLE_THRESHOLD_PX;
-      const isAtBottom =
-        el.scrollHeight - el.scrollTop - el.clientHeight <= AT_BOTTOM_THRESHOLD_PX;
-      const next = end < mergedMessages.length || (canScroll && !isAtBottom);
-      stickRef.current = !next;
-      if (next && !anchor && mergedMessages.length >= pageSize) {
-        setAnchor({ id: mergedMessages[start]!.id, index: start });
-      } else if (!next && anchor && start === tail) setAnchor(null);
-      if (next !== showScrollToBottom) {
-        onShowScrollToBottomChange?.(next);
-      }
-    });
-  }, [scrollRef, showScrollToBottom, onShowScrollToBottomChange, anchor, start, end, tail, mergedMessages]);
-
-  useEffect(() => () => {
-    if (scrollStateRafRef.current !== null) {
-      cancelAnimationFrame(scrollStateRafRef.current);
-      scrollStateRafRef.current = null;
-    }
-    if (scrollFollowRafRef.current !== null) {
-      cancelAnimationFrame(scrollFollowRafRef.current);
-      scrollFollowRafRef.current = null;
-    }
-    if (scrollSettleRafRef.current !== null) {
-      cancelAnimationFrame(scrollSettleRafRef.current);
-      scrollSettleRafRef.current = null;
-    }
-    scrollSettleIntentRef.current = false;
-    scrollSettleStateRef.current = null;
-  }, []);
-
-  useEffect(() => {
-    if (mergedMessages.length > 0 && stickRef.current) {
-      if (scrollFollowRafRef.current === null) {           // 本帧已调度 → 跳过（合帧）
-        scrollFollowRafRef.current = requestAnimationFrame(() => {
-          scrollFollowRafRef.current = null;
-          const el = scrollRef.current;
-          // rAF 回调时重读 stickRef（最新）：调度与回调之间用户上滚 → 跳过，保住「上滚停跟」语义
-          if (el && stickRef.current) {
-// 滚动收敛：经收敛事务入口滚动（首滚即时；增长由事务循环重瞄持续校正）
-            scrollToBottom(isStreaming ? 'auto' : 'smooth');
-          }
-        });
-      }
-    }
-    // 合并后消息列表变化后主动调用判定
-    updateScrollBottomState();
-    return () => {
-      if (scrollFollowRafRef.current !== null) {           // 依赖变化/卸载时取消挂起帧
-        cancelAnimationFrame(scrollFollowRafRef.current);
-        scrollFollowRafRef.current = null;
-      }
-    };
-  }, [mergedMessages, isStreaming, scrollRef, stickRef, scrollToBottom, updateScrollBottomState]);
-// 滚动收敛：打开/切换对话信号（scrollSettleTick 递增）→ 启动贴底收敛事务。
-  //   事务独立于贴底 effect 的「单次调度帧 + 清理取消 + stick 复核」链路：静默重载二次提交
-  //   造成的同帧取消与布局判定先行清标志均不影响本事务（时序断点修复）。
-  const lastScrollSettleTickRef = useRef(0);
-  useEffect(() => {
-    if (scrollSettleTick === 0 || scrollSettleTick === lastScrollSettleTickRef.current) {
-      return;
-    }
-    lastScrollSettleTickRef.current = scrollSettleTick;
-    scrollToBottom(isStreaming ? 'auto' : 'smooth');
-  }, [scrollSettleTick, isStreaming, scrollToBottom]);
-// 滚动收敛：用户手势（滚轮/指针按下/触摸/键盘上翻）→ 立即取消收敛事务。
-  //   程序不与被禁止的「用户滚动」竞争：用户接管后不再重瞄，直到下次显式贴底请求。
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const cancelScrollSettle = () => {
-      scrollSettleIntentRef.current = false;
-      if (scrollSettleRafRef.current !== null) {
-        cancelAnimationFrame(scrollSettleRafRef.current);
-        scrollSettleRafRef.current = null;
-      }
-      scrollSettleStateRef.current = null;
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'ArrowUp' || event.key === 'PageUp' || event.key === 'Home') {
-        cancelScrollSettle();
-      }
-    };
-    el.addEventListener('wheel', cancelScrollSettle, { passive: true });
-    el.addEventListener('pointerdown', cancelScrollSettle, { passive: true });
-    el.addEventListener('touchstart', cancelScrollSettle, { passive: true });
-    el.addEventListener('keydown', handleKeyDown);
-    return () => {
-      el.removeEventListener('wheel', cancelScrollSettle);
-      el.removeEventListener('pointerdown', cancelScrollSettle);
-      el.removeEventListener('touchstart', cancelScrollSettle);
-      el.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [scrollRef]);
 
   const renderUserMessageFooter = useCallback(
     (
@@ -793,7 +587,7 @@ export const ChatArea = memo(function ChatArea({
           <Button size="small" type="text" onClick={() => search(false)}>下一条</Button>
           <Button size="small" type="text" onClick={() => setFinding(false)}>关闭</Button>
         </div> : <>
-          {(tail > 0 || anchor) && <>
+          {(tail > 0 || (anchor && start > 0)) && <>
             <Button type="text" size="small" disabled={start === 0} onClick={() => showPage(Math.max(0, start - pageSize))}>较早消息</Button>
             <span>{start + 1}–{end} / {mergedMessages.length}</span>
             <Button type="text" size="small" disabled={end >= mergedMessages.length} onClick={() => showPage(Math.min(tail, end))}>较新消息</Button>
@@ -807,34 +601,29 @@ export const ChatArea = memo(function ChatArea({
         ref={scrollRef}
         className="timeline-scroll"
         onScroll={() => {
-          updateScrollBottomState();
           if (canJump) revealLatest();
         }}
-        onPointerMove={canJump && !revealJump ? e => {
-          const box = e.currentTarget.getBoundingClientRect();
-          if (box.bottom - e.clientY <= Math.min(96, box.height / 3)
-            && Math.abs(e.clientX - box.left - box.width / 2) <= Math.min(120, box.width / 4)) {
-            revealLatest();
-          }
-        } : undefined}
+        onPointerMove={canJump && !revealJump ? revealLatest : undefined}
         style={{
           flex: 1,
           minHeight: 0,
           overflowY: 'auto',
+          overflowAnchor: anchor ? 'auto' : 'none',
           overflowX: 'hidden',
           overscrollBehavior: 'contain',
-          padding: '12px 28px 16px',
+          paddingInline: 'clamp(0.75rem, 4%, 1.75rem)',
         }}
       >
       {/* 稳定类名作为 content-visibility 作用域锚（globals.css .chat-message-list） */}
         <div
+          ref={contentRef}
           className="chat-message-list"
           style={{
             width: '100%',
             maxWidth: 880,
             minHeight: '100%',
             margin: '0 auto',
-            paddingBottom: 12,
+            paddingTop: '0.75rem',
             display: 'flex',
             flexDirection: 'column',
           }}
@@ -858,6 +647,7 @@ export const ChatArea = memo(function ChatArea({
               autoScroll={false}
             />
           )}
+          <div ref={endRef} className="timeline-end" aria-hidden />
         </div>
       </div>
       {canJump && (

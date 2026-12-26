@@ -9,7 +9,7 @@ import { runWithPython } from '../../tools/run-with-python';
 import type { ModelConfig } from '../llm/openai-client';
 import type { EditMcp } from './mcp';
 import { withScratch } from './temporary';
-import { toolPrompts } from './tool-prompts';
+import { desktopInputPrompts, toolPrompts } from './tool-prompts';
 
 export type AssistantToolContext = {
   computer?: ComputerUse;
@@ -21,7 +21,21 @@ export type AssistantToolContext = {
 };
 
 type Arguments = Record<string, unknown>;
-type Handler = (args: Arguments, callId: string) => ToolResult | Promise<ToolResult>;
+type Handler = (args: Arguments, callId: string, allowScreenshot: boolean) => ToolResult | Promise<ToolResult>;
+
+// 只回传最后一次请求的画面。所有输入仍须校验原始参数。
+export function inputScreenshotIndex(calls: readonly { function: { name: string } }[], args: unknown[]) {
+  for (let i = calls.length - 1; i >= 0; i--) {
+    const { name } = calls[i].function;
+    const arg = args[i] as Arguments | null;
+    if ((name === 'computer_screenshot' && arg?.display_id !== undefined) ||
+        (name === 'computer_window' && arg?.action === 'activate')) return -1;
+    if (arg?.screenshot === undefined) continue;
+    if (name === 'computer_mouse' && arg.action !== 'position') return i;
+    if (name === 'computer_keyboard' && arg.action !== 'clipboard_read' && arg.action !== 'clipboard_write') return i;
+  }
+  return -1;
+}
 
 // 共享工具保留原有协议。助手只将本轮判断、溯源和续读所需的信息送回模型。
 function assistantResult(name: string, result: ToolResult) {
@@ -112,22 +126,31 @@ export function createAssistantTools({ signal, askUser, preparePython, computer,
     const coordinate = { type: 'integer', minimum: 0 };
     const dimension = { type: 'integer', minimum: 1 };
     const shot = toolPrompts.computer_screenshot;
-    register('computer_screenshot', {
-      properties: {
-        display_id: { type: 'string', description: shot.display_id },
-        region: {
-          type: 'object', description: shot.region, additionalProperties: false,
-          properties: { x: coordinate, y: coordinate, width: dimension, height: dimension },
-          required: ['x', 'y', 'width', 'height'],
-        },
-        delay_ms: { type: 'integer', minimum: 0, maximum: 10000, description: shot.delay_ms },
+    const screenshotProperties = {
+      display_id: { type: 'string', description: shot.display_id },
+      region: {
+        type: 'object', description: shot.region, additionalProperties: false,
+        properties: { x: coordinate, y: coordinate, width: dimension, height: dimension },
+        required: ['x', 'y', 'width', 'height'],
       },
+      delay_ms: { type: 'integer', minimum: 0, maximum: 10000, description: shot.delay_ms },
+    };
+    register('computer_screenshot', {
+      properties: screenshotProperties,
       oneOf: [{ maxProperties: 0 }, { required: ['display_id'] }],
     }, args => computer.execute('computer_screenshot', args));
 
+    const inputTarget = {
+      window_id: { type: 'string', description: desktopInputPrompts.window_id },
+      screenshot: {
+        type: 'object', description: desktopInputPrompts.screenshot, additionalProperties: false,
+        properties: screenshotProperties, required: ['display_id'],
+      },
+    };
     const mouse = toolPrompts.computer_mouse;
     register('computer_mouse', {
       properties: {
+        ...inputTarget,
         action: { type: 'string', enum: ['position', 'move', 'click', 'double_click', 'right_click', 'middle_click', 'scroll', 'drag', 'down', 'up'], description: mouse.action },
         button: { type: 'string', enum: ['left', 'middle', 'right'], description: mouse.button },
         modifiers: { type: 'array', items: { type: 'string', enum: ['ctrl', 'alt', 'shift', 'meta'] }, description: mouse.modifiers },
@@ -140,11 +163,12 @@ export function createAssistantTools({ signal, askUser, preparePython, computer,
         axis: { type: 'string', enum: ['horizontal', 'vertical'], description: mouse.axis },
       }, required: ['action'],
       anyOf: [{ properties: { action: { const: 'position' } } }, { required: ['x', 'y'] }],
-    }, args => computer.execute('computer_mouse', args));
+    }, (args, _, allowScreenshot) => computer.execute('computer_mouse', args, allowScreenshot));
 
     const keyboard = toolPrompts.computer_keyboard;
     register('computer_keyboard', {
       properties: {
+        ...inputTarget,
         action: { type: 'string', enum: ['type', 'press', 'down', 'up', 'clipboard_read', 'clipboard_write'], description: keyboard.action },
         duration_ms: { ...coordinate, maximum: computer.maxDurationMs, description: keyboard.duration_ms },
         text: { type: 'string', minLength: 1, description: keyboard.text },
@@ -154,7 +178,7 @@ export function createAssistantTools({ signal, askUser, preparePython, computer,
         { required: ['keys'], properties: { action: { enum: ['press', 'down', 'up'] } } },
         { required: ['action'], properties: { action: { const: 'clipboard_read' } } },
       ],
-    }, args => computer.execute('computer_keyboard', args));
+    }, (args, _, allowScreenshot) => computer.execute('computer_keyboard', args, allowScreenshot));
 
     const window = toolPrompts.computer_window;
     register('computer_window', {
@@ -195,12 +219,12 @@ export function createAssistantTools({ signal, askUser, preparePython, computer,
     });
   });
 
-  async function execute(name: string, input: unknown, callId: string) {
+  async function execute(name: string, input: unknown, callId: string, allowScreenshot = true) {
     signal.throwIfAborted();
     const run = handlers.get(name);
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('工具参数应为 JSON 对象');
     const args = input as Arguments;
-    if (run) return assistantResult(name, await run(args, callId));
+    if (run) return assistantResult(name, await run(args, callId, allowScreenshot));
     const route = mcp?.routes.get(name);
     if (!route) throw Error('智能助手不支持此工具');
     const { content, structuredContent, isError } = await route.client.callTool({ name: route.name, arguments: args }, { signal });

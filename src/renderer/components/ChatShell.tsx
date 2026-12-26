@@ -112,7 +112,6 @@ export function ChatShell() {
     messageLoading,
     conversationId,
     conversations,
-    isStreaming,
     sendMessage,
     abortChat,
     expireQuestion,
@@ -1013,7 +1012,7 @@ const { check } = useConfigReadiness();
             executorPanel={executorPanel} conversationId={conversationId} messageListRef={messageListRef}
             stickToBottomRef={stickToBottomRef} scrollSettleTick={scrollSettleTick}
             showScrollToBottom={showScrollToBottom} onShowScrollToBottomChange={setShowScrollToBottom}
-            isStreaming={isStreaming} messageLoading={messageLoading} />}
+            messageLoading={messageLoading} />}
         </QuestionDrafts>
         <SenderBox ref={draftActions} welcome={welcome} projectPath={project?.path ?? ''} execution={senderExecution}
           directoryOpen={directoryOpen} onToggleDirectory={toggleDirectory}

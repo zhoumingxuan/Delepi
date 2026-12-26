@@ -179,10 +179,15 @@
 .file-chip small[role=alert] { color: #bf302c; }
 .file-chip > .anticon { color: var(--blue); font-size: 18px; flex: none; }
 .timeline-controls, .history-search { display: flex; justify-content: flex-end; align-items: center; gap: 6px; }
-.timeline-controls { padding: 5px 20px 0; color: var(--muted); font-size: 12px; }
+.timeline-controls { padding: 5px 20px 0; color: var(--muted); font-size: 12px; flex-wrap: wrap; }
+.timeline-controls > span { white-space: nowrap; }
+.history-search { min-width: 0; }
+.history-search .ant-input { min-width: 0; }
 .timeline-controls .ant-btn { color: inherit; font-size: inherit; }
 .timeline-controls .ant-btn:disabled { opacity: .5; }
 .timeline-scroll { scrollbar-gutter: stable both-edges; }
+.timeline-end { flex: none; block-size: 1em; margin-block-start: auto; }
+.chat-message-list > .timeline-end { block-size: 1.75em; }
 .chat-message-list { line-height: 1.75; font-size: 15px; overflow-wrap: anywhere; }
 .chat-message-list .ant-bubble-list { flex: none; overflow: visible; }
 .chat-message-list :is(.ant-bubble-body, .ant-bubble-content, .ant-think, .ant-think-status-wrapper, .ant-think-status-text) {
@@ -254,6 +259,11 @@
   .example-list .anticon { display: none; }
   .example-tabs { gap: 8px; }
   .timeline-controls { gap: 2px; padding-inline: 6px; }
+}
+@container (max-width: 24rem) {
+  .timeline-controls .ant-btn { padding-inline: .4em; }
+  .history-search { flex-wrap: wrap; gap: .2em; }
+  .history-search .ant-input { flex: 1 1 10em; }
 }
 @media (max-height: 700px) {
   .brand { padding: 13px 22px; }

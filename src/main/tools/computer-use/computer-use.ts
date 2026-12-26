@@ -73,6 +73,18 @@ function inputBounds(display: Display) {
     : display.bounds;
 }
 
+function captureSize(display: Display, monitor: Rectangle) {
+  const density = process.platform === 'darwin' ? display.scaleFactor : 1;
+  return { width: Math.round(monitor.width * density), height: Math.round(monitor.height * density) };
+}
+
+function screenshotDelay(value: unknown) {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 10000) {
+    throw Error('截图等待时间应为 0 到 10000 毫秒。');
+  }
+  return value;
+}
+
 function position(frame: Frame, x: unknown, y: unknown) {
   const { monitor, sourceSize, region } = frame;
   if (typeof x !== 'number' || !Number.isInteger(x) || x < 0 || x >= region.width ||
@@ -210,10 +222,8 @@ export class ComputerUse {
 
   private async captureImage({ display_id, delay_ms = 0, region }: Args): Promise<ToolResult> {
     if (display_id === undefined) throw Error('请为截图指定目标屏幕的 display_id。');
-    if (typeof delay_ms !== 'number' || !Number.isInteger(delay_ms) || delay_ms < 0 || delay_ms > 10000) {
-      throw Error('截图等待时间应为 0 到 10000 毫秒。');
-    }
-    if (delay_ms) await delay(delay_ms, undefined, { signal: this.signal });
+    const wait = screenshotDelay(delay_ms);
+    if (wait) await delay(wait, undefined, { signal: this.signal });
     const displays = screen.getAllDisplays();
     const heldFrame = this.input.holding ? this.frame : undefined;
     const display = displays.find(d => String(d.id) === display_id);
@@ -221,8 +231,7 @@ export class ComputerUse {
     if (!display) throw Error('找不到指定显示器。请重新获取屏幕列表及布局，不填任何参数。');
     const monitor = inputBounds(display);
     const crop = region === undefined ? undefined : screenRegion(region, display.id);
-    const density = process.platform === 'darwin' ? display.scaleFactor : 1;
-    const thumbnailSize = { width: Math.round(monitor.width * density), height: Math.round(monitor.height * density) };
+    const thumbnailSize = captureSize(display, monitor);
     const host = this.readHost ? await this.readHost() : undefined;
     this.signal.throwIfAborted();
     const focus = await this.foregroundId();
@@ -314,10 +323,45 @@ export class ComputerUse {
     return ok(frame ? '鼠标不在当前截图内' : '已获取鼠标的系统坐标', data);
   }
 
-  private async run(name: string, args: Args) {
+  // 先校验截图范围，避免输入生效后才发现参数有误。
+  private inputScreenshot(value: unknown, frame: Frame) {
+    if (value === undefined) return;
+    const args = value as Args;
+    if (!args || typeof args.display_id !== 'string' || Object.keys(args).some(key => !['display_id', 'region', 'delay_ms'].includes(key))) {
+      throw Error('screenshot 须指定 display_id，局部截图另填 region。输入未发送。');
+    }
+    const display = String(frame.display.id) === args.display_id ? frame.display :
+      screen.getAllDisplays().find(d => String(d.id) === args.display_id);
+    if (!display) throw Error('找不到指定的截图屏幕，输入未发送。');
+    if (args.region !== undefined) {
+      const crop = screenRegion(args.region, display.id);
+      const size = display.id === frame.display.id ? frame.sourceSize : captureSize(display, inputBounds(display));
+      checkScreenRegion(crop, size, display.id);
+    }
+    return { display_id: args.display_id, region: args.region, wait: screenshotDelay(args.delay_ms === undefined ? 120 : args.delay_ms) };
+  }
+
+  private async afterInput(args: { display_id: string; region: unknown; wait: number }, frame: Frame, switching: boolean) {
+    try {
+      // 切窗快捷键返回时，系统可能仍在原窗口。不能把过渡画面当作新的输入依据。
+      if (args.wait) await delay(args.wait, undefined, { signal: this.signal });
+      if (this.currentFrame() !== frame) throw Error('原截图已失效。');
+      const shot = await this.capture({ display_id: args.display_id, region: args.region });
+      if (switching && this.frame?.focus === frame.focus) {
+        this.observation = undefined;
+        throw Error('尚未确认切窗结果，请重新截图。');
+      }
+      return ok('键鼠输入已发送', { input_sent: true, screenshot: shot.data });
+    } catch (error) {
+      this.signal.throwIfAborted();
+      this.frame = undefined;
+      return ok(`输入已发送，未能获取操作后画面。${error instanceof Error ? error.message : ''}`);
+    }
+  }
+
+  private async run(name: string, args: Args, allowScreenshot: boolean) {
     if (name === 'computer_screenshot') return this.capture(args);
     if (name === 'computer_window') return this.windowAction(args);
-    if (this.observation) throw Error('请先查看本轮返回的截图，再决定下一步操作。');
     if (name === 'computer_mouse' && args.action === 'position') return this.cursor();
     if (name === 'computer_keyboard' && args.action === 'clipboard_read') {
       if (args.keys !== undefined || args.text !== undefined) throw Error('读取剪贴板时无需提供输入内容。');
@@ -328,8 +372,19 @@ export class ComputerUse {
       clipboard.writeText(args.text);
       return ok('已写入剪贴板');
     }
+    if (this.observation) throw Error('请先查看本轮返回的截图，再决定下一步操作。');
     const frame = this.currentFrame();
     const action = inputFor(frame, name, args);
+    const screenshot = this.inputScreenshot(args.screenshot, frame);
+    if (args.window_id !== undefined) {
+      if (typeof args.window_id !== 'string' || args.window_id !== frame.focus) {
+        throw Error('窗口标识与截图中的前台窗口不符，输入未发送。请先切换至目标窗口并截图定位。');
+      }
+      if (!this.input.holding && this.windows.activeId() !== frame.focus) {
+        await this.windows.activate(args.window_id, this.signal);
+        this.currentFrame();
+      }
+    }
     const host = await this.checkedHost(frame);
     if (frame !== this.frame) throw Error('操作已中断，请重新截图。');
     // 只识别助手自身的停止按钮。用户点击、其他窗口和主界面的任务控制不受影响。
@@ -346,6 +401,9 @@ export class ComputerUse {
     }
     const result = await this.input.perform(action, this.signal, inProgress =>
       this.checkFocus(frame, this.windows.activeId(), inProgress));
+    if (screenshot && allowScreenshot && !this.input.holding) {
+      return this.afterInput(screenshot, frame, result === 'recheck_focus');
+    }
     if (result === 'recheck_focus') {
       this.frame = undefined;
       return ok('按键已发送，原截图已失效。继续键鼠操作前，请重新截图确认焦点。');
@@ -359,7 +417,7 @@ export class ComputerUse {
     return ok('键鼠输入已发送');
   }
 
-  async execute(name: string, args: Args): Promise<ToolResult> {
+  async execute(name: string, args: Args, allowScreenshot = true): Promise<ToolResult> {
     this.signal.throwIfAborted();
     if (this.registered === undefined) {
       this.registered = globalShortcut.register(stopShortcut, this.stop);
@@ -371,7 +429,7 @@ export class ComputerUse {
       this.signal.throwIfAborted();
     }
     try {
-      const result = await this.run(name, args);
+      const result = await this.run(name, args, allowScreenshot);
       this.signal.throwIfAborted();
       return result;
     } catch (error) {
