@@ -10,8 +10,11 @@
  */
 
 import Database from 'better-sqlite3';
+import { app as electronApp } from 'electron';
+import { nowIso } from './helpers';
 import { migrateModelProfiles } from './model-profiles';
 import { defaultDeliveries, defaultRolePrompt } from '../modules/executor-agent/role-defaults';
+import { compareUpdateVersion } from '../modules/update/update-version';
 import fs from 'fs';
 import path from 'path';
 import { app } from '../modules/task-server/desktop';
@@ -583,7 +586,34 @@ function availableBuiltinName(name: string, lookup: Database.Statement): string 
   return candidate;
 }
 
-/** 加列和回填在同一事务中完成。后续启动保留模板、交付方式及人员设置。 */
+function readAppVersion(db: Database.Database): string | undefined {
+  return db.prepare("SELECT json_extract(value_json, '$') FROM settings WHERE key = 'appVersion'")
+    .pluck().get() as string | undefined;
+}
+
+function saveAppVersion(db: Database.Database, version: string): void {
+  db.prepare(`
+    INSERT INTO settings (key, value_json, updated_at) VALUES ('appVersion', ?, ?)
+    ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at
+  `).run(JSON.stringify(version), nowIso());
+}
+
+function rebuildRolePrompts(db: Database.Database): void {
+  db.transaction(() => {
+    const roles = db.prepare('SELECT id, name, builtin FROM team_roles').all() as { id: number; name: string; builtin: number }[];
+    const reset = db.prepare(`
+      UPDATE team_roles SET default_prompt_json = @prompt, custom_prompt_json = '{}'
+      WHERE id = @id AND (default_prompt_json <> @prompt OR custom_prompt_json <> '{}')
+    `);
+    for (const role of roles) {
+      // 同名时 availableBuiltinName 会为内置角色添加后缀，自建角色始终沿用执行者模板。
+      const name = role.builtin ? role.name.replace(/（内置(?: \d+)?）$/, '') : '执行者';
+      reset.run({ id: role.id, prompt: JSON.stringify(defaultRolePrompt(name)) });
+    }
+  }).immediate();
+}
+
+/** 仅负责初次建表和旧库补列。 */
 function migrateRolePrompts(db: Database.Database): void {
   db.transaction(() => {
     // 取得写锁后再判断，以另一连接刚提交的表结构为准。
@@ -810,7 +840,13 @@ export function getDb(): Database.Database {
   // 人员数据全为空（首次建库 / 存量库表为空）→ 注入默认种子人员（5 角色各 1 名 + 技能绑定）
   seedDefaultTeamMembersIfEmpty(dbInstance);
   try {
+    const currentVersion = electronApp.getVersion();
+    const previousVersion = readAppVersion(dbInstance);
     migrateRolePrompts(dbInstance);
+    if (!previousVersion || compareUpdateVersion(previousVersion, currentVersion) < 0) {
+      rebuildRolePrompts(dbInstance);
+    }
+    if (previousVersion !== currentVersion) saveAppVersion(dbInstance, currentVersion);
   } catch (error) {
     closeDb();
     throw error;
