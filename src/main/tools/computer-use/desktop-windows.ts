@@ -7,6 +7,7 @@ type WindowDriver = {
   list(): DesktopWindow[];
   active(title: boolean): DesktopWindow | undefined;
   hostId(handle: Buffer): string | undefined;
+  bounds(id: string): Electron.Rectangle | undefined;
   activate(id: string): void;
   close(): void;
 };
@@ -22,7 +23,8 @@ function windowsDriver(ffi: typeof koffi): WindowDriver {
   const visible = user.func('int __stdcall IsWindowVisible(uintptr_t)');
   const enabled = user.func('int __stdcall IsWindowEnabled(uintptr_t)');
   const style = user.func('int32_t __stdcall GetWindowLongW(uintptr_t, int)');
-  const dwm = ffi.load('dwmapi.dll').func('int32_t __stdcall DwmGetWindowAttribute(uintptr_t, uint32_t, uint32_t *, uint32_t)');
+  const dwm = ffi.load('dwmapi.dll').func('int32_t __stdcall DwmGetWindowAttribute(uintptr_t, uint32_t, void *, uint32_t)');
+  let getRect: ReturnType<typeof user.func> | undefined;
   const minimized = user.func('int __stdcall IsIconic(uintptr_t)');
   const show = user.func('int __stdcall ShowWindowAsync(uintptr_t, int)');
   const focus = user.func('int __stdcall SetForegroundWindow(uintptr_t)');
@@ -77,6 +79,19 @@ function windowsDriver(ffi: typeof koffi): WindowDriver {
       handles.set(entry.id, hwnd);
       return entry.id;
     },
+    bounds(id) {
+      const handle = handles.get(id);
+      if (!handle || read(handle, false)?.id !== id || !visible(handle) || minimized(handle)) return;
+      if (dwm(handle, 14, cloaked, cloaked.byteLength) === 0 && cloaked[0]) return;
+      // DWMWA_EXTENDED_FRAME_BOUNDS 直接给出物理像素，排除不可见的缩放边框。
+      const rect = new Int32Array(4);
+      if (dwm(handle, 9, rect, rect.byteLength) !== 0 || rect[2] <= rect[0] || rect[3] <= rect[1]) {
+        getRect ??= user.func('int __stdcall GetWindowRect(uintptr_t, int32_t *)');
+        if (!getRect(handle, rect)) return;
+      }
+      const [x, y, right, bottom] = rect;
+      if (right > x && bottom > y) return { x, y, width: right - x, height: bottom - y };
+    },
     activate(id) {
       const handle = handles.get(id);
       if (!handle || read(handle, false)?.id !== id || !switchable(handle)) throw Error(missing);
@@ -100,6 +115,7 @@ function macDriver(ffi: typeof koffi): WindowDriver {
   const timeout = ax.func('int AXUIElementSetMessagingTimeout(void *, float)');
   const getPid = ax.func('int AXUIElementGetPid(void *, int32_t *)');
   const copy = ax.func('int AXUIElementCopyAttributeValue(void *, void *, _Out_ void **)');
+  let readValue: ReturnType<typeof ax.func> | undefined;
   const set = ax.func('int AXUIElementSetAttributeValue(void *, void *, void *)');
   const perform = ax.func('int AXUIElementPerformAction(void *, void *)');
   const retain = cf.func('void *CFRetain(void *)');
@@ -216,6 +232,22 @@ function macDriver(ffi: typeof koffi): WindowDriver {
       if (host && !host.owner.isDestroyed() && known.has(host.id) &&
         host.owner.getNativeWindowHandle().equals(handle)) return host.id;
     },
+    bounds(id) {
+      const saved = known.get(id);
+      if (!saved || !trusted()) return;
+      const { ref } = saved;
+      timeout(ref, 0.15);
+      if (attribute(ref, 'AXMinimized', flag => equal(flag, yes))) return;
+      // AX 的 CGPoint 和 CGSize 使用全局逻辑坐标，无需按 Retina 倍率换算。
+      const get = readValue ??= ax.func('bool AXValueGetValue(void *, uint32_t, void *)');
+      const point = new Float64Array(2), size = new Float64Array(2);
+      if (!attribute(ref, 'AXPosition', p => get(p, 1, point)) ||
+          !attribute(ref, 'AXSize', s => get(s, 2, size))) return;
+      const [x, y] = point, [width, height] = size;
+      if (width > 0 && height > 0 && point.every(Number.isFinite) && size.every(Number.isFinite)) {
+        return { x, y, width, height };
+      }
+    },
     activate(id) {
       checkAccess();
       const saved = known.get(id);
@@ -254,6 +286,7 @@ export class DesktopWindows {
   list() { return this.native.list(); }
   active() { return this.native.active(true); }
   activeId() { return this.native.active(false)?.id; }
+  bounds(id: string): Electron.Rectangle | undefined { return this.driver?.bounds(id); }
   hostId(handle: Buffer) {
     if (!Buffer.isBuffer(handle) || (handle.length !== 8 && handle.length !== 4)) return;
     return this.native.hostId(handle);

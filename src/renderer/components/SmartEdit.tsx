@@ -9,6 +9,7 @@ import { DockClose, DockTitle } from './DockLayout';
 import { ChatMessageContent } from './ChatMessageContent';
 import { QuestionChoices } from './QuestionChoices';
 import { RichMarkdown, STREAMING_ACTIVE, STREAMING_FLUSHED } from './RichMarkdown';
+import { ThinkingBlock } from './ThinkingBlock';
 import { SmartEditIcon } from './SmartEditIcon';
 import '../styles/smart-edit.css';
 
@@ -49,7 +50,8 @@ const ProcessGroup = memo(function ProcessGroup({ steps, active, onInspect }: {
   // 助手消息区分中止与失败，底层工具在两种情况下都可能返回 error。
   const running = tools.some(tool => tool.status === 'loading');
   const failed = tools.some(tool => tool.status === 'error');
-  const liveThought = active && !!steps.at(-1)?.thinking;
+  const last = steps.at(-1);
+  const liveThought = active && !!last?.streaming && !!last.thinking;
   const title = liveThought ? '思考中' : running ? '正在调用工具' :
     active ? '处理中' : thinking ? '思考过程' : '';
   const open = expanded ?? (liveThought && !tools.length);
@@ -65,16 +67,23 @@ const ProcessGroup = memo(function ProcessGroup({ steps, active, onInspect }: {
         {!!tools.length && <span>共调用工具 {tools.length} 次</span>}
         {failed && <Typography.Text type="danger">有调用失败</Typography.Text>}
       </Flex>,
-      children: open && parts.map(({ thinking, tools }, i) => <Fragment key={i}>
-        {thinking && <RichMarkdown content={thinking}
-          streaming={liveThought && i === parts.length - 1 ? STREAMING_ACTIVE : STREAMING_FLUSHED} />}
-        {tools.map(message => <ChatMessageContent key={message.id} message={message} />)}
-      </Fragment>),
+      children: open && parts.map(({ thinking, tools: calls }, i) => {
+        const live = liveThought && i === parts.length - 1;
+        // 纯思考沿用外层折叠。工具组内每段独立收起，后续增量不重置已展开的历史段落。
+        return <Fragment key={i}>
+          {thinking && (tools.length
+            ? <ThinkingBlock key={live ? 'live' : 'done'} content={thinking} loading={live}
+              title={live ? '思考中' : '思考过程'} />
+            : <RichMarkdown content={thinking} streaming={live ? STREAMING_ACTIVE : STREAMING_FLUSHED} />)}
+          {calls.map(message => <ChatMessageContent key={message.id} message={message} />)}
+        </Fragment>;
+      }),
     }]} />;
 }, (prev, next) => prev.active === next.active && prev.onInspect === next.onInspect && prev.steps.length === next.steps.length &&
   prev.steps.every((row, i) => {
     const step = next.steps[i];
-    return row === step || (row.thinking === step.thinking && row.tools === step.tools && row.confirmations === step.confirmations);
+    return row === step || (row.thinking === step.thinking && row.streaming === step.streaming &&
+      row.tools === step.tools && row.confirmations === step.confirmations);
   }));
 
 const Row = memo(function Row({ row, loading }: { row: AssistantRow; loading: boolean }) {

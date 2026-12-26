@@ -57,6 +57,9 @@
   padding: .25em 0 .25em 1em; border-inline-start: 1px solid #d6dee9;
 }
 .assistant-log .assistant-process .chat-rich-markdown { font-size: 1em; color: #536884; }
+.assistant-process .ant-think-status-wrapper { max-width: 100%; }
+.assistant-process .ant-think-status-text { min-width: 0; }
+.assistant-process .ant-think-content { box-sizing: border-box; }
 .assistant-log .chat-rich-markdown table {
   display: block; max-width: 100%; width: max-content; overflow-x: auto; overscroll-behavior-x: contain;
   scrollbar-width: thin; scrollbar-color: #9aaac1 transparent;

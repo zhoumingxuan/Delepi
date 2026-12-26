@@ -28,8 +28,8 @@ export function inputScreenshotIndex(calls: readonly { function: { name: string 
   for (let i = calls.length - 1; i >= 0; i--) {
     const { name } = calls[i].function;
     const arg = args[i] as Arguments | null;
-    if ((name === 'computer_screenshot' && arg?.display_id !== undefined) ||
-        (name === 'computer_window' && arg?.action === 'activate')) return -1;
+    if (name === 'computer_screenshot' && arg?.display_id !== undefined) return -1;
+    if (name === 'computer_window' && arg?.action === 'activate') return arg.screenshot === true ? i : -1;
     if (arg?.screenshot === undefined) continue;
     if (name === 'computer_mouse' && arg.action !== 'position') return i;
     if (name === 'computer_keyboard' && arg.action !== 'clipboard_read' && arg.action !== 'clipboard_write') return i;
@@ -185,8 +185,9 @@ export function createAssistantTools({ signal, askUser, preparePython, computer,
       properties: {
         action: { type: 'string', enum: ['list', 'active', 'activate'], description: window.action },
         window_id: { type: 'string', description: window.window_id },
+        screenshot: { type: 'boolean', description: window.screenshot },
       }, required: ['action'],
-    }, args => computer.execute('computer_window', args));
+    }, (args, _, allowScreenshot) => computer.execute('computer_window', args, allowScreenshot));
   }
 
   if (visionModelConfig) {

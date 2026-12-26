@@ -13,9 +13,11 @@ export type DesktopHost = {
 };
 type Frame = {
   display: Display; monitor: Rectangle; focus?: string; host?: DesktopHost;
+  windowBounds?: Rectangle;
   // 原始全屏位图尺寸及当前截图在位图中的像素区域。
   sourceSize: Size; region: Rectangle;
 };
+type CaptureSource = '桌面截图' | '鼠标回图' | '键盘回图' | { id: string; bounds: Rectangle };
 const stopShortcut = 'CommandOrControl+Shift+F12';
 const maxHoldMs = 5_000;
 const maxDurationMs = 10_000;
@@ -26,7 +28,7 @@ function sameRect(a?: Rectangle, b?: Rectangle) {
 }
 
 // 将系统区域投影到全屏位图，再按当前选区裁切，所有返回值都以当前图左上角为原点。
-function project(rect: Rectangle | undefined, { monitor, sourceSize, region }: Frame): Rectangle | undefined {
+function project(rect: Rectangle | undefined, { monitor, sourceSize, region }: Pick<Frame, 'monitor' | 'sourceSize' | 'region'>): Rectangle | undefined {
   if (!rect) return;
   const left = rect.x - monitor.x, top = rect.y - monitor.y;
   const x = Math.max(0, Math.floor(left * sourceSize.width / monitor.width) - region.x);
@@ -71,6 +73,22 @@ function inputBounds(display: Display) {
   return process.platform === 'win32'
     ? windowsMonitorBounds(screen.dipToScreenRect(null, display.bounds))
     : display.bounds;
+}
+
+// 按系统桌面坐标比较可见面积。确定屏幕后再按实际位图尺寸换算裁切区域。
+function windowDisplay(bounds: Rectangle) {
+  let best: Display | undefined, area = 0;
+  for (const display of screen.getAllDisplays()) {
+    const monitor = inputBounds(display);
+    const width = Math.min(bounds.x + bounds.width, monitor.x + monitor.width) - Math.max(bounds.x, monitor.x);
+    const height = Math.min(bounds.y + bounds.height, monitor.y + monitor.height) - Math.max(bounds.y, monitor.y);
+    if (width > 0 && height > 0 && width * height > area) {
+      best = display;
+      area = width * height;
+    }
+  }
+  if (!best) throw Error('目标窗口不在可见屏幕内。');
+  return best;
 }
 
 function captureSize(display: Display, monitor: Rectangle) {
@@ -193,6 +211,10 @@ export class ComputerUse {
     const host = await this.readHost?.();
     this.signal.throwIfAborted();
     this.checkFocus(frame, await this.foregroundId());
+    if (frame.windowBounds && frame.focus && !sameRect(this.windows.bounds(frame.focus), frame.windowBounds)) {
+      this.frame = undefined;
+      throw Error('窗口位置或大小已变化，输入未发送。请重新截图定位。');
+    }
     if (host?.focused !== frame.host?.focused || !sameRect(host?.window, frame.host?.window) ||
         !sameRect(host?.panel, frame.host?.panel) || !sameRect(host?.collapse, frame.host?.collapse)) {
       this.frame = undefined;
@@ -201,7 +223,7 @@ export class ComputerUse {
     return host;
   }
 
-  private async capture(args: Args): Promise<ToolResult> {
+  private async capture(args: Args, source: CaptureSource = '桌面截图'): Promise<ToolResult> {
     if (!Object.keys(args).length) {
       const primaryId = screen.getPrimaryDisplay().id;
       return ok('已获取显示器列表', {
@@ -214,13 +236,13 @@ export class ComputerUse {
     if (this.observation || this.capturing) throw Error('本轮已请求截图，下一张请在收到本图后截取。');
     this.capturing = true;
     try {
-      return await this.captureImage(args);
+      return await this.captureImage(args, source);
     } finally {
       this.capturing = false;
     }
   }
 
-  private async captureImage({ display_id, delay_ms = 0, region }: Args): Promise<ToolResult> {
+  private async captureImage({ display_id, delay_ms = 0, region }: Args, origin: CaptureSource): Promise<ToolResult> {
     if (display_id === undefined) throw Error('请为截图指定目标屏幕的 display_id。');
     const wait = screenshotDelay(delay_ms);
     if (wait) await delay(wait, undefined, { signal: this.signal });
@@ -230,11 +252,13 @@ export class ComputerUse {
     this.frame = undefined;
     if (!display) throw Error('找不到指定显示器。请重新获取屏幕列表及布局，不填任何参数。');
     const monitor = inputBounds(display);
-    const crop = region === undefined ? undefined : screenRegion(region, display.id);
+    const target = typeof origin === 'object' ? origin : undefined;
+    let crop = region === undefined ? undefined : screenRegion(region, display.id);
     const thumbnailSize = captureSize(display, monitor);
     const host = this.readHost ? await this.readHost() : undefined;
     this.signal.throwIfAborted();
     const focus = await this.foregroundId();
+    if (target && focus !== target.id) throw Error('目标窗口已失去焦点。');
     if (heldFrame && focus !== heldFrame.focus) this.release();
     const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize });
     this.signal.throwIfAborted();
@@ -253,22 +277,35 @@ export class ComputerUse {
     if (active?.id !== focus) throw Error('截图过程中前台窗口已改变，请重新截图。');
     const full = nativePixels(source.thumbnail);
     const sourceSize = full.getSize();
+    if (target) {
+      if (!sameRect(this.windows.bounds(target.id), target.bounds)) throw Error('截图期间窗口位置或大小已变化。');
+      crop = project(target.bounds, { monitor, sourceSize, region: { x: 0, y: 0, ...sourceSize } });
+      if (!crop) throw Error('目标窗口不在当前屏幕内。');
+    }
     if (crop) checkScreenRegion(crop, sourceSize, display.id);
     const image = crop ? full.crop(crop) : full;
     const { width, height } = image.getSize();
     const jpeg = image.toJPEG(86);
     if (!jpeg.length) throw Error('无法读取桌面截图。');
-    const frame: Frame = { display, monitor, sourceSize, region: crop ?? { x: 0, y: 0, width, height }, focus, host };
+    const frame: Frame = { display, monitor, sourceSize, region: crop ?? { x: 0, y: 0, width, height }, focus, host, windowBounds: target?.bounds };
     const main = host && {
       ...this.mainWindow(host),
       bounds: project(host.window, frame), assistant_panel: project(host.panel, frame),
       ...(host.focused && host.collapse && { assistant_collapse_button: project(host.collapse, frame) }),
       ...(host.focused && host.stop && { assistant_stop_button: project(host.stop, frame) }),
     };
-    const origin = !focus ? '【仅供查看】未识别到前台窗口，键鼠操作前须重新截图。'
-      : crop ? '【局部截图】鼠标以本图左上角为原点，不加裁切偏移。' : '【桌面观察】';
+    const label = typeof origin === 'string' ? origin : '窗口回图';
+    const status = !focus ? '【仅供查看】未识别到前台窗口，键鼠操作前须重新截图。'
+      : target ? `window_id="${target.id}"。`
+      : origin === '桌面截图' ? '' : '输入已发送，以下为操作后的最新画面。';
+    const area = crop ? `【局部截图】region=${JSON.stringify(crop)}，${target ? '相对于该屏幕左上角，' : ''}仅供复用截图范围。
+【鼠标定位】computer_mouse 的 x、y 以本图左上角为原点。裁切偏移由系统处理，禁止换算为全屏坐标。` : '【截图选区】整屏。';
     this.observation = {
-      text: `${origin}本图 ${width} × ${height} 像素。左上角 (0, 0)，中心 (${Math.floor(width / 2)}, ${Math.floor(height / 2)})，右下角 (${width - 1}, ${height - 1})。`,
+      text: `【${label}】display_id="${display.id}"。${status}
+${area}
+【判读依据】当前画面已在上下文中，直接判读。${focus ? '目标可见时依据本图定位，禁止重复截图。' : ''}
+【处理边界】即使已知文件路径，也不得用磁盘文件代替屏幕实况，禁止转存或调用工具复查本图。
+【图内坐标】${width} × ${height} 像素。左上角 (0, 0)，中心 (${Math.floor(width / 2)}, ${Math.floor(height / 2)})，右下角 (${width - 1}, ${height - 1})。`,
       url: buildDataUrl(jpeg, 'image/jpeg'),
       size: { width, height },
     };
@@ -287,7 +324,10 @@ export class ComputerUse {
     };
   }
 
-  private async windowAction({ action, window_id }: Args) {
+  private async windowAction({ action, window_id, screenshot }: Args, allowScreenshot: boolean) {
+    if (screenshot !== undefined && (typeof screenshot !== 'boolean' || (screenshot && action !== 'activate'))) {
+      throw Error('仅激活窗口时可请求截图，screenshot 须为布尔值。');
+    }
     if (action === 'activate') {
       if (typeof window_id !== 'string' || !window_id) throw Error('请指定要激活的窗口标识。');
       // 切换窗口使键鼠定位失效，已截取的画面仍须随本批结果返回。
@@ -295,7 +335,18 @@ export class ComputerUse {
       this.frame = undefined;
       const active = await this.windows.activate(window_id, this.signal);
       // activate 在返回前已核对系统前台窗口，模型可直接据此判定切换结果。
-      return ok('已激活窗口。', { active_window: { ...active, focused: true } });
+      const data = { active_window: { ...active, focused: true } };
+      if (!screenshot || !allowScreenshot) return ok('已激活窗口。', data);
+      try {
+        const bounds = this.windows.bounds(active.id);
+        if (!bounds) throw Error('无法获取窗口边界。');
+        const display = windowDisplay(bounds);
+        const shot = await this.capture({ display_id: String(display.id) }, { id: active.id, bounds });
+        return ok('已激活窗口并获取截图。', { ...data, screenshot: shot.data });
+      } catch (error) {
+        this.signal.throwIfAborted();
+        return ok(`已激活窗口，未能获取窗口截图。${error instanceof Error ? error.message : ''}`, data);
+      }
     }
     if (action !== 'list' && action !== 'active') throw Error('窗口操作无效。');
     const host = await this.readHost?.();
@@ -341,12 +392,12 @@ export class ComputerUse {
     return { display_id: args.display_id, region: args.region, wait: screenshotDelay(args.delay_ms === undefined ? 120 : args.delay_ms) };
   }
 
-  private async afterInput(args: { display_id: string; region: unknown; wait: number }, frame: Frame, switching: boolean) {
+  private async afterInput(args: { display_id: string; region: unknown; wait: number }, frame: Frame, switching: boolean, source: CaptureSource) {
     try {
       // 切窗快捷键返回时，系统可能仍在原窗口。不能把过渡画面当作新的输入依据。
       if (args.wait) await delay(args.wait, undefined, { signal: this.signal });
       if (this.currentFrame() !== frame) throw Error('原截图已失效。');
-      const shot = await this.capture({ display_id: args.display_id, region: args.region });
+      const shot = await this.capture({ display_id: args.display_id, region: args.region }, source);
       if (switching && this.frame?.focus === frame.focus) {
         this.observation = undefined;
         throw Error('尚未确认切窗结果，请重新截图。');
@@ -361,7 +412,7 @@ export class ComputerUse {
 
   private async run(name: string, args: Args, allowScreenshot: boolean) {
     if (name === 'computer_screenshot') return this.capture(args);
-    if (name === 'computer_window') return this.windowAction(args);
+    if (name === 'computer_window') return this.windowAction(args, allowScreenshot);
     if (name === 'computer_mouse' && args.action === 'position') return this.cursor();
     if (name === 'computer_keyboard' && args.action === 'clipboard_read') {
       if (args.keys !== undefined || args.text !== undefined) throw Error('读取剪贴板时无需提供输入内容。');
@@ -402,7 +453,7 @@ export class ComputerUse {
     const result = await this.input.perform(action, this.signal, inProgress =>
       this.checkFocus(frame, this.windows.activeId(), inProgress));
     if (screenshot && allowScreenshot && !this.input.holding) {
-      return this.afterInput(screenshot, frame, result === 'recheck_focus');
+      return this.afterInput(screenshot, frame, result === 'recheck_focus', name === 'computer_mouse' ? '鼠标回图' : '键盘回图');
     }
     if (result === 'recheck_focus') {
       this.frame = undefined;
