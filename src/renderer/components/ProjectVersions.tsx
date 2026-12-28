@@ -228,6 +228,9 @@ export function ProjectChanges({ projectId, target, onIgnored, selected, select,
             ...(showCache ? [{ value: 'cache', label: '本机缓存' }] : [])]} />}
       {open && native && remote && !showCache && choices.length === 1 && !native.prefix && <small>远端仓库</small>}
       {open && cache && !showCache && choices.length === 1 && <small>本机缓存</small>}
+      {open && (native || list || uninitialized) && <Button size="small" type="text" icon={<ReloadOutlined />}
+        title="刷新 Git 状态" aria-label="刷新 Git 状态" loading={loading} disabled={loading || busy || initializing}
+        onClick={() => reload.current(true)} />}
       {open && native && <Button size="small" type="text" title={expandLabel} aria-label={expandLabel}
         icon={expanded ? <CompressOutlined /> : <ExpandOutlined />} onClick={() => setExpanded(value => !value)} />}
       {open && list && rows.length > 0 && <Button type="link" size="small" disabled={!rows.some(file => !file.staged)}
