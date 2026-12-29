@@ -34,7 +34,7 @@ exports.afterSign = async ({ appOutDir, outDir, packager, targets, arch }) => {
     const payload = join(resources, 'Delepi.app');
     if (slim) {
       copyMainApp(app, payload);
-      if (signer === '-') run('codesign', '--force', '--sign', '-', payload);
+      if (signer === '-') run('codesign', '--force', '--deep', '--sign', '-', payload);
       else if (!await packager.sign(payload, null, null, arch)) throw Error('Mac 更新包签名失败');
     } else {
       run('ditto', app, payload);

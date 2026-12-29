@@ -56,3 +56,6 @@ orjson>=3.12.0
 # pynput：全局键盘鼠标监听与控制（macOS 传递依赖 pyobjc-framework-ApplicationServices / pyobjc-framework-Quartz 由 pip 自动解析，不写入清单）
 pyautogui>=0.9.54
 pynput>=1.7.7
+# ---- 平台约束（2026-12-29 固化：cryptography 49+ / bcrypt 5.1+ 在 PyPI 已无 macOS x86_64 wheel）----
+cryptography<49
+bcrypt<5.1
