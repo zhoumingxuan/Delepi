@@ -150,7 +150,7 @@ function buildInspectMediaDescription(remote: boolean): string {
 function buildSkillMaintenanceRulesDescription(): string {
     return `
     【人员扩展技能】维护规则读取工具
-     - **触发条件**：判定需要将经验固化为【人员扩展技能】，则触发此工具进行读取，从而对【人员扩展技能】进行【新增/修改/删除】。
+     - **触发条件**：维护【人员扩展技能库】前调用。已有技能仅重复现有操作且不能简化执行时，需核实其【复用价值】。使用频率低不作为维护依据。
     `;
 }
 
