@@ -1,7 +1,7 @@
-import { useContext, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { App, Button, Drawer, Dropdown, Input, Listy, Segmented, Spin } from 'antd';
 import { SyncOutlined, ArrowUpOutlined, BranchesOutlined, CheckOutlined, CloudDownloadOutlined, DiffOutlined,
-  FileOutlined, MergeOutlined, MinusOutlined, MoreOutlined, PlusOutlined, SearchOutlined, UndoOutlined } from '@ant-design/icons';
+  FileOutlined, MergeOutlined, MinusOutlined, MoreOutlined, PlusOutlined, RightOutlined, SearchOutlined, UndoOutlined } from '@ant-design/icons';
 import { canDiscard, type GitAction, type GitExpected, type GitItem, type GitState, type VersionSource } from '@shared/project-files';
 import { GitConflictEditor } from './GitConflictEditor';
 import { GitBranchDialog, type BranchMode } from './GitBranchDialog';
@@ -20,6 +20,24 @@ const verbs = { stage: '暂存', unstage: '取消暂存', restore: '放弃更改
 const same = (a: GitItem | undefined, b: GitItem) => a?.relative === b.relative && a.staged === b.staged;
 const gitGroup = (file: GitItem) => file.status === 'C' ? 'conflict' : file.staged ? 'staged' : 'working';
 const actionClasses = { content: 'git-action-label' };
+
+// 每组独立滚动。只虚拟化文件行，分组操作始终作用于完整的筛选结果。
+function GitRows({ rows, render }: { rows: GitItem[]; render: (file: GitItem) => ReactNode }) {
+  const viewport = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState(1);
+  useLayoutEffect(() => {
+    const node = viewport.current!;
+    const measure = () => setHeight(Math.max(1, node.clientHeight));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  return <div ref={viewport} className="git-rows" style={{ height: rows.length * 28 }}>
+    <Listy items={rows} rowKey="relative" height={height} virtual
+      classNames={{ item: 'git-entry' }} itemRender={render} />
+  </div>;
+}
 
 function GitDiffFile({ target, folder, state, file, queue }: Repo & {
   file: GitItem; queue: RefObject<Promise<void>>;
@@ -88,7 +106,8 @@ export function GitPanel({ target, folder, state, busy, setBusy, loading, histor
   const [pending, setPending] = useState<GitAction>();
   const { files, root, branch, head, index, remotes, remote, upstream, ahead, behind, mergeHead, destination } = state;
   const expected = { root, branch, head, index, remote, destination, mergeHead };
-  const staged = files.filter(file => file.staged);
+  const staged = useMemo(() => files.filter(file => file.staged), [files]);
+  const [collapsed, setCollapsed] = useState<Partial<Record<ReturnType<typeof gitGroup>, boolean>>>({});
   const blocked = busy || loading;
   const sync = !!branch && !!head && !state.conflicts && !state.prefix && !mergeHead;
   const diverged = ahead > 0 && behind > 0;
@@ -174,25 +193,33 @@ export function GitPanel({ target, folder, state, busy, setBusy, loading, histor
     for (const file of files) {
       if (!query || file.relative.toLowerCase().includes(query)) groups[gitGroup(file)].push(file);
     }
-    return [...groups.conflict, ...groups.staged, ...groups.working];
+    return [groups.conflict, groups.staged, groups.working].filter(rows => rows.length);
   }, [files, filter]);
 
   const restore = (paths: string[], title: string) => <Button type="text" size="small" aria-label={title}
     className="git-restore" title={title} icon={<UndoOutlined />} disabled={blocked} onClick={() => run('restore', paths)} />;
 
-  function groupTitle(kind: ReturnType<typeof gitGroup>, rows: GitItem[]) {
+  function renderGroup(rows: GitItem[]) {
+    const kind = gitGroup(rows[0]);
     const isStaged = kind === 'staged';
     const conflicts = kind === 'conflict';
     const action = isStaged ? 'unstage' : 'stage';
     const icon = isStaged ? <MinusOutlined /> : <PlusOutlined />;
     const all = verbs[action] + (filter ? '筛选结果' : '全部');
     const restorable = rows.filter(canDiscard);
-    return <div className="git-line git-heading">
-      <strong>{conflicts ? '合并冲突' : isStaged ? '已暂存' : '未暂存'}</strong><span>{rows.length}</span>
-      {restorable.length > 1 && restore(restorable.map(f => f.relative), filter ? '放弃筛选结果中的更改' : '放弃全部未暂存更改')}
-      {!conflicts && <Button type="text" size="small" aria-label={all} title={all} icon={icon} disabled={blocked}
-        onClick={() => run(action, rows.map(row => row.relative))} />}
-    </div>;
+    const title = conflicts ? '合并冲突' : isStaged ? '已暂存' : '未暂存';
+    const open = !collapsed[kind];
+    return <section key={kind} className="git-section" aria-label={title} data-group={kind} data-open={open}>
+      <div className="git-line git-heading">
+        <button className="git-toggle" aria-expanded={open} onClick={() => setCollapsed(prev => ({ ...prev, [kind]: open }))}>
+          <RightOutlined rotate={open ? 90 : 0} />{title}<span>{rows.length}</span>
+        </button>
+        {open && restorable.length > 1 && restore(restorable.map(f => f.relative), filter ? '放弃筛选结果中的更改' : '放弃全部未暂存更改')}
+        {open && !conflicts && <Button type="text" size="small" aria-label={all} title={all} icon={icon} disabled={blocked}
+          onClick={() => run(action, rows.map(row => row.relative))} />}
+      </div>
+      {open && <GitRows rows={rows} render={fileRow} />}
+    </section>;
   }
 
   function fileRow(file: GitItem) {
@@ -273,18 +300,24 @@ export function GitPanel({ target, folder, state, busy, setBusy, loading, histor
     </div>
     {!state.conflicts && <div className="git-line git-commit">
       <Input size="small" value={summary} aria-label="提交说明" maxLength={500} disabled={busy}
-        placeholder={mergeHead ? '默认合并说明' : '提交说明'} onChange={e => setSummary(e.target.value)} />
+        placeholder={mergeHead ? '默认合并说明' : '提交说明'} onChange={e => setSummary(e.target.value)}
+        onPressEnter={e => {
+          if (!(e.ctrlKey || e.metaKey) || e.nativeEvent.isComposing || e.repeat) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (!blocked && !reason) void run('commit');
+        }} />
       <Button size="small" type="primary" icon={<CheckOutlined />} loading={pending === 'commit'}
-        title={reason || '提交全部已暂存的更改'} disabled={blocked || !!reason} onClick={() => run('commit')}>
+        title={reason || '提交全部已暂存的更改 (' + (/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl+') + 'Enter)'}
+        disabled={blocked || !!reason} onClick={() => run('commit')}>
         {mergeHead ? '提交合并' : '提交' + (staged.length ? ' ' + staged.length : '')}</Button>
     </div>}
     {(files.length > 8 || filter) && <Input size="small" prefix={<SearchOutlined />} allowClear
-      placeholder="筛选文件" value={filter} onChange={e => setFilter(e.target.value)} />}
+      placeholder="筛选文件" aria-label="筛选文件" value={filter}
+      onChange={e => { setFilter(e.target.value); setCollapsed({}); }} />}
     <div className="changes-scroll git-files" role="region" aria-label="更改文件列表">
       {(state.outside || !branch || (mergeHead && state.prefix)) && <div className="remote-state">{reason}</div>}
-      {visible.length ? <Listy items={visible} rowKey={file => gitGroup(file) + ':' + file.relative}
-        classNames={{ item: 'git-entry', groupHeader: 'git-group' }} virtual={false} sticky
-        group={{ key: gitGroup, title: groupTitle }} itemRender={fileRow} /> :
+      {visible.length ? visible.map(renderGroup) :
         <div className="history-empty">{filter ? '无匹配文件' : mergeHead ? '冲突已解决，请提交合并' : '没有未提交的更改'}</div>}
     </div>
     {conflict && <GitConflictEditor {...conflict} target={target} folder={folder} busy={busy} setBusy={setBusy}

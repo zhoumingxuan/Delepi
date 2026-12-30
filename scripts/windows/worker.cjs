@@ -178,28 +178,15 @@ function connect() {
   });
 }
 function stopInstalledProcesses(root) {
-  // 更新器也由 Delepi.exe 运行，且可能是主程序的后代。只匹配本次安装的应用和内置程序。
   const powershell=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
-  const result=spawnSync(powershell,['-NoProfile','-NonInteractive','-Command',String.raw`
-    $ErrorActionPreference = 'Stop'
-    $root = [Environment]::CurrentDirectory
-    $app = [IO.Path]::Combine($root, 'Delepi.exe')
-    $resources = [IO.Path]::Combine($root, 'resources\')
-    for ($i = 0; $i -le 5; $i++) {
-      $running = Get-CimInstance Win32_Process -Property ProcessId,ExecutablePath | Where-Object {
-        $exe = $_.ExecutablePath
-        $_.ProcessId -ne ${process.ppid} -and ($exe -eq $app -or ($exe -and $exe.StartsWith($resources, [StringComparison]::OrdinalIgnoreCase)))
-      }
-      if (!$running) { exit 0 }
-      if ($i -eq 5) { exit 1 }
-      foreach ($item in $running) {
-        $proc = Get-Process -Id $item.ProcessId -ErrorAction SilentlyContinue
-        if ($proc.Path -eq $item.ExecutablePath) { $proc | Stop-Process -Force -ErrorAction SilentlyContinue }
-      }
-      Start-Sleep -Milliseconds 250
-    }
-  `],{cwd:root,windowsHide:true,timeout:15000});
-  check(result.status===0,'无法结束 Delepi 相关进程，请退出 Delepi 后重试。');
+  const result=spawnSync(powershell,[
+    '-NoProfile','-NonInteractive','-ExecutionPolicy','RemoteSigned',
+    '-File',path.join(__dirname,'stop-installed.ps1'),
+    '-InstallDir',root,'-InstallerPid',String(process.ppid),'-WorkerPid',String(process.pid),
+  ],{cwd:root,windowsHide:true,timeout:20000});
+  check(result.status===0,result.status===10
+    ? '安装目录中仍有进程运行，请关闭后重试。'
+    : '无法检查安装目录中的进程，请检查系统权限后重试。');
 }
 async function run(root,dir,version) {
   const plan=read(path.join(__dirname,'plan.json'));

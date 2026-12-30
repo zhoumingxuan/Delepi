@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createPrivateKey, randomUUID } from 'node:crypto';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { app, desktop } from '../task-server/desktop';
@@ -21,9 +21,18 @@ function validate(input: unknown): SshCredentials {
   }
   if (data?.type === 'privateKey' && typeof data.privateKey === 'string' && data.privateKey.length <= 65536) {
     const passphrase = typeof data.passphrase === 'string' && data.passphrase || undefined;
-    const key = utils.parseKey(data.privateKey, passphrase);
+    let privateKey = data.privateKey.trim();
+    // ssh2 解析传统 PEM 和 OpenSSH。将无口令 PKCS#8 转成同一密钥的传统 PEM。
+    if (privateKey.startsWith('-----BEGIN PRIVATE KEY-----')) {
+      try {
+        const key = createPrivateKey(privateKey);
+        if (key.asymmetricKeyType === 'rsa') privateKey = key.export({ type: 'pkcs1', format: 'pem' }).toString();
+        else if (key.asymmetricKeyType === 'ec') privateKey = key.export({ type: 'sec1', format: 'pem' }).toString();
+      } catch { throw new SshError('key'); }
+    }
+    const key = utils.parseKey(privateKey, passphrase);
     if (key instanceof Error || Array.isArray(key) || !key.isPrivateKey()) throw new SshError('key');
-    return { type: 'privateKey', privateKey: data.privateKey, passphrase };
+    return { type: 'privateKey', privateKey, passphrase };
   }
   throw new SshError('credentials');
 }

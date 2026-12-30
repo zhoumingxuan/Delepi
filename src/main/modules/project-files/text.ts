@@ -1,3 +1,4 @@
+import iconv from 'iconv-lite';
 import { diffFileLimit, type ProjectFiles, type TextDraft, type TextEncoding } from '../../../shared/project-files';
 import { listProjectDirectory, withProjectPath } from '../ssh/directory';
 import { readSnapshot, replaceSnapshot } from '../ssh/project-file';
@@ -28,7 +29,7 @@ export function decode(bytes: Buffer, encoding = encodingOf(bytes), first = true
   } catch (error) {
     if (error instanceof ProjectFileError) throw error;
     if (encoding !== 'utf-8') throw new ProjectFileError(invalidText);
-    // 旧版中文日志可能为 GBK。只读展示，避免保存时隐式转换原文件编码。
+    // GBK 是 GB18030 的子集。保存时再核对原始字节能否无损往返。
     encoding = 'gb18030';
     try { text = decodeBytes(bytes, encoding, first); }
     catch { throw new ProjectFileError(invalidText); }
@@ -96,17 +97,41 @@ export const readText: ProjectFiles['readText'] = async (file, page = 0, previou
       return { text: part.text, size, encoding: part.encoding, version: '', readOnly: '分段只读',
         page: { index, count: Math.ceil(size / partSize) } };
     }
-    const { text, mixed, encoding, lineBreak, bom } = decode(bytes);
-    const readOnly = encoding === 'gb18030' ? 'GB18030 · 只读' : mixed ? '换行格式不一致，仅供查看' : result.readOnly;
-    return { text, size, encoding, format: { encoding, lineBreak, bom }, version: digest(bytes), readOnly };
+    const { text, encoding, lineBreak, bom, mixed } = decode(bytes);
+    const lineEndings = mixed ? decodeBytes(bytes, encoding).replace(/\r\n|[^\r\n]+/g, part => part === '\r\n' ? 'B' : '') : undefined;
+    return { text, lineEndings, size, encoding, format: { encoding, lineBreak, bom }, version: digest(bytes), readOnly: result.readOnly };
   });
 };
 
-function encode(file: Snapshot, { text, version }: TextDraft) {
+function restoreBreaks(text: string, endings?: string) {
+  const invalid = '换行信息不完整，未覆盖原文件';
+  if (typeof endings !== 'string' || /[^B\r\n]/.test(endings)) throw new ProjectFileError(invalid);
+  let i = 0;
+  const content = text.replace(/\n/g, (_, offset: number) => {
+    const ending = endings[i++];
+    if (!ending) throw new ProjectFileError(invalid);
+    // 删除两行之间的正文后，独立的 CR 和 LF 不能合成一个换行。
+    if (ending === '\n' && endings[i - 2] === '\r' && text[offset - 1] === '\n') return '\r\n';
+    return ending === 'B' ? '\r\n' : ending;
+  });
+  if (i !== endings.length) throw new ProjectFileError(invalid);
+  return content;
+}
+
+function encode(file: Snapshot, { text, version, lineEndings }: TextDraft) {
   requireVersion(file, version);
   const { lineBreak, bom, mixed, encoding } = decode(file.bytes);
-  if (mixed || encoding === 'gb18030') throw new ProjectFileError('当前文件仅供查看');
-  const bytes = Buffer.from(bom + text.replaceAll('\n', lineBreak), encoding === 'utf-8' ? 'utf8' : 'utf16le');
+  const content = mixed ? restoreBreaks(text, lineEndings) : text.replaceAll('\n', lineBreak);
+  let bytes: Buffer;
+  if (encoding === 'gb18030') {
+    if (!iconv.encode(decodeBytes(file.bytes, encoding), encoding).equals(file.bytes)) {
+      throw new ProjectFileError('原文件无法按 GB18030 无损写回，未覆盖原文件');
+    }
+    bytes = iconv.encode(content, encoding);
+    if (decodeBytes(bytes, encoding) !== content) throw new ProjectFileError('新内容无法用 GB18030 表示，未覆盖原文件');
+  } else {
+    bytes = Buffer.from(bom + content, encoding === 'utf-8' ? 'utf8' : 'utf16le');
+  }
   if (encoding === 'utf-16be') bytes.swap16();
   if (bytes.length > editableTextLimit) throw new ProjectFileError('修改后超过 16 MB，无法保存');
   return { bytes, format: { encoding, lineBreak, bom } };

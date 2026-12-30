@@ -45,7 +45,7 @@ const FileRow = memo(function FileRow({ projectId, projectName, name, type, igno
     project: typeof target === 'string' ? { kind: 'local', projectId, projectDirectory: target }
       : { kind: 'ssh', projectId, ssh: target },
     remote: typeof target === 'string' ? undefined : { kind: 'ssh', target, relative },
-    edit: (kind === 'other' || kind === 'code') && !/\.(patch|diff)$/i.test(name),
+    edit: kind === 'other' || kind === 'code',
   });
   return <ProjectTreeRow className="remote-row remote-file" relative={relative} directory={false} link={kind === 'link'}
     onQuote={onInsert && (() => onInsert(path))}

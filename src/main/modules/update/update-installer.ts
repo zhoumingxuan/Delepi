@@ -1,7 +1,7 @@
 /**
  * 客户端自动更新：按平台调起安装器 / 给出人工替换指引
  *
- * win10：全量安装延迟退出，应用补丁等准备完成后再退出。
+ * win10：由安装器在确认安装位置后关闭旧程序，应用补丁等准备完成后再退出。
  * mac：挂载 DMG，启动对应的安装器或更新器。
  * linux：chmod 0o755 后提示用户退出应用并手动替换（运行中的 AppImage 无法自我覆盖，ETXTBSY）。
  */
@@ -15,8 +15,6 @@ import path from 'node:path';
 import { UPDATE_ERROR_CODES } from '@shared/update-error-codes';
 import type { UpdateInstallResult, UpdatePlatform } from '@shared/types/update';
 import { writeUpdateLog } from './update-log';
-
-const WINDOWS_QUIT_DELAY_MS = 800;
 
 export async function launchUpdateInstaller(
   platform: UpdatePlatform,
@@ -75,7 +73,10 @@ export async function launchUpdateInstaller(
         });
         const child = spawn(filePath, [], {
           stdio: 'ignore', detached: true,
-          env: { ...process.env, DELEPI_UPDATE_PIPE: pipe, DELEPI_UPDATE_NONCE: nonce },
+          env: {
+            ...process.env, DELEPI_UPDATE_PIPE: pipe, DELEPI_UPDATE_NONCE: nonce,
+            DELEPI_UPDATE_DIR: app.isPackaged ? path.dirname(process.execPath) : '',
+          },
         });
         const stop = () => { if (server.listening) server.close(); };
         child.once('exit', stop);
@@ -96,9 +97,6 @@ export async function launchUpdateInstaller(
           message: '安装程序未能启动，请重试。',
         };
       }
-      setTimeout(() => {
-        app.quit();
-      }, WINDOWS_QUIT_DELAY_MS);
       writeUpdateLog('INFO', 'update.install', { version, launched: true, platform });
       return { launched: true };
     }

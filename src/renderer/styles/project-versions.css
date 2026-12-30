@@ -43,7 +43,7 @@
 .project-changes .history-empty { padding: 12px 0; }
 .changes-scroll { min-height: 0; overflow: auto; }
 .project-changes[data-open=true]:has(.git-panel) { max-height: clamp(56%, var(--git-height, 16em), 100% - 7em); }
-.project-changes:has(.git-files .ant-listy-group-section + .ant-listy-group-section) { --git-height: 24em; }
+.project-changes:has(.git-section + .git-section) { --git-height: 24em; }
 .project-changes[data-expanded=true]:has(.git-panel) { flex: 1; max-height: none; }
 .remote-panel:has(.project-changes[data-expanded=true] .git-panel) .directory-tree { display: none; }
 .changes-toolbar:has(.git-repository) { gap: 1px; }
@@ -53,17 +53,32 @@
 .git-panel { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 .git-panel > :not(.git-files) { flex: none; }
 /* 只让各组文件列表滚动。短列表按内容收缩，剩余高度留给长列表。 */
-.git-files, .git-files > .ant-listy { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: clip; }
-.git-files .ant-listy-group-section {
-  flex: 1 1 0%; min-height: 0; max-height: max-content; overflow: auto; overscroll-behavior: contain;
-}
+.git-files { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: auto; }
+.git-section { display: flex; flex-direction: column; flex: none; }
+.git-section[data-open=true] { flex: 1 1 0%; min-height: 56px; max-height: max-content; }
+.git-rows { min-height: 0; overflow: clip; }
+.git-rows .git-entry .git-file { height: 28px; margin-inline-end: 8px; }
+.git-section .git-heading { padding-inline-end: 8px; }
 .git-line { display: flex; align-items: center; min-width: 0; gap: 4px; }
 .git-line > .ant-btn { flex: none; gap: 3px; }
 .git-line > .ant-btn:disabled { color: #91a0b7; }
 .git-branch, .git-heading { color: #516681; font-size: 12px; padding: 2px 0 2px 6px; }
 .git-line .git-current-branch { min-width: 0; flex: 1; justify-content: flex-start; font: inherit; padding-inline: .2em; }
 .git-current-branch > span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-.git-heading > span { flex: 1; font-weight: 400; }
+.git-heading { flex: none; padding: 1px 0; height: 28px; gap: 1px; }
+.git-toggle {
+  display: flex; align-items: center; gap: 6px; flex: 1; border: 0; padding: 0 6px;
+  border-radius: 5px; height: 24px; color: #425875; background: transparent;
+  font: inherit; font-weight: 600; cursor: pointer;
+}
+.git-toggle:hover { background: var(--row-hover); }
+.git-toggle > .anticon { font-size: 10px; color: #6a7e99; }
+.git-toggle > span:last-child {
+  min-width: 18px; padding-inline: 5px; border-radius: 9px; background: #e6edf6;
+  color: #465d7c; font: 600 11px/17px "Segoe UI", sans-serif; font-variant-numeric: tabular-nums;
+}
+.git-section[data-group=staged] .git-toggle > span:last-child { color: #12624d; background: #d9f1e8; }
+.git-section[data-group=conflict] .git-toggle > span:last-child { color: #9d332b; background: #fce4df; }
 .git-branch-title { overflow-wrap: anywhere; }
 .ant-radio-group.git-branch-list { display: flex; flex-direction: column; max-height: 34dvh; overflow: auto; }
 .git-branch-list .ant-radio-wrapper { margin: 0; padding: .5em; border-radius: .4em; }
@@ -81,7 +96,6 @@
 }
 .git-commit input { min-width: 0; font-size: 13px; }
 .git-panel .git-files .git-entry { padding: 0; border: 0; }
-.git-panel .git-files .git-group { padding: 0; background: var(--sidebar-bg); }
 @container stage (height < 40rem) {
   /* 小窗口把远端操作并入分支行，目录和更改各自保留可滚动的空间。 */
   .remote-panel:has(.project-changes[data-open=true] .git-panel) {
@@ -89,7 +103,7 @@
     .remote-root { margin-block: 0; }
     .remote-list { flex: none; overflow: visible; padding-block: 0; }
     .project-changes:not([data-expanded=true]) { max-height: clamp(56%, var(--git-height, 16em), 100% - 5.25em); }
-    .project-changes:not([data-expanded=true]):has(.git-files .ant-listy-group-section:nth-child(3)) {
+    .project-changes:not([data-expanded=true]):has(.git-section:nth-child(3)) {
       max-height: clamp(56%, var(--git-height), 100% - 3.75em);
     }
     .git-operations:not(:has(.git-merge-state)) { display: flex; align-items: center; }
@@ -97,13 +111,12 @@
     .git-actions { display: flex; gap: 0; }
     .git-actions .ant-btn, .git-operations > .ant-btn { width: auto; padding-inline: .4em; }
     .git-action-label { display: none; }
-    .git-files .git-group { position: static; }
   }
 }
-.git-heading strong { font-weight: 500; }
 .git-file { gap: 0; border-radius: 6px; }
 .workspace .git-file .change-file { min-width: 0; flex: 1; padding-inline: 6px 3px; text-align: left; }
-.git-line:not(:hover):not(:focus-within) .git-restore { width: 0; padding: 0; opacity: 0; overflow: hidden; }
+.git-line:not(:hover):not(:focus-within) .git-restore { opacity: 0; pointer-events: none; }
+.git-line .git-restore:hover { color: #b63838; background: #fce4df; }
 .git-restore-paths { max-height: 30vh; margin-bottom: 10px; overflow: auto; overflow-wrap: anywhere; color: #526681; }
 .git-restore-paths > div { display: flex; gap: 10px; padding-block: 2px; }
 .git-restore-paths span { flex: none; font-weight: 500; }

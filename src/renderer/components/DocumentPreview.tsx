@@ -1,6 +1,8 @@
 import { memo } from 'react';
 import type { Text } from '@codemirror/state';
 import { marked } from 'marked';
+import { DiffView } from './DiffView';
+import { diffSizeError, exceedsDiffLimit } from '@shared/project-files';
 import type { PreviewFormat } from '../lib/workspace-files';
 
 const markdownStyles = `
@@ -49,6 +51,11 @@ function previewDocument(source: string, format: PreviewFormat) {
 
 export const DocumentPreview = memo(function DocumentPreview({ format, doc }: { format: PreviewFormat; doc: Text }) {
   try {
+    if (format === 'diff') {
+      const patch = doc.toString();
+      return exceedsDiffLimit(patch) ? <div role="alert" className="editor-error">{diffSizeError}</div>
+        : <DiffView patch={patch} full />;
+    }
     return <iframe title="文件预览" sandbox="allow-scripts"
       referrerPolicy="no-referrer" srcDoc={previewDocument(doc.toString(), format)} />;
   } catch {

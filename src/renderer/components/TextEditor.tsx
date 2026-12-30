@@ -76,6 +76,7 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
   const [canRedo, setCanRedo] = useState(false);
   const mount = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
+  const lineEndings = useRef<string | undefined>(undefined);
   const saved = useRef<{ doc: Text; version: string } | null>(null);
   const saving = useRef(false);
   const [position, setPosition] = useState<{ index: number; encoding?: TextEncoding }>({ index: 0 });
@@ -125,6 +126,7 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
       const light = !!result.page || result.text.length > 1024 * 1024 || hasLongLine(result.text);
       const mode = light ? plain : await editorLanguage(file.name).catch(() => plain);
       if (!active || !mount.current) return;
+      const fallback = result.format?.lineBreak === '\r\n' ? 'B' : result.format?.lineBreak ?? '\n';
       const view = new EditorView({
         parent: mount.current, root: mount.current.ownerDocument, doc: result.text,
         extensions: [
@@ -136,6 +138,19 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
           EditorView.contentAttributes.of({ 'aria-label': '文件内容', spellcheck: 'false' }),
           EditorView.updateListener.of(update => {
             if (update.docChanged) {
+              // 只跟踪混合换行文件。插入和删除行时，未改动行的换行符随正文移动。
+              const endings = lineEndings.current;
+              if (endings !== undefined) {
+                let next = '', cursor = 0;
+                update.changes.iterChanges((from, to, _a, _b, inserted) => {
+                  const start = update.startState.doc.lineAt(from).number - 1;
+                  const end = update.startState.doc.lineAt(to).number - 1;
+                  const count = inserted.lines - 1;
+                  next += endings.slice(cursor, start) + endings.slice(start, Math.min(end, start + count)).padEnd(count, fallback);
+                  cursor = end;
+                });
+                lineEndings.current = next + endings.slice(cursor);
+              }
               setCanUndo(undoDepth(update.state) > 0);
               setCanRedo(redoDepth(update.state) > 0);
               setDirty(!saved.current?.doc.eq(update.state.doc));
@@ -145,6 +160,7 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
       });
       editor.current?.destroy();
       editor.current = view;
+      lineEndings.current = result.lineEndings;
       saved.current = { doc: view.state.doc, version: result.version };
       setCanUndo(false);
       setCanRedo(false);
@@ -171,7 +187,7 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
     setError('');
     try {
       const result = await window.electronAPI.projectFiles.saveText(file.remote ?? { kind: 'local', path: file.target },
-        { text: doc.toString(), version: version ?? saved.current.version });
+        { text: doc.toString(), version: version ?? saved.current.version, lineEndings: lineEndings.current });
       if ('error' in result) return setError(result.error);
       saved.current = { doc, version: result.version };
       setInfo({ size: result.size, encoding: result.format.encoding, format: result.format });
@@ -237,6 +253,7 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
       <span className="editor-language" role="status"
         title={!showPreview && !readOnly && label !== plain.label ? '语法提示 (Alt+/ 或 Ctrl+空格)' : undefined}>
         {page ? info?.encoding?.toUpperCase() : readOnly || (preview ? '预览' : label)}
+        {!page && !readOnly && info?.encoding && info.encoding !== 'utf-8' && ' · ' + info.encoding.toUpperCase()}
       </span>
       {!readOnly && <Button className="editor-save" type="text" icon={<SaveOutlined />} loading={pending}
         disabled={!ready || !dirty || !!external} aria-label={saveLabel}

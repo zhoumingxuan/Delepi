@@ -89,7 +89,7 @@ async function publishLocal(channel, unpacked, setupFile, packageType, lock, inv
   try {
     const plan = { schemaVersion: 3, ...receipt, packageType, dependencies: DEPENDENCIES, files: payload };
     const inputs = hash(JSON.stringify([lock.setup, lock.files, packageType,
-      fingerprint(root, ['scripts/windows/update.nsi','scripts/windows/worker.cjs','scripts/package-windows.cjs',
+      fingerprint(root, ['scripts/windows/update.nsi','scripts/windows/worker.cjs','scripts/windows/stop-installed.ps1','scripts/package-windows.cjs',
         'resources/icon.ico','cert/DelepiDev.pfx','node_modules/esbuild/package.json'])]));
     const managed = join(output, 'managed-files.json');
     if (validUpdate(output, lock.update, inputs) && fs.existsSync(managed) && digest(managed) === lock.update.managed) {
@@ -111,6 +111,7 @@ async function publishLocal(channel, unpacked, setupFile, packageType, lock, inv
       fs.linkSync(join(unpacked,relative),dest);
     }
     write(join(payloadDir,'plan.json'),plan);
+    fs.copyFileSync(join(__dirname,'windows/stop-installed.ps1'),join(payloadDir,'stop-installed.ps1'));
     require('esbuild').buildSync({ entryPoints:[join(__dirname,'windows/worker.cjs')],
       bundle:true,platform:'node',target:'node22',format:'cjs',outfile:join(payloadDir,'worker.cjs') });
     const nsis=await require('app-builder-lib/out/toolsets/windows').getMakeNsisPath();

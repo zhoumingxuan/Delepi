@@ -43,11 +43,12 @@ export function displayPath(target: string) {
   } catch { return target; }
 }
 
-export type PreviewFormat = 'html' | 'markdown';
+export type PreviewFormat = 'html' | 'markdown' | 'diff';
 
 export function previewFormat(name: string): PreviewFormat | undefined {
   if (/\.html?$/i.test(name)) return 'html';
   if (/\.(md|markdown)$/i.test(name)) return 'markdown';
+  if (/\.(patch|diff)$/i.test(name)) return 'diff';
 }
 
 export function fileKind(name: string) {

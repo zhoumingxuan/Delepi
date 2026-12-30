@@ -27,6 +27,7 @@ Function LaunchDelepi
   ; 新进程不能继承更新器的临时管道和 Electron 的 Node 运行模式。
   System::Call 'kernel32::SetEnvironmentVariableW(w "DELEPI_UPDATE_PIPE", p 0) i'
   System::Call 'kernel32::SetEnvironmentVariableW(w "DELEPI_UPDATE_NONCE", p 0) i'
+  System::Call 'kernel32::SetEnvironmentVariableW(w "DELEPI_UPDATE_DIR", p 0) i'
   System::Call 'kernel32::SetEnvironmentVariableW(w "ELECTRON_RUN_AS_NODE", p 0) i.r0'
   StrCmp $0 0 launchFailed
   ClearErrors
@@ -39,11 +40,22 @@ FunctionEnd
 
 Function .onInit
   SetRegView 64
+  ; 从应用内更新时，仅在已注册的安装位置中匹配发起更新的副本。
+  ReadEnvStr $3 DELEPI_UPDATE_DIR
   SetShellVarContext current
   ReadRegStr $INSTDIR HKCU "Software\${APP_GUID}" "InstallLocation"
+  ${If} $3 != ""
+  ${AndIf} $INSTDIR != $3
+    StrCpy $INSTDIR ""
+  ${EndIf}
   ${If} $INSTDIR == ""
     SetShellVarContext all
     ReadRegStr $INSTDIR HKLM "Software\${APP_GUID}" "InstallLocation"
+  ${EndIf}
+  ${If} $3 != ""
+  ${AndIf} $INSTDIR != $3
+    MessageBox MB_ICONSTOP "未找到发起更新的安装位置。请使用完整安装包。"
+    Abort
   ${EndIf}
   ${If} $INSTDIR == ""
   ${OrIfNot} ${FileExists} "$INSTDIR\Delepi.exe"

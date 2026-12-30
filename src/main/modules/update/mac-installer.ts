@@ -22,9 +22,11 @@ export async function launchMacInstaller(file: string) {
           !await shell.openPath(mount)) return;
       throw Error('未找到 Mac 安装器');
     }
+    // 多份安装共存时，让更新器定位发起更新的应用包。
+    const target = path.resolve(process.resourcesPath, '../..');
     const child = spawn('/bin/sh', ['-c',
-      '/usr/bin/open -n -W "$1"; /usr/bin/hdiutil detach "$2" && /bin/rmdir "$2"',
-      'delepi-install', installer, mount], { detached: true, cwd: '/', stdio: 'ignore' });
+      '/usr/bin/open -n -W "$1" --args "--delepi-target=$3"; /usr/bin/hdiutil detach "$2" && /bin/rmdir "$2"',
+      'delepi-install', installer, mount, target], { detached: true, cwd: '/', stdio: 'ignore' });
     await new Promise<void>((resolve, reject) => {
       child.once('error', reject);
       child.once('spawn', resolve);

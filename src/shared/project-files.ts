@@ -14,7 +14,8 @@ export type RemotePath = { kind: 'ssh'; target: ProjectSsh; relative: string };
 export type ProjectPath = RemotePath | { kind: 'local'; path: string };
 export type ReadPath = ProjectPath | { kind: 'upload'; conversationId: string; storageKey: string };
 export type TextEncoding = 'utf-8' | 'utf-16le' | 'utf-16be' | 'gb18030';
-export type TextDraft = { text: string; version: string };
+// 混合换行文件按换行顺序记录，B 表示 CRLF，其余保留 CR 或 LF。
+export type TextDraft = { text: string; version: string; lineEndings?: string };
 export type WordDraft = { version: string; data: ArrayBuffer };
 export type TextFormat = { encoding: TextEncoding; bom: string; lineBreak: string };
 

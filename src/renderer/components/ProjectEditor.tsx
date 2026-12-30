@@ -39,7 +39,7 @@ export function ProjectEditor({ initial, focusDirectory, onSave, onCancel }: Pro
   const localValid = isAbsoluteDirectory(path.trim());
   const saved = remote.authId && remote.authType === method;
   const draft: SshCredentials | undefined = !secret ? undefined :
-    method === 'password' ? { type: method, password: secret } : { type: method, privateKey: secret, passphrase };
+    method === 'password' ? { type: method, password: secret } : { type: method, privateKey: secret, passphrase: passphrase || undefined };
   const ready = !!ssh && !!(saved || draft);
   const valid = !!name.trim() && (!localEditable || localValid) && (isLocal || ready && !pendingHost && !testing &&
     status !== 'key' && status !== 'auth' && status !== 'changed');
@@ -59,7 +59,8 @@ export function ProjectEditor({ initial, focusDirectory, onSave, onCancel }: Pro
     if ('host' in fields || 'port' in fields || 'username' in fields) {
       fields.authId = fields.authType = undefined;
       if (!('username' in fields)) fields.fingerprint = undefined;
-      clearSecret();
+      // 新建项目可先选私钥再补全地址。已保存的凭据和登录密码不跨主机复用。
+      if (initial.id || method === 'password') clearSecret();
     }
     setRemote(old => ({ ...old, ...fields }));
   }
@@ -169,7 +170,7 @@ export function ProjectEditor({ initial, focusDirectory, onSave, onCancel }: Pro
             </Form.Item>
             <Form.Item label="私钥口令" htmlFor="ssh-passphrase">
               <Input.Password id="ssh-passphrase" aria-label="私钥口令" disabled={!secret} autoComplete="new-password"
-                placeholder="选填" value={passphrase} onChange={e => { change({}); setPassphrase(e.target.value); }} />
+                placeholder="未加密私钥留空" value={passphrase} onChange={e => { change({}); setPassphrase(e.target.value); }} />
             </Form.Item>
           </div>}
         <Form.Item label="远端目录" htmlFor="ssh-directory" validateStatus={target && !ssh ? 'error' : undefined}

@@ -122,7 +122,6 @@ export function FileViewer({ children, initialPath }: { children: ReactNode; ini
   }, [active]);
   const open = useCallback((file: OpenFile) => {
     if (file.size && file.size > openFileLimit) return void message.warning(openSizeError);
-    if (!file.edit && !file.remote && !file.uploaded && fileKind(file.name) === 'other') return void openLocal(file.target);
     if (!file.uploaded && (file.edit || (file.versionSource && ['word', 'sheet', 'pdf', 'image', 'video'].includes(fileKind(file.name))))) {
       file.leaveOrigin?.();
       setActive(null);
@@ -224,7 +223,7 @@ function PreviewWindow({ file, conversationId, onQuote, onEdit, onClose, panel }
   }, [wordDirty]);
   const actions = <>
     {onQuote && !copy && ['code','word'].includes(kind) && <QuoteSelection onQuote={quote} word={kind === 'word' ? wordSelection : undefined} />}
-    {kind === 'code' && onEdit && !file.uploaded && <Button size="small" onClick={onEdit}>编辑</Button>}
+    {(kind === 'code' || kind === 'other') && onEdit && !file.uploaded && <Button size="small" onClick={onEdit}>编辑</Button>}
     {!remote && (!panel || kind === 'word') && <Button size="small" onClick={() => openLocal(file.target)}>
       {file.uploaded ? '打开附件' : kind === 'sheet' ? '编辑原文件' : '打开原文件'}</Button>}
     {remote && office && !copy && <Button size="small" loading={busy} onClick={editCopy}>

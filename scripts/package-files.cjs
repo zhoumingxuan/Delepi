@@ -69,7 +69,7 @@ function fullInputs(root, platform, arch, channel) {
   ];
   if (platform === 'mac') files.push('resources/icon-mac.icns', 'scripts/mac');
   if (platform === 'win10') files.push('resources/installer.nsh', 'resources/icon.ico', 'cert/DelepiDev.pfx',
-    'scripts/check-windows-runtime.cjs', 'scripts/sign.cjs');
+    'scripts/check-windows-runtime.cjs', 'scripts/sign.cjs', 'scripts/windows/stop-installed.ps1');
   return [platform, arch, channel, fingerprint(root, files)].join('/');
 }
 
