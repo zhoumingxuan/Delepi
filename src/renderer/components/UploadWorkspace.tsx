@@ -8,6 +8,8 @@ import type { UploadHistoryEntry } from '@shared/project-files';
 import { pending, projectUploads as queue, uploadDirectory, type UploadItem } from '../lib/project-uploads';
 import { DockClose, DockTitle, usePaneSide, WorkspaceStatus } from './DockLayout';
 import { PaneDivider } from './PaneDivider';
+import { useAppearance } from './Appearance';
+import { ViewSection, showPanel } from './WorkspaceViews';
 import { PanelWindow, WindowButton } from './PanelWindow';
 import '../styles/project-uploads.css';
 
@@ -247,6 +249,7 @@ function ClearButton() {
 export function UploadWorkspace({ children }: { children: ReactNode }) {
   const { message } = App.useApp();
   const reveal = useRevealDownload();
+  const dark = useAppearance().theme === 'dark';
   const [open, setOpen] = useState(false);
   const busy = useSyncExternalStore(queue.subscribe, queue.busy);
   const [collapsed, collapse] = useState(false);
@@ -278,14 +281,18 @@ export function UploadWorkspace({ children }: { children: ReactNode }) {
     collapse(false);
     if (visible) {
       message.destroy('project-download');
-      popup?.focus();
+      if (popup) showPanel(popup);
     } else detach(undefined);
   }), [message, popup]);
   const side = collapsed || (sideways && narrow) ? 'bottom' : preferred;
   const toggle = collapsed ? '展开传输队列' : '收起传输队列';
   const close = () => { detach(undefined); setOpen(false); };
   return <div className="upload-layout" ref={layout} data-uploads={side}>
-    {children}
+    <ViewSection label="传输队列" visible={open && !popup && !collapsed}
+      toggle={popup ? undefined : open && !collapsed ? close : queue.show}
+      windows={popup ? [{ popup, label: '传输队列', dock: () => { collapse(false); detach(undefined); } }] : []}>
+      {children}
+    </ViewSection>
     <UploadConfirmation />
     {!open && <BackgroundUploads />}
     {open && <PanelWindow popup={popup} onWindowClose={close}>
@@ -300,7 +307,7 @@ export function UploadWorkspace({ children }: { children: ReactNode }) {
             onClick={() => collapse(!collapsed)} icon={collapsed ? <UpOutlined /> : <MinusOutlined />} />}
           <WindowButton popup={popup} label="传输队列" move={next => { collapse(false); detach(next); }} />
         </DockTitle>
-        {!collapsed && <ConfigProvider componentSize="small" theme={{ algorithm: theme.compactAlgorithm }}>
+        {!collapsed && <ConfigProvider componentSize="small" theme={{ algorithm: dark ? [theme.darkAlgorithm, theme.compactAlgorithm] : theme.compactAlgorithm }}>
           <UploadList />
         </ConfigProvider>}
       </aside>

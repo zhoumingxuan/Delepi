@@ -445,8 +445,8 @@ function UserTextBubble({ text }: { text: string }) {
         maxWidth: '100%',
         padding: '10px 14px',
         borderRadius: 14,
-        background: '#edf3ff',
-        color: '#1c335a',
+        background: 'light-dark(#edf3ff, #253c59)',
+        color: 'light-dark(#1c335a, #e1edff)',
       }}
     >
       <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>

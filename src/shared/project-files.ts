@@ -13,6 +13,7 @@ export type DirectoryProbe = { relative: string; mtime?: number };
 export type RemotePath = { kind: 'ssh'; target: ProjectSsh; relative: string };
 export type ProjectPath = RemotePath | { kind: 'local'; path: string };
 export type ReadPath = ProjectPath | { kind: 'upload'; conversationId: string; storageKey: string };
+export type SearchRead = { file: RemotePath; directory: boolean; page?: number; encoding?: TextEncoding };
 export type TextEncoding = 'utf-8' | 'utf-16le' | 'utf-16be' | 'gb18030';
 // 混合换行文件按换行顺序记录，B 表示 CRLF，其余保留 CR 或 LF。
 export type TextDraft = { text: string; version: string; lineEndings?: string };
@@ -94,8 +95,13 @@ export type GitConflict = {
 };
 export type GitResolution = 'current' | 'incoming' | 'result' | 'working';
 export type GitBranch = { name: string; remote: boolean; oid: string };
+export type GitInitialization = { root: string; keepIgnore: boolean; confirmation: string };
+export type GitCommit = { id: string; time: number; author: string; message: string };
 type GitLocation = { target: VersionSource['target']; folder: string };
 export type GitRequest = GitLocation & (
+  | { action: 'init'; confirmation?: string }
+  | { action: 'timeline'; root: string; head: string; offset: number; cache: boolean }
+  | { action: 'restoreSnapshot'; root: string; head: string; branch: string; cache: boolean; revision: string; openFiles: string[] }
   | { action: 'status'; discover?: boolean }
   | { action: 'diff'; file: GitItem; root: string }
   | { action: 'branches'; root: string }
@@ -109,9 +115,9 @@ export type GitRequest = GitLocation & (
 export type GitResult = GitState | FileError | { patch?: string; notice?: string } | { cache: true }
   | { done: true; worktreeChanged?: boolean; conflicts?: boolean; merged?: boolean; restored?: boolean } | { uninitialized: true }
   | { conflict: GitConflict } | { diverged: true; error: string } | { branches: GitBranch[] }
+  | { initialization: GitInitialization } | { commits: GitCommit[]; more: boolean }
   | { restoreVersion: string; untracked: string[] };
 export type VersionRequest =
-  | { action: 'init'; target: string | ProjectSsh }
   | { action: 'saveBatch'; target: VersionSource['target']; files: ProjectChange[]; last: string; message: string }
   | (VersionSource & { action: 'compare'; ref?: string })
   | (VersionSource & { action: 'save'; version: string; last: string; message: string });
@@ -148,6 +154,7 @@ export interface ProjectFiles {
   changes: (target: VersionSource['target']) => Promise<ChangeList | (FileError & { uninitialized?: true })>;
   versions: (request: VersionRequest) => Promise<VersionView | FileError | null>;
   list: (file: ProjectPath) => Promise<DirectoryListing>;
+  searchRead: (id: string, request?: SearchRead) => Promise<DirectoryListing | TextDocument | undefined>;
   readText: (file: ReadPath, page?: number | 'compare', encoding?: TextEncoding) => Promise<TextDocument | FileError>;
   saveText: (file: ProjectPath, draft: TextDraft) => Promise<{ version: string; size: number; format: TextFormat } | FileError>;
   preview: (file: ReadPath, offset?: number | 'size') => Promise<{ data: ArrayBuffer; size: number; modified: number } | FileError>;

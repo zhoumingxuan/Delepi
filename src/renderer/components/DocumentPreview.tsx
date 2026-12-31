@@ -1,6 +1,7 @@
 import { memo } from 'react';
 import type { Text } from '@codemirror/state';
 import { marked } from 'marked';
+import { PreviewImage } from './PreviewImage';
 import { DiffView } from './DiffView';
 import { diffSizeError, exceedsDiffLimit } from '@shared/project-files';
 import type { PreviewFormat } from '../lib/workspace-files';
@@ -51,6 +52,11 @@ function previewDocument(source: string, format: PreviewFormat) {
 
 export const DocumentPreview = memo(function DocumentPreview({ format, doc }: { format: PreviewFormat; doc: Text }) {
   try {
+    if (format === 'svg') {
+      // 通过图片解码器展示，避免将 SVG 中的脚本或样式插入应用页面。
+      const src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(doc.toString());
+      return <div className="svg-preview"><PreviewImage src={src} alt="SVG" /></div>;
+    }
     if (format === 'diff') {
       const patch = doc.toString();
       return exceedsDiffLimit(patch) ? <div role="alert" className="editor-error">{diffSizeError}</div>

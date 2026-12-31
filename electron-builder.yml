@@ -28,6 +28,9 @@ extraResources:
     filter:
       - "**/*"
 win:
+  extraResources:
+    - from: resources/icon.ico
+      to: delepi.ico
   target:
     - target: nsis
       arch:

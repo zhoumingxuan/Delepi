@@ -1,5 +1,6 @@
 import { memo, useState, useSyncExternalStore } from 'react';
 import type { AssistantSession } from '../lib/smart-edit-origin';
+import { ViewMenu } from './WorkspaceViews';
 import { SmartEditIcon } from './SmartEditIcon';
 import { ResumeEditor } from './EditorWorkspace';
 import { Badge, Button, Empty, Input, Modal } from 'antd';
@@ -15,6 +16,8 @@ interface HeaderProps {
   title: string;
   project: string;
   onProject: () => void;
+  onFindFiles: () => void;
+  canFindFiles: boolean;
   onOpenTerminal?: () => void;
   model: string;
   runState: '执行中' | '正在回复' | '等待确认' | null;
@@ -47,7 +50,7 @@ export const ChatHeader = memo(function ChatHeader(props: HeaderProps) {
       aria-label={toggle} title={toggle + ' (Ctrl+B)'} onClick={props.onMenuClick} />
     {collapsed && <>
       <Button type="text" icon={<PlusOutlined />} title="新建对话" aria-label="新建对话" onClick={props.onNewChat} />
-      <Button type="text" icon={<SearchOutlined />} title="快速查找" aria-label="快速查找" onClick={props.onSearch} />
+      <Button type="text" icon={<SearchOutlined />} title="查找对话" aria-label="查找对话" onClick={props.onSearch} />
     </>}
     <div className="workspace-title" title={[project, title].filter(Boolean).join(' / ')}>
       {project && <><button className="project-link" title={'查看项目文件 · ' + project}
@@ -62,8 +65,12 @@ export const ChatHeader = memo(function ChatHeader(props: HeaderProps) {
       onClick={props.onSettingsClick}><span>{model}</span><DownOutlined /></Button>}
     <div className="panel-actions">
       <ResumeEditor />
+      <ViewMenu onSearch={props.onFindFiles} canSearch={props.canFindFiles} onModel={props.onSettingsClick}
+        sidebar={{ label: '侧栏', visible: !collapsed, toggle: props.onMenuClick }}
+        tasks={{ label: '会话任务', visible: panel === 'tasks', toggle: () => onPanel('tasks') }}
+        assistant={{ label: '智能助手', visible: panel === 'assistant', toggle: () => onPanel('assistant') }} />
       {props.onOpenTerminal && <Button type="text" title="打开终端窗口" aria-label="打开终端窗口"
-        icon={<CodeOutlined />} onClick={props.onOpenTerminal}><span className="terminal-label">打开终端窗口</span></Button>}
+        icon={<CodeOutlined />} onClick={props.onOpenTerminal}><span className="terminal-label">终端</span></Button>}
       <AssistantButton assistant={props.assistant} panel={panel} onPanel={onPanel} />
       <Button type="text" aria-label="任务" title="会话任务" aria-pressed={panel === 'tasks'} icon={<ApartmentOutlined />}
         onClick={() => onPanel('tasks')}><span className="task-label">任务</span></Button>
@@ -101,7 +108,7 @@ export function QuickOpen({ conversations, commands, onSelect, onClose }: QuickP
   };
   return <Modal open onCancel={onClose} footer={null} closable={false} width={580} className="quick-open">
     <Input autoFocus prefix={<SearchOutlined />} variant="borderless" value={text}
-      aria-label="快速查找" placeholder="搜索对话、项目或操作" onChange={e => { setText(e.target.value); setIndex(0); }}
+      aria-label="查找对话或操作" placeholder="按标题、项目名查找对话，或输入操作名称" onChange={e => { setText(e.target.value); setIndex(0); }}
       onKeyDown={e => {
         if (e.nativeEvent.isComposing || !options.length) return;
         if (e.key === 'Enter') select(index);

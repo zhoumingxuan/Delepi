@@ -1,7 +1,7 @@
 /**
  * ConfigDrawer 配置抽屉组件
  * 配置模型、人员、角色工具和记忆
- * 客户端单主题：antd v6 ConfigProvider 默认值
+ * 配色跟随应用主题，切换分区时保留表单内容
  */
 
 import {
@@ -1075,7 +1075,7 @@ export const ConfigDrawer = memo(function ConfigDrawer({
       }}
     >
       <Flex vertical gap={token.paddingMD} style={{ height: "100%" }}>
-        <Tabs
+        <Tabs className="config-sections"
           activeKey={activeKey}
           onChange={handleTabChange}
           destroyInactiveTabPane={false}

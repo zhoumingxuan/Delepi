@@ -1,10 +1,12 @@
 import { canDiscard, diffFileLimit, diffSizeError, type GitAction, type GitRequest, type GitResult, type GitState, type ProjectFiles } from '../../../shared/project-files';
 import { digest, fileOperation, ProjectFileError, validateRelative } from './common';
+import { initializeRepository } from './git-initialize';
+import { timeline } from './git-timeline';
 import { handleConflict } from './git-conflict';
 import { listBranches, switchBranch } from './git-branches';
 import { location, probeRepository, subrepositories, withWorktree, type Git } from './git-worktree';
 import { modify } from './tree';
-import { fullDiffContext, hasCache } from './version-store';
+import { fullDiffContext, hasCache, openStore } from './version-store';
 import { currentFile, exclusive } from './versions';
 import { isActiveUpload } from '../ssh/directory';
 
@@ -300,7 +302,16 @@ async function mutate(git: Git, request: Mutation) {
 export const projectGit: ProjectFiles['git'] = request => fileOperation('无法访问项目仓库，请检查目录和连接', async () => {
   const { target, folder, action } = request;
   if (typeof folder !== 'string') fail('无效的仓库目录');
+  if ((action === 'timeline' || action === 'restoreSnapshot') && request.cache) {
+    if (typeof target === 'string' || folder || request.root !== target.directory) fail(changed);
+    return exclusive(async () => timeline((await openStore(target)).git, request));
+  }
   const run = () => withWorktree<GitResult>(target, folder, async git => {
+    if (action === 'init') {
+      if (folder) return fail('请在项目目录建立仓库');
+      return initializeRepository(git, target, request.confirmation);
+    }
+    if (action === 'timeline' || action === 'restoreSnapshot') return timeline(git, request);
     if (action === 'status') {
       const repo = folder ? await location(git, folder) : await probeRepository(target, git);
       if (!repo) return typeof target !== 'string' && await hasCache(target) ? { cache: true } : { uninitialized: true };

@@ -1,41 +1,93 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, ConfigProvider, message } from 'antd';
-import { ExportOutlined, ImportOutlined } from '@ant-design/icons';
+import { showPanel } from './WorkspaceViews';
+import { useAppearance } from './Appearance';
+import { ExportOutlined, ImportOutlined, HolderOutlined, MinusOutlined } from '@ant-design/icons';
 
 const PanelDocument = createContext(document);
 export const usePanelDocument = () => useContext(PanelDocument);
 
 export function separateWindow(title: string, editor = false) {
-  const popup = window.open('about:blank', 'delepi-panel-' + (editor ? 'editor-' : '') + crypto.randomUUID(), 'popup,width=940,height=640');
+  const name = 'delepi-panel-' + (editor ? 'editor-' : '') + crypto.randomUUID();
+  const popup = window.open('about:blank', name, 'popup,width=940,height=640');
   if (!popup) {
     void message.error('无法打开独立窗口');
     return;
   }
+  popup.name = name;
   popup.document.title = title + ' · Delepi';
   popup.document.documentElement.lang = 'zh-CN';
   return popup;
 }
 
-export function WindowButton({ popup, label, move, editor }: {
-  editor?: boolean;
+// 只在当前宿主发起拖动期间接收回拖，不能让文件上传或其他应用的拖动误触发。
+export function dragBack(e: React.DragEvent, move: () => void, label = '放回主窗口') {
+  const type = 'application/x-delepi-return';
+  const token = crypto.randomUUID();
+  const target = e.currentTarget;
+  const popup = target.ownerDocument.defaultView!;
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData(type, token);
+  const tip = document.createElement('div');
+  tip.className = 'editor-return';
+  tip.textContent = '松开以' + label;
+  const controller = new AbortController();
+  const options = { capture: true, signal: controller.signal };
+  function end() {
+    controller.abort();
+    tip.remove();
+  }
+  function hover(event: DragEvent) {
+    if (!event.dataTransfer?.types.includes(type)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = 'move';
+    if (!tip.isConnected) document.body.append(tip);
+  }
+  window.addEventListener('dragover', hover, options);
+  window.addEventListener('dragleave', event => { if (!event.relatedTarget) tip.remove(); }, options);
+  window.addEventListener('drop', event => {
+    if (event.dataTransfer?.getData(type) !== token) return;
+    hover(event);
+    end();
+    move();
+    window.focus();
+  }, options);
+  popup.addEventListener('dragend', end, options);
+  popup.addEventListener('pagehide', end, options);
+}
+
+export function WindowButton({ popup, label, move, editor, returnLabel = '放回主窗口' }: {
+  editor?: boolean; returnLabel?: string;
   popup?: Window; label: string; move: (popup?: Window) => void;
 }) {
-  const action = popup ? '放回主窗口' : '分离为独立窗口';
-  return <Button type="text" size="small" title={action} aria-label={action}
+  const action = popup ? returnLabel : '分离为独立窗口';
+  return <>
+    {popup && <>
+      <button type="button" className="window-grip" aria-label="拖回主窗口" title="拖回主窗口" draggable
+        onDragStart={e => dragBack(e, () => move(), returnLabel)} onClick={() => move()}><HolderOutlined /></button>
+      <Button type="text" size="small" aria-label="隐藏独立窗口" title="隐藏独立窗口，可从主窗口的视图菜单找回"
+        icon={<MinusOutlined />} onClick={() => showPanel(popup, false)} />
+    </>}
+    <Button type="text" size="small" title={action} aria-label={action}
     icon={popup ? <ImportOutlined /> : <ExportOutlined />} onClick={() => {
       if (popup) move();
       else {
         const next = separateWindow(label, editor);
         if (next) move(next);
       }
-    }} />;
+    }} /></>;
 }
 
 // 保持 Portal 容器不变，只移动它所在的文档，避免切换窗口时重新挂载编辑器和终端。
 export function PanelWindow({ popup, children, onWindowClose, onBeforeClose }: {
   popup?: Window; children: ReactNode; onWindowClose: () => void; onBeforeClose?: () => void;
 }) {
+  const { theme } = useAppearance();
+  useLayoutEffect(() => {
+    if (popup && !popup.closed) popup.document.documentElement.dataset.theme = theme;
+  }, [popup, theme]);
   const anchor = useRef<HTMLSpanElement>(null);
   const [container, setContainer] = useState(document);
   const [host] = useState(() => {
@@ -78,11 +130,13 @@ export function PanelWindow({ popup, children, onWindowClose, onBeforeClose }: {
       popup.removeEventListener('beforeunload', beforeClose);
       popup.removeEventListener('pagehide', closed);
       host.remove();
-      if (!doc.body.querySelector('.panel-host')) {
+      // 交换两个编辑区时先移除旧宿主，本次提交结束后再判断原窗口是否仍被使用。
+      queueMicrotask(() => {
+        if (popup.closed || doc.body.querySelector('.panel-host')) return;
         styles.disconnect();
         sharedStyles.delete(popup);
-        if (!popup.closed) popup.close();
-      }
+        popup.close();
+      });
     };
   }, [host, popup]);
   return <><span hidden ref={anchor} />{createPortal(

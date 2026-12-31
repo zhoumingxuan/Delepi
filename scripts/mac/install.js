@@ -14,10 +14,15 @@ function run() {
   const url = path => $.NSURL.fileURLWithPath(path);
   const bundleId = 'com.delepi.app';
   // JXA 返回的 NSArray.count 可能是字符串 "0"，用 JS 数组长度判断。
-  const applications = () => ObjC.unwrap($.NSRunningApplication.runningApplicationsWithBundleIdentifier(bundleId));
+  const applications = () => {
+    try { return ObjC.unwrap($.NSRunningApplication.runningApplicationsWithBundleIdentifier(bundleId)) || []; }
+    catch (_) { return []; }
+  };
   const appPath = app => {
-    const location = app.bundleURL;
-    return !location || location.isNil() ? '' : ObjC.unwrap(location.path);
+    try {
+      const location = app.bundleURL;
+      return !location || location.isNil() ? '' : ObjC.unwrap(location.path);
+    } catch (_) { return ''; }
   };
   const exists = path => files.fileExistsAtPath(path);
   const valid = path => files.isExecutableFileAtPath(path + '/Contents/MacOS/Delepi') &&
@@ -70,10 +75,13 @@ function run() {
     // 命令行组件不一定在 NSRunningApplication 中。只按可执行文件路径匹配，不读取命令参数。
     const roots = [target + '/'];
     if ((wasSlim || migrate) && managed()) roots.push(runtime + '/git/', runtime + '/python/');
-    const processes = () => {
+    const processes = candidates => {
       if (!updating) return [];
+      // 只用下方解析出的数字 PID 复查。进程退出或不可见时，ps 可能返回非零，保留其余可读行。
+      const flags = candidates ? '-ww -p ' + candidates.map(proc => proc.pid).join(',') : '-axww';
+      const output = ui.doShellScript('/bin/ps ' + flags + ' -o pid= -o comm= 2>/dev/null || :');
       const result = [];
-      for (const line of ui.doShellScript('/bin/ps -axww -o pid= -o comm=').split(/[\r\n]+/)) {
+      for (const line of output.split(/[\r\n]+/)) {
         const match = /^\s*([1-9]\d*)\s+(\/.*)$/.exec(line);
         if (match && roots.some(root => match[2].startsWith(root)) && !match[2].includes('/../')) {
           result.push({ pid: match[1], path: match[2] });
@@ -90,7 +98,9 @@ function run() {
     if (apps.length) {
       Progress.description = '正在退出 Delepi…';
       // JXA 将无参数的 Objective-C 方法映射为属性。
-      for (const app of apps) app.terminate;
+      for (const app of apps) {
+        try { app.terminate; } catch (_) { /* 以复查结果为准 */ }
+      }
       const deadline = Date.now() + 60000;
       while (running().length) {
         if (Date.now() >= deadline) throw Error('Delepi 仍在运行，安装已取消。');
@@ -102,11 +112,11 @@ function run() {
       Progress.description = '正在退出 Delepi 组件…';
       for (const proc of remaining) {
         if (proc.path === target + '/Contents/MacOS/Delepi') continue;
-        if (!processes().some(now => now.pid === proc.pid && now.path === proc.path)) continue;
+        if (!processes([proc]).some(now => now.pid === proc.pid && now.path === proc.path)) continue;
         try { ui.doShellScript('/bin/kill -TERM ' + proc.pid); } catch (_) { /* 以复查结果为准 */ }
       }
       const deadline = Date.now() + 5000;
-      while (processes().length) {
+      while (processes(remaining).length) {
         if (Date.now() >= deadline) throw Error('Delepi 仍在运行，安装已取消。');
         wait();
       }

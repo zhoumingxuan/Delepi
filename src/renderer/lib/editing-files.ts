@@ -7,9 +7,16 @@ import type { WorkspaceFile } from './workspace-files';
 export function createEditingFiles() {
   let files: WorkspaceFile[] = [];
   let locations: FileLocation[] = [];
+  let unsaved: FileLocation[] = [];
   const listeners = new Set<() => void>();
   return {
-    update(tabs: { file: WorkspaceFile }[]) {
+    dirty(target: VersionSource['target'], relative: string) {
+      const path = projectLocation(target, relative);
+      return unsaved.some(item => relativeTo(path, item) === '');
+    },
+    update(tabs: { file: WorkspaceFile; dirty?: boolean }[]) {
+      unsaved = tabs.filter(t => t.dirty).map(({ file }) =>
+        fileLocation(file.remote ?? { kind: 'local', path: file.target }));
       if (files.length === tabs.length && tabs.every((tab, i) => tab.file === files[i])) return;
       files = tabs.map(tab => tab.file);
       locations = files.filter(file => !file.uploaded).map(file =>
@@ -19,6 +26,10 @@ export function createEditingFiles() {
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
+    },
+    openPaths(target: VersionSource['target'], folder: string) {
+      const root = projectLocation(target, folder);
+      return locations.map(item => relativeTo(root, item)).filter((name): name is string => !!name);
     },
     inUse(target: VersionSource['target'], relative: string, directory = false) {
       if (!locations.length) return false;

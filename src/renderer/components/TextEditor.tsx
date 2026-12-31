@@ -15,6 +15,7 @@ import { acceptCompletion, autocompletion, startCompletion } from '@codemirror/a
 import { Compartment, EditorState, Prec, type Text } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, tooltips } from '@codemirror/view';
 import { indentWithTab, redo, undo, redoDepth, undoDepth } from '@codemirror/commands';
+import { EditorSymbols } from './EditorSymbols';
 import { useEditorFind } from './EditorFind';
 import { openSearchPanel, searchKeymap } from '@codemirror/search';
 import { editorLanguage, editorColors, plain } from '../lib/editor-language';
@@ -62,16 +63,17 @@ function HistoryArrow({ forward = false }: { forward?: boolean }) {
 
 type Props = {
   windowButton?: ReactNode;
+  jump?: WorkspaceFile['jump'];
   file: WorkspaceFile; onClose?: () => void; docked: boolean; wide: boolean; onToggle?: () => void;
   guard: RefObject<((action: () => void) => void) | null>;
   visible?: boolean; group?: number; tabs?: ReactNode; heading: ReactNode; preview?: PreviewFormat;
   onMinimize?: () => void; onActivate?: () => void; onDirty?: (value: boolean) => void;
 };
-export default function TextEditor({ file, onClose, guard, docked, wide, onToggle, visible = true, group,
+export default function TextEditor({ file, jump, onClose, guard, docked, wide, onToggle, visible = true, group,
   tabs, heading, preview, onMinimize, onActivate, onDirty, windowButton }: Props) {
   const find = useEditorFind();
   const panelDocument = usePanelDocument();
-  const { modal } = App.useApp();
+  const { modal, message } = App.useApp();
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
   const mount = useRef<HTMLDivElement>(null);
@@ -79,7 +81,8 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
   const lineEndings = useRef<string | undefined>(undefined);
   const saved = useRef<{ doc: Text; version: string } | null>(null);
   const saving = useRef(false);
-  const [position, setPosition] = useState<{ index: number; encoding?: TextEncoding }>({ index: 0 });
+  const [position, setPosition] = useState<{ index: number; encoding?: TextEncoding }>(
+    () => ({ index: jump?.page ?? 0, encoding: jump?.encoding }));
   const [info, setInfo] = useState<Pick<TextDocument, 'page' | 'size' | 'encoding' | 'format'>>();
   const page = info?.page;
   const showPreview = preview && !page;
@@ -100,6 +103,24 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
       editor.current?.focus();
     }
   }, [panelDocument, visible, loading, showPreview]);
+  const visited = useRef<WorkspaceFile['jump']>(undefined);
+  useEffect(() => {
+    const view = editor.current;
+    if (!visible || !view || loading || error || !jump || visited.current === jump) return;
+    if (jump.page !== undefined && page && page.index !== jump.page) {
+      setLoading(true);
+      setPosition({ index: jump.page, encoding: jump.encoding });
+      return;
+    }
+    visited.current = jump;
+    if (saved.current?.version !== jump.version || !view.state.doc.eq(saved.current.doc) || jump.to > view.state.doc.length) {
+      void message.warning('内容已变化，请重新查找');
+      return;
+    }
+    view.dispatch({ selection: { anchor: jump.from, head: jump.to },
+      effects: EditorView.scrollIntoView(jump.from, { y: 'center' }), userEvent: 'select.search' });
+    view.focus();
+  }, [visible, loading, error, jump, page, message]);
   const lastDirty = useRef(false);
   useLayoutEffect(() => {
     if (lastDirty.current !== dirty) {
@@ -241,7 +262,7 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
     }}
     onKeyDownCapture={e => {
       if (!e.currentTarget.contains(e.target as Node)) return;
-      if (!showPreview && ready && !readOnly && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'h'
+      if (!e.shiftKey && !showPreview && ready && !readOnly && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'h'
         && mount.current?.contains(e.target as Node)) {
         e.preventDefault(); e.stopPropagation(); find.openReplace(editor.current!);
       }
@@ -270,6 +291,8 @@ export default function TextEditor({ file, onClose, guard, docked, wide, onToggl
         <div className="editor-bar" role="group" aria-label="编辑工具">
           <span title={address + ' · ' + path} dir="ltr">{address} · {path}</span>
           {file.versionSource && <VersionButton source={file.versionSource} disabled={!ready || pending || dirty} />}
+          {visible && ready && !showPreview && /^(TypeScript|JavaScript|React · [JT]SX|Python|C|C\+\+)$/.test(label)
+            && <EditorSymbols view={editor.current!} />}
           {!showPreview && <Button size="small" type="text" title={page ? '查找本段 (Ctrl+F)' : '查找 (Ctrl+F)'} aria-label={page ? '查找本段' : '查找'} disabled={!ready}
             icon={<SearchOutlined />} onClick={() => openSearchPanel(editor.current!)} />}
           {!showPreview && !readOnly && <>

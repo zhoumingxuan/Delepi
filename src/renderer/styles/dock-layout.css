@@ -38,12 +38,11 @@
 .upload-layout:has(.project-uploads) .start-workspace { container: dock-start / size; }
 @container dock-start (height < 35rem) {
   .workspace .start-workspace .compose-wrap { padding-block: 1em; }
-  .workspace .start-heading .brand-wave { height: min(16cqh, 5em); }
-  .workspace .start-heading h1 { margin-block: 0 .55em; }
+  .workspace .start-heading { padding-block: 6px; margin-bottom: 1em; }
+  .workspace .start-heading::before { display: none; }
   .workspace .start-workspace .examples { margin-top: 1em; }
 }
 @container dock-start (height < 26rem) {
-  .workspace .start-heading .brand-wave { display: none; }
   .workspace .start-workspace .compose-wrap { padding-block: .6em; }
 }
 @container dock-start (height < 16rem) {
@@ -82,7 +81,9 @@
   .workspace .brand { padding-block: 8px; font-size: 18px; }
   .workspace .brand img { width: 25px; height: 25px; }
   .workspace .nav-actions, .workspace .sidebar-footer { padding-block: 4px; }
-  .workspace .local-note, .workspace .brand-wave { display: none; }
+  .workspace .local-note { display: none; }
+  .workspace .start-heading { padding-block: 6px; }
+  .workspace .start-heading::before { display: none; }
   .workspace .sidebar-footer { display: flex; justify-content: space-around; }
   .workspace .sidebar-footer .nav-item { padding: 0; width: auto; gap: 3px; font-size: 12px; }
   .workspace .start-workspace .compose-wrap { padding: 10px 0; }

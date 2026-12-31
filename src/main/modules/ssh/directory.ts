@@ -37,20 +37,25 @@ export async function withProjectPath<T>(
   }
   try {
     return await withProjectSftp(target, async sftp => {
-      const realpath = promisify(sftp.realpath.bind(sftp));
       const root = await canonicalProjectRoot(sftp, target.directory);
-      const path = posix.join(root, relative);
-      if (relative && await realpath(path) !== path) {
-        throw new ProjectFileError('文件位置已变化，请刷新目录');
-      }
-      return run(sftp, path);
+      return run(sftp, await resolveProjectPath(sftp, root, relative));
     }, signal);
   } catch (error) {
     return { error: error instanceof SshError || error instanceof ProjectFileError ? error.message : fallback };
   }
 }
 
-async function readDirectory(sftp: SFTPWrapper, directory: string, target: unknown) {
+export async function resolveProjectPath(sftp: SFTPWrapper, root: string, relative: string) {
+  if (!relative) return root;
+  if (typeof relative !== 'string' || !relative.split('/').every(validName)) throw new ProjectFileError('远端路径无效');
+  const path = posix.join(root, relative);
+  if (await promisify(sftp.realpath.bind(sftp))(path) !== path) {
+    throw new ProjectFileError('文件位置已变化，请刷新目录');
+  }
+  return path;
+}
+
+export async function readDirectory(sftp: SFTPWrapper, directory: string, target: unknown) {
   const rows = await promisify(sftp.readdir.bind(sftp))(directory);
   const entries: DirectoryEntry[] = [];
   for (const { filename: name, attrs } of rows) {

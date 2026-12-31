@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="76" viewBox="0 0 760 76">
+  <defs>
+    <linearGradient id="cloud" x2="0" y2="1">
+      <stop stop-color="#74adeb" stop-opacity=".30"/>
+      <stop offset="1" stop-color="#80bdf4" stop-opacity=".035"/>
+    </linearGradient>
+    <linearGradient id="wing" x1="0" y1="1" x2="1" y2="0">
+      <stop stop-color="#7eb5ff"/>
+      <stop offset="1" stop-color="#4f82e6"/>
+    </linearGradient>
+    <linearGradient id="trail">
+      <stop stop-color="#89aff0" stop-opacity="0"/>
+      <stop offset="1" stop-color="#639ce6" stop-opacity=".72"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#cloud)" d="M25 52L85 49Q88 43 102 44C110 23 139 21 150 39Q167 34 174 48L216 52Z
+    M460 38L517 35Q519 30 532 30C540 12 566 11 575 29Q587 27 591 34L639 38Z"/>
+  <path fill="url(#cloud)" d="M171 34H188Q190 29 196 30C201 17 219 21 221 29Q230 28 233 33L258 34Z
+    M538 57L603 54Q605 44 618 48C624 32 648 32 654 47Q670 44 673 55L738 57Z"/>
+  <path d="M84 62H136M158 62H174M464 46H516M558 46H568M648 30H671" stroke="#70abe5" stroke-width="2" opacity=".22" stroke-linecap="round"/>
+  <path d="M126 53C186 73 287 23 266 15C244 7 223 79 361 39" fill="none" stroke="url(#trail)" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="4 5"/>
+  <g transform="translate(356 5)">
+    <path fill="#8ec5ff" d="M0 18 60 1 21 26Z"/>
+    <path fill="#4976bf" d="M21 26 60 1 26 31 23 45Z"/>
+    <path fill="#76a3e3" d="M23 45 26 31 33 35Z"/>
+    <path fill="url(#wing)" d="M26 31 60 1 46 42Z"/>
+  </g>
+  <g fill="#f4b465" opacity=".83">
+    <path d="M459 19q1 6 6 6-5 0-6 6-1-6-6-6 5 0 6-6Z"/>
+    <circle cx="308" cy="22" r="2.1"/>
+  </g>
+</svg>

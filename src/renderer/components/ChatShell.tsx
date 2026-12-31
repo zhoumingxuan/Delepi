@@ -29,7 +29,8 @@ import { ChatArea, mergeVirtualMessagesIntoTimeline } from './ChatArea';
 import { pendingQuestionId, QuestionDrafts } from './ChatQuestion';
 import { groupDelegateBatches } from '../lib/delegate-timeline';
 import { ChatHeader, QuickOpen, type Panel } from './ChatHeader';
-import { useViewerBindings } from './FileViewer';
+import { useProjectSearchKeys } from '../hooks/useProjectSearchKeys';
+import { useRevealWorkspace, useViewerBindings } from './FileViewer';
 import { WorkspaceInspector } from './WorkspaceInspector';
 import { AssistantPanel } from './SmartEdit';
 import { createAssistantSession } from '../lib/smart-edit-origin';
@@ -909,6 +910,22 @@ const { check } = useConfigReadiness();
   const openProject = useCallback(() => {
     if (project) void browseProject(project.id, !project.isLocal && target?.kind !== 'local');
   }, [project, target?.kind, browseProject]);
+  const revealWorkspace = useRevealWorkspace();
+  const [searchRequest, requestSearch] = useState<import('./ProjectSearch').SearchRequest>();
+  useEffect(() => {
+    if (!directory) requestSearch(undefined);
+  }, [directory, filter]);
+  const searchProject = browsing ?? project;
+  const canFindFiles = !!(searchProject?.path || searchProject?.ssh);
+  const findFiles = useCallback(async (mode: 'find' | 'replace' | 'names' = 'find') => {
+    if (!searchProject || !canFindFiles) return;
+    const ssh = browsing && directory ? directory === 'ssh' :
+      !!searchProject.ssh && (!isAbsoluteDirectory(searchProject.path) || target?.kind !== 'local');
+    revealWorkspace();
+    await browseProject(searchProject.id, ssh);
+    requestSearch({ projectId: searchProject.id, mode });
+  }, [searchProject, canFindFiles, browsing, directory, target?.kind, browseProject, revealWorkspace]);
+  useProjectSearchKeys(canFindFiles, findFiles);
   const openQuestion = useCallback(() => questionRef.current?.(), []);
   const openAssistantSettings = useCallback(() => handleGoToConfig('assistant'), [handleGoToConfig]);
   const openModel = useCallback(() => handleGoToConfig('model'), [handleGoToConfig]);
@@ -983,7 +1000,7 @@ const { check } = useConfigReadiness();
   return (
     <div className="workspace" ref={stageRef}>
       <div hidden={collapsed} className="sidebar-slot">
-        <Sidebar onSelectProject={selectProject} filter={filter} selectHistory={selectHistory} historyReady={historyReady}
+        <Sidebar searchRequest={searchRequest} onSelectProject={selectProject} filter={filter} selectHistory={selectHistory} historyReady={historyReady}
           onBrowse={browseProject} onHistory={showHistory} directory={directory} access={access}
           onInsert={filter === project?.id && target?.kind === directory ? insertPath : undefined}
           activeMode={target?.kind} conversations={conversations} workspace={workspace} activeConversationId={conversationId}
@@ -999,7 +1016,7 @@ const { check } = useConfigReadiness();
       }}>
         <ChatHeader title={activeConversation?.title || '新对话'} project={activeConversation?.projectName ?? project?.name ?? ''}
           onOpenTerminal={openTerminal}
-          onProject={openProject}
+          onProject={openProject} canFindFiles={canFindFiles} onFindFiles={() => void findFiles()}
           runState={activeQuestionId ? '等待确认' : showCancel ? runningTask ? '执行中' : '正在回复' : null}
           onQuestion={openQuestion}
           collapsed={collapsed} assistant={assistant} panel={recordOpen ? 'tasks' : panel}
@@ -1032,6 +1049,11 @@ const { check } = useConfigReadiness();
         onSelect={reveal} onClose={() => setQuick(null)}
         commands={[
           { label: '新建对话', run: handleNewChat },
+          ...(canFindFiles ? [
+            { label: '项目文件 · 按文件名查找', run: () => findFiles('names') },
+            { label: '项目文件 · 查找内容', run: () => findFiles('find') },
+            { label: '项目文件 · 查找和替换', run: () => findFiles('replace') },
+          ] : []),
           ...(openTerminal ? [{ label: '打开终端窗口', run: openTerminal }] : []),
           ...(browsingRemote || projectUploads.snapshot().length ? [{ label: '打开传输队列', run: projectUploads.show }] : []),
           ...(project?.path ? [{ label: '浏览本机目录', run: () => browseProject(project.id, false) }] : []),

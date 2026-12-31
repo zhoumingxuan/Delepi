@@ -8,6 +8,7 @@
 export interface ElectronAPI {
   openMainWindow: () => void;
   editorReady: () => void;
+  panelVisibility: (name: string, visible: boolean) => void;
   showWorkspace: () => void;
   viewing: (id: string | null) => void;
   screenLock: import('@shared/screen-lock').ScreenLockApi;

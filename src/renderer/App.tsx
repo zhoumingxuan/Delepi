@@ -1,12 +1,4 @@
-/**
- * 根组件
- * 整合 ChatShell + 单主题 ConfigProvider
- *
- *  样式基础：
- * - 单主题 token 体系（沿用 operation_strategy.md 第 4.2/4.3 节）
- * - 删除双主题切换（ 完整执行主题移除，本阶段先做基础清理）
- */
-
+import { Appearance, useThemeSetting } from './components/Appearance';
 import { ConfigProvider, App as AntApp, theme } from 'antd';
 import type { ThemeConfig } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
@@ -17,10 +9,6 @@ const ChatShell = lazy(() => import('./components/ChatShell').then(m => ({ defau
 const UpdatePrompt = lazy(() => import('./components/UpdatePrompt').then(m => ({ default: m.UpdatePrompt })));
 import { ScreenLock } from './components/ScreenLock';
 
-/**
- * 单主题 baseToken（沿用 operation_strategy.md 第 4.3 节）
- * 本项目旧 CSS 变量 → antd v6 token 映射（详见 4.2 节）
- */
 const baseToken: ThemeConfig['token'] = {
   colorPrimary: '#166ade',
   colorInfo: '#166ade',
@@ -30,7 +18,8 @@ const baseToken: ThemeConfig['token'] = {
   colorBgElevated: '#ffffff',
   colorText: '#17233c',
   colorTextSecondary: '#6b7280',
-  colorBorder: '#e5e7eb',
+  colorTextPlaceholder: '#677589',
+  colorBorder: '#c3cddd',
   colorBorderSecondary: '#e5e7eb',
   borderRadius: 8,
   borderRadiusLG: 12,
@@ -47,13 +36,35 @@ const baseToken: ThemeConfig['token'] = {
 };
 
 export default function App() {
+  const appearance = useThemeSetting();
+  const dark = appearance.theme === 'dark';
+  const selected = dark ? '#23466d' : '#dcecff';
+  const hover = dark ? '#29374b' : '#eef4fb';
+  const accent = dark ? '#9bc5ff' : '#155bb8';
   return (
+    <Appearance.Provider value={appearance}>
     <ConfigProvider
       locale={zhCN}
       theme={{
-        algorithm: theme.defaultAlgorithm,
-        token: baseToken,
+        algorithm: dark ? theme.darkAlgorithm : theme.defaultAlgorithm,
+        token: dark ? {
+          ...baseToken, colorPrimary: '#629cff', colorInfo: '#629cff', colorSuccess: '#45c9a6',
+          colorBgLayout: '#111720', colorBgContainer: '#19212e', colorBgElevated: '#202b3b',
+          colorText: '#e1e8f3', colorTextSecondary: '#a4b2c7', colorBorder: '#536681',
+          colorTextPlaceholder: '#9caec6', colorTextTertiary: '#a2b3ca', colorTextDisabled: '#8292aa',
+          controlItemBgHover: hover, controlItemBgActive: selected, controlItemBgActiveHover: '#2b517d',
+          colorPrimaryText: accent, colorLink: accent, colorLinkHover: '#c3ddff',
+          colorBorderSecondary: '#303d50', boxShadowSecondary: '0 12px 36px #0006',
+        } : baseToken,
         components: {
+          Checkbox: { colorBorder: dark ? '#788da9' : '#8191a9' },
+          Radio: { colorBorder: dark ? '#788da9' : '#8191a9' },
+          Input: { activeBorderColor: accent, hoverBorderColor: dark ? '#7091b9' : '#6596d5' },
+          Tabs: { itemActiveColor: accent, itemSelectedColor: accent, inkBarColor: accent },
+          Segmented: { itemSelectedBg: selected, itemSelectedColor: accent, itemHoverBg: hover },
+          Select: { optionActiveBg: hover, optionSelectedBg: selected, optionSelectedColor: accent },
+          Table: { rowHoverBg: hover, rowSelectedBg: selected, rowSelectedHoverBg: dark ? '#2b517d' : '#d2e5ff' },
+          Dropdown: { controlItemBgHover: hover, controlItemBgActive: selected },
           Button: {
             contentFontSize: 14,
             primaryShadow: 'none',
@@ -69,5 +80,6 @@ export default function App() {
         </ScreenLock>
       </AntApp>
     </ConfigProvider>
+    </Appearance.Provider>
   );
 }

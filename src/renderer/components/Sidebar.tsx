@@ -12,14 +12,16 @@ import { createDirectoryReader } from '../lib/directory-reader';
 import { ProjectDirectoryPanel } from './ProjectDirectoryPanel';
 import type { RootAccess } from '../hooks/useProjectRoot';
 import { DockTitle } from './DockLayout';
+import { confirmGitInit } from './GitTimeline';
 import { ProjectEditor, type ProjectDetails } from './ProjectEditor';
 import type { useProjects } from '../hooks/useProjects';
 
-const logo = new URL('../../../resources/icon.png', import.meta.url).href;
+const logo = new URL('../assets/delepi.svg', import.meta.url).href;
 export type SidebarConversation = ConversationListItem;
 export type SettingsTab = 'model' | 'assistant' | 'roles' | 'other' | 'team' | 'memory';
 
 interface SidebarProps {
+  searchRequest?: import('./ProjectSearch').SearchRequest;
   access: RootAccess;
   workspace: ReturnType<typeof useProjects>;
   conversations: SidebarConversation[];
@@ -57,7 +59,7 @@ function groupIndex(date: Date, today: number) {
 export const Sidebar = memo(function Sidebar({
   conversations, activeConversationId, onNewChat, onSwitchConversation, onRemoveConversation,
   onRename, onCleanupClick, onSearch, onSettings, workspace, onBrowse, onHistory, onSelectProject, historyReady,
-  directory, activeMode, onInsert, access, filter, selectHistory,
+  directory, activeMode, onInsert, access, filter, selectHistory, searchRequest,
 }: SidebarProps) {
   const { modal, message } = App.useApp();
   const [renameId, setRenameId] = useState('');
@@ -182,8 +184,8 @@ export const Sidebar = memo(function Sidebar({
         <Button type="primary" block aria-label="新建对话" icon={<PlusOutlined />} disabled={remote && !ssh}
           onClick={() => { if (remote) setRunningOnly(false); onNewChat(); }}
           title={remote && !ssh ? '请先设置远端连接' : project ? '在「' + project.name + '」中新建对话' : '新建对话'}>新建对话</Button>
-        <Button type="text" block className="nav-item" onClick={onSearch}>
-          <SearchOutlined />快速查找<kbd>{/Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</kbd>
+        <Button type="text" block className="nav-item" onClick={onSearch} aria-label="查找对话" title="按对话标题或项目名查找对话">
+          <MessageOutlined />查找对话<kbd>{/Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</kbd>
         </Button>
       </div>
       <div className="project-filter">
@@ -230,7 +232,7 @@ export const Sidebar = memo(function Sidebar({
           { key: 'history', label: '历史对话', children: history },
           { key: 'directory', label: '项目文件', children: folder
             ? <ProjectDirectoryPanel key={JSON.stringify([project.id, folder])} projectId={project.id} projectName={project.name} target={folder}
-                remoteReader={remoteReader} access={access} onChangeDirectory={changeDirectory}
+                remoteReader={remoteReader} access={access} searchRequest={searchRequest} onChangeDirectory={changeDirectory}
                 onInsert={onInsert} onSelectMode={hasLocal && ssh ? selectMode : undefined} />
             : <Button type="link" onClick={changeDirectory}>设置项目目录</Button> },
         ]} />}
@@ -246,9 +248,8 @@ export const Sidebar = memo(function Sidebar({
           if (id) {
             const target = value.isLocal ? value.path : value.ssh;
             if (!value.id && initGit && target) {
-              const failed = () => message.warning('项目已保存，Git 仓库未建立，可在“更改”中重试');
-              void window.electronAPI.projectFiles.versions({ action: 'init', target })
-                .then(result => { if (result && 'error' in result) failed(); }, failed);
+              try { await confirmGitInit(target, modal); }
+              catch (err) { message.warning('项目已保存，' + (err instanceof Error ? err.message : '可在“更改”中重试建仓')); }
             }
             if (value.id) {
               await selectHistory(id);

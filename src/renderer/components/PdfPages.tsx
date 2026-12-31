@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button } from 'antd';
+import { Alert, Button, ConfigProvider, theme } from 'antd';
 import { FileLoading } from './FileControls';
 import type { BinarySource } from '../lib/open-binary';
 import { getDocument, GlobalWorkerOptions, PDFDataRangeTransport, type PDFDocumentProxy, type RenderTask } from 'pdfjs-dist';
@@ -47,12 +47,12 @@ export default function PdfPages({ source, onQuote }: { source: BinarySource; on
 
   if (error) return <Alert type="warning" title="此 PDF 无法预览，请打开原文件" />;
   if (!pdf) return <FileLoading label="正在载入 PDF…" />;
-  return <>
+  return <ConfigProvider theme={{ inherit: false, algorithm: theme.defaultAlgorithm }}>
     <div className="preview-actions"><Button disabled={page <= 1} onClick={() => setPage(page - 1)}>上一页</Button>
       <span>{page} / {pdf.numPages}</span>
       <Button disabled={page >= pdf.numPages} onClick={() => setPage(page + 1)}>下一页</Button>
       {onQuote && <Button type="link" onClick={() => onQuote(' 第 ' + page + ' 页')}>引用此页</Button>}
     </div>
     <canvas key={page} ref={canvas} />
-  </>;
+  </ConfigProvider>;
 }

@@ -15,13 +15,21 @@
   height: 36px; background: #f6f8fb; border: 1px solid #e0e6ef;
 }
 .terminal-heading .ant-btn { color: #536785; }
+.terminal-heading .terminal-actions .ant-btn:disabled { color: #a3afc0; }
+.terminal-actions {
+  display: flex; flex: none; gap: 2px; align-items: center; padding-inline: 5px;
+  border-inline: 1px solid #d7e0ed;
+}
+.terminal-actions .ant-btn[aria-pressed=true] { background: #dceaff; color: #165dbf; }
+.terminal-actions .ant-btn { font-size: 15px; }
 .terminal-heading [role=tablist] { display: flex; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .terminal-tab {
   display: flex; flex: 0 1 auto; align-items: center; min-width: min(8em, 100%); max-width: min(18rem, 100%); color: #536785;
 }
 .terminal-tab button[role=tab] {
   display: flex; flex: 1; align-items: center; gap: .35em; font-size: 13px; white-space: nowrap;
-  padding: 0 .85em; height: 34px; min-width: 0;
+  padding: 0 .75em; height: 34px; min-width: 0; background: none; color: inherit;
+  cursor: pointer; border: 0;
 }
 .terminal-tab button[role=tab] span { text-overflow: ellipsis; overflow: hidden; }
 .terminal-tab:hover { background: #e9eef6; }
@@ -44,5 +52,36 @@
 }
 .terminal-state button:not(.ant-btn):hover { background: #3073cc; }
 .terminal-state .ant-btn, .terminal-state .ant-btn:hover { color: #cbd7e9; }
+.terminal-state .terminal-actions { border-color: #374965; }
+.terminal-state .terminal-actions .ant-btn:disabled { color: #697b98; }
+.terminal-state .terminal-actions .ant-btn[aria-pressed=true] { background: #28446c; color: #a9d1ff; }
+.terminal-state .ant-btn:not(:disabled):hover { background: #2c3d58; }
+.terminal-state, .terminal-confirm, .terminal-find, .terminal-notice { flex: none; }
+.terminal-confirm, .terminal-find, .terminal-notice {
+  display: flex; align-items: center; gap: 4px; padding: 4px 10px;
+  color: #d4e2f5; background: #192538; border-bottom: 1px solid #2b394f;
+}
+.terminal-find { justify-content: flex-end; }
+.terminal-find label {
+  display: flex; align-items: center; gap: 7px; flex: 0 1 340px; min-width: 0; padding: 0 8px;
+  background: #111b2c; color: #a6b9d3; border: 1px solid #41516c; border-radius: 5px;
+}
+.terminal-find label:focus-within { border-color: #76b0ff; }
+.terminal-find input {
+  flex: 1; min-width: 0; padding: 3px 0; border: 0; color: #edf4ff;
+  font: inherit; background: transparent; outline: none;
+}
+.terminal-find input::placeholder { color: #90a4bf; }
+.terminal-count { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; }
+.terminal-find button, .terminal-confirm button {
+  display: grid; place-items: center; flex: none; min-width: 26px; height: 26px;
+  background: transparent; color: inherit; border: none; border-radius: 4px; cursor: pointer;
+}
+.terminal-find button:hover, .terminal-confirm button { background: #304461; }
+.terminal-find button:disabled { color: #6d809f; background: transparent; cursor: default; }
+.terminal-confirm, .terminal-notice { color: #ffd598; gap: 8px; padding: 6px 12px; }
+.terminal-confirm > span { flex: 1; }
+.terminal-confirm button { padding-inline: 9px; color: #e1eaf7; }
+.terminal-confirm button:hover { background: #3d587c; }
 .terminal-mount { flex: 1; min-height: 0; margin: 9px 4px 5px 14px; }
 .terminal-layout .terminal-panel[data-collapsed=true] { height: 36px; width: 100%; }

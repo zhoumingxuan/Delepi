@@ -80,7 +80,7 @@
 .remote-name > [data-kind=code], .remote-name > [data-kind=word] { color: #4075bf; }
 .remote-name > [data-kind=sheet], .remote-name > [data-kind=image] { color: #21866e; }
 .remote-name > [data-kind=pdf] { color: #c56554; }
-.remote-name > [data-kind=video] { color: #826ac1; }
+.remote-name > :is([data-kind=video], [data-kind=audio]) { color: #826ac1; }
 .remote-row .remote-action { opacity: 0; width: 0; padding: 0; overflow: hidden; }
 .remote-row:hover .remote-action, .remote-row:focus-within .remote-action { width: 24px; }
 .remote-row:hover .remote-action, .remote-row:focus-within .remote-action { opacity: 1; }

@@ -10,12 +10,23 @@ if ($root -eq [IO.Path]::GetPathRoot($root)) { exit 2 }
 
 # The updater runs a temporary copy of Delepi.exe inside the target directory.
 $exclude = @($PID, $InstallerPid, $WorkerPid)
+# Escape the directory as a literal WQL LIKE prefix. Inaccessible images have a null path.
+$prefix = $root.Replace('\', '\\').Replace("'", "\'") -replace '([\[%_])', '[$1]'
 function Get-InstalledProcesses {
-    foreach ($proc in [Diagnostics.Process]::GetProcesses()) {
-        if ($exclude -contains $proc.Id) { continue }
+    try {
+        $matchesInDir = Get-CimInstance -ClassName Win32_Process -Property ProcessId,ExecutablePath -Filter "ExecutablePath LIKE '$prefix%'"
+    } catch {
+        if ($_.CategoryInfo.Category -eq 'PermissionDenied' -or $_.Exception.StatusCode -eq 'AccessDenied' -or
+            $_.Exception -is [UnauthorizedAccessException]) { return }
+        throw
+    }
+    foreach ($item in $matchesInDir) {
         try {
+            if ($exclude -contains $item.ProcessId -or !$item.ExecutablePath -or
+                !$item.ExecutablePath.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { continue }
+            $proc = [Diagnostics.Process]::GetProcessById($item.ProcessId)
             $exe = $proc.MainModule.FileName
-            if ($exe -and $exe.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { $proc }
+            if ($exe -and $exe -eq $item.ExecutablePath) { $proc }
         } catch {
             # Exited or inaccessible processes have no verifiable executable path.
         }
@@ -35,16 +46,21 @@ function Stop-InstalledProcess($proc, [switch] $Force) {
     }
 }
 
-$running = @(Get-InstalledProcesses)
-if (!$running.Count) { exit 0 }
-
-foreach ($proc in $running) { Stop-InstalledProcess $proc }
-for ($attempt = 0; $attempt -lt 12; $attempt++) {
-    Start-Sleep -Milliseconds 250
+# Poll only the matched processes. Recheck the directory before forcing exit or reporting a blocker.
+foreach ($force in @($false, $true)) {
     $running = @(Get-InstalledProcesses)
     if (!$running.Count) { exit 0 }
-    if ($attempt -lt 5) { continue }
-    foreach ($proc in $running) { Stop-InstalledProcess $proc -Force }
+    foreach ($proc in $running) { Stop-InstalledProcess $proc -Force:$force }
+    for ($attempt = 0; $attempt -lt 6; $attempt++) {
+        Start-Sleep -Milliseconds 250
+        $alive = $false
+        foreach ($proc in $running) {
+            try {
+                if (!$proc.HasExited) { $alive = $true; break }
+            } catch { continue }
+        }
+        if (!$alive) { break }
+    }
 }
 if (@(Get-InstalledProcesses).Count) { exit 10 }
 exit 0

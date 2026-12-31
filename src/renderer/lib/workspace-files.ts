@@ -11,9 +11,10 @@ export interface WorkspaceFile {
   project?: import('@shared/smart-edit').EditorProject;
   versionSource?: VersionSource;
   edit?: boolean;
+  jump?: { from: number; to: number; version: string; page?: number; encoding?: import('@shared/project-files').TextEncoding };
 }
 
-export function localUrl(path: string): string | undefined {
+export function localUrl(path: string, literal = false): string | undefined {
   const raw = path.trim();
   if (/^file:\/\//i.test(raw)) {
     try { return new URL(raw).href; } catch { return undefined; }
@@ -24,6 +25,7 @@ export function localUrl(path: string): string | undefined {
   const parts = (windows || unc ? raw.replace(/\\/g, '/') : raw).split('/');
   const root = unc ? 'file://' + parts[2] + '/' : windows ? 'file:///' + parts[0] + '/' : 'file:///';
   const tail = parts.slice(unc ? 3 : 1).map(segment => {
+    if (literal) return encodeURIComponent(segment);
     try {
       return encodeURIComponent(decodeURIComponent(segment));
     } catch {
@@ -43,17 +45,30 @@ export function displayPath(target: string) {
   } catch { return target; }
 }
 
-export type PreviewFormat = 'html' | 'markdown' | 'diff';
+export type PreviewFormat = 'html' | 'markdown' | 'diff' | 'svg';
 
 export function previewFormat(name: string): PreviewFormat | undefined {
+  if (/\.svg$/i.test(name)) return 'svg';
   if (/\.html?$/i.test(name)) return 'html';
   if (/\.(md|markdown)$/i.test(name)) return 'markdown';
   if (/\.(patch|diff)$/i.test(name)) return 'diff';
 }
 
+const mediaTypes = new Map(Object.entries({
+  png: 'image/png', apng: 'image/apng', jpg: 'image/jpeg', jpeg: 'image/jpeg', jfif: 'image/jpeg',
+  gif: 'image/gif', bmp: 'image/bmp', webp: 'image/webp', avif: 'image/avif', ico: 'image/x-icon',
+  mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', ogv: 'video/ogg',
+  mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac',
+  ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', weba: 'audio/webm',
+}));
+
+export function mediaType(name: string) {
+  return mediaTypes.get(/\.([^.]+)$/.exec(name)?.[1]?.toLowerCase() ?? '');
+}
+
 export function fileKind(name: string) {
-  if (/\.(?:png|jpe?g|gif|bmp|webp|avif)$/i.test(name)) return 'image';
-  if (/\.(?:mp4|webm|m4v|mov|ogv)$/i.test(name)) return 'video';
+  const media = mediaType(name)?.split('/')[0];
+  if (media === 'image' || media === 'video' || media === 'audio') return media;
   if (/\.docx$/i.test(name)) return 'word';
   if (/\.xlsx$/i.test(name)) return 'sheet';
   if (/\.pdf$/i.test(name)) return 'pdf';

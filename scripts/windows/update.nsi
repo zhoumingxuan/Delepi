@@ -7,6 +7,7 @@ SetCompressor /SOLID lzma
 ShowInstDetails show
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
+!include "${__FILEDIR__}\..\..\resources\start-menu.nsh"
 !define MUI_ICON "${ICON}"
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "更新完成"
@@ -100,6 +101,7 @@ Section
   ExecWait '"$OUTDIR\Delepi.exe" "$work\worker.cjs" "$INSTDIR" "$EXEDIR" "$installed"' $0
   IfErrors cleanup
   ${If} $0 == 0
+    !insertmacro DelepiStartMenuIcon "$SMPROGRAMS\Delepi.lnk"
     WriteRegStr SHELL_CONTEXT "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_GUID}" "DisplayVersion" "${VERSION}"
     StrCpy $reason ""
   ${ElseIf} ${FileExists} "$work\failure.txt"

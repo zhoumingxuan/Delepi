@@ -238,6 +238,7 @@ export const IPC_PROJECT_FILES = {
   UPLOAD_PROGRESS: 'project-files:upload-progress',
   UPLOAD_HISTORY: 'project-files:upload-history',
   LIST: 'project-files:list', READ: 'project-files:read', SAVE: 'project-files:save',
+  SEARCH_READ: 'project-files:search-read',
   SAVE_WORD: 'project-files:save-word',
   PREVIEW: 'project-files:preview', COPY: 'project-files:copy', SAVE_COPY: 'project-files:save-copy',
 } as const;
@@ -334,6 +335,7 @@ export const IPC_DIALOG = {
   SHOW_WORKSPACE: 'dialog:show-workspace',
   EDITOR_READY: 'dialog:editor-ready',
   OPEN_EDITOR: 'dialog:open-editor',
+  PANEL_VISIBILITY: 'dialog:panel-visibility',
   /** 打开文件选择对话框（渲染→主，invoke） */
   SHOW_OPEN: 'dialog:show-open',
 } as const;

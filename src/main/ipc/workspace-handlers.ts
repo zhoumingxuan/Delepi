@@ -17,6 +17,7 @@ import { loadWorkspaceProjects, removeWorkspaceProject, saveWorkspaceProject } f
 import { checkProjectSsh, closeProjectSsh, closeWindowProjects, openProjectSsh, retireTemporarySsh } from '../modules/ssh/client';
 import { refreshRemote } from '../modules/ssh/directory';
 import { list, readText, saveText } from '../modules/project-files/text';
+import { projectSearchReads } from '../modules/project-files/search';
 import { changes, versions } from '../modules/project-files/versions';
 import { projectGit } from '../modules/project-files/git';
 import { modify } from '../modules/project-files/tree';
@@ -81,7 +82,9 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () 
     panels.setLocked(locked);
     if (locked) smartEdit.stop();
   });
+  const searches = projectSearchReads();
   const releaseResources = () => {
+    searches.close();
     smartEdit.close();
     closeWindowProjects(ownerId, uploads.busy() ? uploads.stop() : undefined);
   };
@@ -137,6 +140,7 @@ export function registerWindowIpc(mainWindow: BrowserWindow, openMainWindow: () 
   handleFile(IPC_PROJECT_FILES.SMART_EDIT, (request: EditRequest) => panels.isLocked() && request.action === 'ask'
     ? Promise.resolve({ error: '请先解锁 Delepi。' }) : smartEdit.handle(request));
   handleFile(IPC_PROJECT_FILES.LIST, list);
+  handleFile(IPC_PROJECT_FILES.SEARCH_READ, searches.read);
   handleFile(IPC_PROJECT_FILES.REFRESH_REMOTE, refreshRemote);
   handleFile(IPC_PROJECT_FILES.SELECT_UPLOAD, uploads.select);
   handleFile(IPC_PROJECT_FILES.SELECT_DOWNLOAD, uploads.selectDownload);

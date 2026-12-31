@@ -1,5 +1,5 @@
 import type { BrowserWindow } from 'electron';
-import { IPC_SSH } from '../../shared/ipc-channels';
+import { IPC_DIALOG, IPC_SSH } from '../../shared/ipc-channels';
 import { projectSsh } from '../../shared/project-ssh';
 import type { TerminalRequest } from '../../shared/ssh-terminal';
 import { createTerminal } from '../modules/ssh/terminal';
@@ -7,6 +7,17 @@ import { createTerminal } from '../modules/ssh/terminal';
 export function registerWorkspacePanels(main: BrowserWindow) {
   const owner = main.webContents;
   const panels = new Map<string, BrowserWindow>();
+  const hidden = new Set<string>();
+  owner.ipc.on(IPC_DIALOG.PANEL_VISIBILITY, (event, name: string, visible: boolean) => {
+    if (event.senderFrame !== owner.mainFrame || locked || typeof visible !== 'boolean') return;
+    const panel = panels.get(name);
+    if (!panel || panel.isDestroyed()) return;
+    if (!visible) { hidden.add(name); panel.hide(); return; }
+    hidden.delete(name);
+    if (panel.isMinimized()) panel.restore();
+    panel.show();
+    panel.focus();
+  });
   const terminals = new Map<string, ReturnType<typeof createTerminal>>();
   let locked = false;
 
@@ -38,7 +49,7 @@ export function registerWorkspacePanels(main: BrowserWindow) {
   owner.on('did-create-window', (win, { url, frameName }) => {
     if (!panel(url, frameName)) return;
     panels.set(frameName, win);
-    win.once('closed', () => panels.delete(frameName));
+    win.once('closed', () => { panels.delete(frameName); hidden.delete(frameName); });
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('will-navigate', event => event.preventDefault());
     if (locked) win.hide();
@@ -48,6 +59,7 @@ export function registerWorkspacePanels(main: BrowserWindow) {
     terminals.clear();
     for (const win of panels.values()) win.destroy();
     panels.clear();
+    hidden.clear();
   }
   owner.once('destroyed', release);
   owner.on('render-process-gone', release);
@@ -57,9 +69,9 @@ export function registerWorkspacePanels(main: BrowserWindow) {
   function setLocked(next: boolean) {
     if (locked === next) return;
     locked = next;
-    for (const win of panels.values()) {
+    for (const [name, win] of panels) {
       if (locked) win.hide();
-      else win.showInactive();
+      else if (!hidden.has(name)) win.showInactive();
     }
   }
   return { setLocked, isLocked: () => locked };

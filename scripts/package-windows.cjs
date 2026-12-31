@@ -90,7 +90,7 @@ async function publishLocal(channel, unpacked, setupFile, packageType, lock, inv
     const plan = { schemaVersion: 3, ...receipt, packageType, dependencies: DEPENDENCIES, files: payload };
     const inputs = hash(JSON.stringify([lock.setup, lock.files, packageType,
       fingerprint(root, ['scripts/windows/update.nsi','scripts/windows/worker.cjs','scripts/windows/stop-installed.ps1','scripts/package-windows.cjs',
-        'resources/icon.ico','cert/DelepiDev.pfx','node_modules/esbuild/package.json'])]));
+        'resources/start-menu.nsh','resources/icon.ico','cert/DelepiDev.pfx','node_modules/esbuild/package.json'])]));
     const managed = join(output, 'managed-files.json');
     if (validUpdate(output, lock.update, inputs) && fs.existsSync(managed) && digest(managed) === lock.update.managed) {
       console.log('升级归档校验通过，复用',output);

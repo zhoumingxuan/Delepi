@@ -36,6 +36,7 @@ import { QuestionCircleOutlined } from '@ant-design/icons';
 import { UPDATE_BASE_URL_SOURCE_DEFAULT } from '@shared/update-constants';
 import { useSettings } from '../hooks/useSettings';
 import { useUpdateState } from '../hooks/useUpdateState';
+import { ThemeSetting } from './Appearance';
 import { ScreenLockSettings } from './ScreenLock';
 
 const { Title, Text, Paragraph } = Typography;
@@ -782,6 +783,8 @@ export function OtherSettingsTab() {
 
       <Divider style={{ margin: '8px 0 16px' }} />
 
+      <ThemeSetting />
+      <Divider style={{ margin: '12px 0 16px' }} />
       <ScreenLockSettings />
       <Divider style={{ margin: '8px 0 16px' }} />
       {/* ===== 总开关（真实启停 watch:start / watch:stop） ===== */}
@@ -846,7 +849,7 @@ export function OtherSettingsTab() {
           onChange={(value) => handleProviderTypeChange(value as MailProviderTypeLite)}
           options={MAIL_PROVIDER_OPTIONS}
         />
-        <Text type="secondary" style={hintStyle}>
+        <Text type="secondary" style={{ ...hintStyle, display: 'block', marginTop: token.marginXS }}>
           QQ邮箱使用内置端点，「其他」需填 IMAP/SMTP 参数。
         </Text>
 

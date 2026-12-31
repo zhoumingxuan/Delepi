@@ -68,9 +68,10 @@ textarea {
 }
 
 /* --- XMarkdown table styles --- */
-.x-markdown th,
-.x-markdown td {
-  white-space: nowrap;
+.chat-rich-markdown table :is(th, td) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: top;
 }
 
 /* --- Tool result chain styles --- */

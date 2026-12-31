@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, App, Button, Checkbox, Drawer, Input, Modal, Select, Spin } from 'antd';
+import { Alert, App, Button, Checkbox, Drawer, Input, Modal, Segmented, Select, Spin } from 'antd';
 import { BranchesOutlined, CompressOutlined, ExpandOutlined, FileOutlined, ReloadOutlined, RightOutlined, SearchOutlined } from '@ant-design/icons';
 import type { ChangeList, FileError, GitState, VersionRequest, VersionSource, VersionView } from '@shared/project-files';
+import { confirmGitInit, GitTimeline } from './GitTimeline';
 import { GitPanel } from './GitPanel';
 import { IPC_PROJECT_FILES } from '@shared/ipc-channels';
 import { projectLocation, relativeTo, type FileLocation } from '@shared/project-location';
@@ -84,7 +85,10 @@ export function ProjectChanges({ projectId, target, onIgnored, selected, select,
 }) {
   const [open, setOpen] = useState(false);
   const section = useRef<HTMLDivElement>(null);
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
+  const [timeline, setTimeline] = useState(false);
+  const [historyRefresh, setHistoryRefresh] = useState(0);
+  const viewingCacheHistory = useRef(false);
   const [data, setData] = useState<ChangeList | FileError | GitState | { uninitialized: true }>();
   const [folder, setFolder] = useState<string | null>('');
   const [repositories, setRepositories] = useState<string[]>([]);
@@ -100,11 +104,11 @@ export function ProjectChanges({ projectId, target, onIgnored, selected, select,
     if (loading || initializing) return;
     setInitializing(true);
     try {
-      const result = await window.electronAPI.projectFiles.versions({ action: 'init', target });
-      if (result && 'error' in result) return message.error(result.error);
-      refreshTree();
-      reload.current(true);
-    } catch { message.error('无法建立 Git 仓库，请检查目录权限'); }
+      if (await confirmGitInit(target, modal)) {
+        refreshTree();
+        reload.current(true);
+      }
+    } catch (error) { message.error(error instanceof Error ? error.message : '无法建立 Git 仓库，请检查目录权限'); }
     finally { setInitializing(false); }
   }
   function choose(value: string | null) {
@@ -112,6 +116,7 @@ export function ProjectChanges({ projectId, target, onIgnored, selected, select,
     expandedList.current = true;
     setOpen(true);
     if (folder === value) return reload.current(true);
+    setTimeline(false);
     setFolder(value);
     setData(undefined);
     setFilter('');
@@ -131,8 +136,8 @@ export function ProjectChanges({ projectId, target, onIgnored, selected, select,
         if ('error' in result || 'root' in result || 'uninitialized' in result) return result;
         if (!('cache' in result)) return { error: '无法读取仓库状态' };
       }
-      // SFTP 缓存比较需要读取文件内容，只有查看列表时才做。
-      if (disposed || !expandedList.current) return;
+      // 时间线只读本机提交，无需定时下载已跟踪文件来比较。
+      if (disposed || !expandedList.current || (viewingCacheHistory.current && !discover)) return;
       const result = await api.changes(target);
       if ('uninitialized' in result && result.uninitialized) {
         if (!disposed && folder === null) setFolder('');
@@ -167,7 +172,7 @@ export function ProjectChanges({ projectId, target, onIgnored, selected, select,
         }
       }
     }
-    reload.current = discover => void refresh(discover);
+    reload.current = discover => void refresh(discover, true);
     const applied = (event: Event) => {
       if (relativeTo(root, (event as CustomEvent<FileLocation>).detail)) void refresh(false, true);
     };
@@ -207,7 +212,12 @@ export function ProjectChanges({ projectId, target, onIgnored, selected, select,
   const cache = remote && (!!list || folder === null);
   const showCache = remote && (folder === null || native?.hasCache || (cache && choices.length > 1));
   const expandLabel = expanded ? '恢复目录和更改' : '展开更改面板';
-  return <div ref={section} className="project-changes" aria-busy={loading || busy} data-open={open} data-expanded={open && expanded}>
+  const showTimeline = timeline && !!(native || list);
+  useEffect(() => {
+    viewingCacheHistory.current = showTimeline && !!list;
+  }, [showTimeline, list]);
+  const count = native ? new Set(native.files.map(f => f.relative)).size : list?.files.length;
+  return <div ref={section} className="project-changes" data-timeline={showTimeline} aria-busy={loading || busy} data-open={open} data-expanded={open && expanded}>
     {(loading || busy) && <span className="git-progress" role="progressbar" aria-label={loading ? '正在检查更改' : '正在执行 Git 操作'} />}
     <div className="changes-toolbar">
       <button className="changes-heading" aria-expanded={open} aria-label={open ? '收起更改' : '查看更改'}
@@ -217,8 +227,8 @@ export function ProjectChanges({ projectId, target, onIgnored, selected, select,
           select('');
           if (!open) reload.current(true);
         }}>
-        <RightOutlined rotate={open ? 90 : 0} /><BranchesOutlined />更改
-        {(native || (open && list)) && <span>{native ? new Set(native.files.map(f => f.relative)).size : list?.files.length}</span>}
+        <RightOutlined rotate={open ? 90 : 0} /><BranchesOutlined />{open && (native || list) ? 'Git' : '更改'}
+        {!open && native && <span>{count}</span>}
       </button>
       {open && (showCache || choices.length > 1 || native?.prefix) &&
         <Select size="small" variant="borderless" aria-label="选择 Git 仓库" disabled={busy || initializing} className="git-repository"
@@ -230,12 +240,29 @@ export function ProjectChanges({ projectId, target, onIgnored, selected, select,
       {open && cache && !showCache && choices.length === 1 && <small>本机缓存</small>}
       {open && (native || list || uninitialized) && <Button size="small" type="text" icon={<ReloadOutlined />}
         title="刷新 Git 状态" aria-label="刷新 Git 状态" loading={loading} disabled={loading || busy || initializing}
-        onClick={() => reload.current(true)} />}
-      {open && native && <Button size="small" type="text" title={expandLabel} aria-label={expandLabel}
+        onClick={() => { reload.current(true); if (showTimeline) setHistoryRefresh(n => n + 1); }} />}
+      {open && (native || showTimeline) && <Button size="small" type="text" title={expandLabel} aria-label={expandLabel}
         icon={expanded ? <CompressOutlined /> : <ExpandOutlined />} onClick={() => setExpanded(value => !value)} />}
-      {open && list && rows.length > 0 && <Button type="link" size="small" disabled={!rows.some(file => !file.staged)}
+      {open && !showTimeline && list && rows.length > 0 && <Button type="link" size="small" disabled={!rows.some(file => !file.staged)}
         onClick={() => setBatch({ ...list, files: rows })}>批量提交</Button>}
     </div>
+    {open && (native || list) && <Segmented size="small" block aria-label="Git 视图" disabled={busy}
+      value={showTimeline ? 'history' : 'changes'} options={[
+        { label: '更改 ' + count, value: 'changes' }, { label: '时间线', value: 'history' },
+      ]} onChange={value => {
+        select('');
+        setTimeline(value === 'history');
+        if (list && value === 'changes') reload.current(true);
+      }} />}
+    {open && showTimeline && <GitTimeline
+      key={JSON.stringify([folder, native?.root, native?.branch, native?.head, list?.last, historyRefresh])}
+      target={target} folder={folder ?? ''} root={native?.root ?? project} head={native?.head ?? list?.last ?? ''}
+      branch={native?.branch ?? ''} cache={!!list} restricted={!!native?.prefix}
+      busy={busy} setBusy={setBusy} refresh={tree => {
+        setTimeline(false);
+        if (tree) refreshTree();
+        reload.current(true);
+      }} />}
     {open && uninitialized && !loading &&
       <Button size="small" icon={<BranchesOutlined />} loading={initializing} disabled={loading} onClick={initialize}
         title={remote ? '在本机建立远端文件的版本缓存' : '在项目目录建立 Git 仓库'}>
@@ -246,7 +273,7 @@ export function ProjectChanges({ projectId, target, onIgnored, selected, select,
     {open && native && <GitPanel key={native.root + native.branch} target={target} folder={folder ?? ''} state={native}
       busy={busy} setBusy={setBusy} loading={loading} historyOpen={!!selected}
       refresh={tree => { if (tree) refreshTree(); reload.current(); }} />}
-    {open && !native && <>
+    {open && !native && !showTimeline && <>
     {list && (list.files.length > 8 || filter) && <Input size="small" prefix={<SearchOutlined />} allowClear
       placeholder="筛选文件" value={filter} onChange={e => setFilter(e.target.value)} />}
     {data && 'error' in data ? <div role="alert" className="remote-state">{data.error}

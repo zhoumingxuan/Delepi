@@ -44,6 +44,8 @@ export function WorkspaceStatus({ children }: { children: ReactNode }) {
   return status && createPortal(children, status);
 }
 
+export function useResetLayout() { return useContext(Dock).reset; }
+
 export function usePaneSide(pane: Pane) {
   return useContext(Dock).layout[pane];
 }

@@ -61,8 +61,8 @@ const ALLOWED_URI_REGEXP =
 const blockquoteStyle: CSSProperties = {
   margin: '0.25rem 0',
   paddingLeft: '1rem',
-  borderLeft: '2px solid #e5e7eb',
-  color: '#4b5563',
+  borderLeft: '3px solid light-dark(#bed0e5, #546e91)',
+  color: 'light-dark(#4b5563, #bccce1)',
 };
 
 const codeBlockSurface = 'hsl(220, 13%, 18%)';
@@ -72,9 +72,13 @@ const codeBlockBorder = 'rgba(255, 255, 255, 0.08)';
 
 const inlineCodeStyle: CSSProperties = {
   padding: '0.1rem 0.35rem',
-  border: '1px solid #e5e7eb',
+  border: '1px solid light-dark(#dce5f0, #3d526e)',
   borderRadius: 4,
-  background: '#f8fafc',
+  background: 'light-dark(#f1f5f9, #25364b)',
+  color: 'light-dark(#1b426b, #c6e1ff)',
+  whiteSpace: 'pre-wrap',
+  overflowWrap: 'anywhere',
+  boxDecorationBreak: 'clone',
   fontSize: '0.92em',
 };
 
@@ -170,6 +174,10 @@ function resolveChartPayload(
 
 function PreWrapper({ children }: ComponentProps) {
   return <>{children}</>;
+}
+
+function MarkdownTable({ children }: ComponentProps) {
+  return <div className="markdown-table-scroll"><table>{children}</table></div>;
 }
 
 function CodeRenderer({
@@ -461,7 +469,7 @@ export const RichMarkdown = memo(function RichMarkdown({
 }) {
   return (
     <XMarkdown
-      className="chat-rich-markdown x-markdown-light"
+      className="chat-rich-markdown"
       content={content}
       config={markdownConfig}
       openLinksInNewTab
@@ -469,6 +477,7 @@ export const RichMarkdown = memo(function RichMarkdown({
       streaming={streaming}
       components={{
         pre: PreWrapper,
+        table: MarkdownTable,
         code: CodeRenderer,
         a: LinkRenderer,
         img: ImageRenderer,

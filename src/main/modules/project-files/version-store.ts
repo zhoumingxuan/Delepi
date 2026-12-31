@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { lstat, mkdir, realpath, unlink } from 'node:fs/promises';
+import { lstat, realpath, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { setupEnvironment } from 'dugite/build/lib/git-environment';
@@ -44,7 +44,7 @@ export async function checkMissingLocalRepo(cwd: string) {
   }
 }
 
-function cacheDir(target: Exclude<ProjectRoot, string>) {
+export function cacheDir(target: Exclude<ProjectRoot, string>) {
   const ssh = projectSsh(target);
   if (!ssh) throw new ProjectFileError('请检查远端项目目录');
   const key = targetKey({ kind: 'ssh', projectId: '', ssh });
@@ -66,14 +66,17 @@ export function gitAt(cwd: string, signal?: AbortSignal) {
     GIT_LITERAL_PATHSPECS: '1', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C',
   }, base);
   return (args: string[], input?: Buffer, index?: string) => new Promise<Buffer>((resolve, reject) => {
+    // check-ignore 不接受 literal 路径魔法，输入由调用方按 NUL 分隔并添加 ./ 前缀。
+    const checkIgnore = args[2] === 'check-ignore' && args[0] === '--git-dir=.' && args[1] === '--work-tree=.';
     const child = execFile(gitLocation, ['--no-pager', '-c', 'core.quotepath=false',
       '-c', 'core.fsmonitor=false', '-c', 'color.ui=false', ...args], {
-      cwd, env: index ? { ...env, GIT_INDEX_FILE: index } : env,
+      cwd, env: checkIgnore ? { ...env, GIT_LITERAL_PATHSPECS: '0' } : index ? { ...env, GIT_INDEX_FILE: index } : env,
       signal, windowsHide: true,
       timeout: ['fetch', 'pull', 'push'].includes(args[0]) ? PROJECT_REMOTE_TIMEOUT_MS : 20_000,
       maxBuffer: gitOutputLimit(args), encoding: 'buffer',
     }, (error, stdout, stderr) => {
-      if (!error || (error.code === 1 && args[0] === 'diff' && args[1] === '--no-index')) return resolve(stdout);
+      if (!error || (error.code === 1 && ((args[0] === 'diff' && args[1] === '--no-index') ||
+        checkIgnore))) return resolve(stdout);
       const reason = stderr.toString().trim();
       reject(new ProjectFileError(signal?.aborted ? '已取消' :
         error.code === 'ENOENT' ? '未找到内置 Git 或项目目录' :
@@ -83,16 +86,12 @@ export function gitAt(cwd: string, signal?: AbortSignal) {
   });
 }
 
-export async function openStore(target: ProjectRoot, create = false, signal?: AbortSignal) {
+export async function openStore(target: ProjectRoot, signal?: AbortSignal) {
   const remote = typeof target !== 'string';
   let cwd: string;
   if (remote) {
     cwd = cacheDir(target);
-    if (!await hasCache(target)) {
-      if (!create) throw new MissingRepository(true);
-      await mkdir(cwd, { recursive: true, mode: 0o700 });
-      await gitAt(cwd, signal)(['init', '--initial-branch=main', '--bare']);
-    }
+    if (!await hasCache(target)) throw new MissingRepository(true);
   } else {
     if (!path.isAbsolute(target)) throw new ProjectFileError('请设置本机项目目录');
     cwd = await realpath(target);
@@ -106,9 +105,7 @@ export async function openStore(target: ProjectRoot, create = false, signal?: Ab
   } catch (error) {
     if (remote || !isMissingRepository(error)) throw error;
     await checkMissingLocalRepo(cwd);
-    if (!create) throw new MissingRepository(false);
-    await git(['init', '--initial-branch=main']);
-    prefix = '';
+    throw new MissingRepository(false);
   }
   const head = (await text('rev-parse', '--revs-only', 'HEAD')).trim();
   const history = async (file: string) => {

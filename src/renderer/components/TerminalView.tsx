@@ -1,24 +1,30 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { Dropdown } from 'antd';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
+import { SearchAddon } from '@xterm/addon-search';
 import type { ProjectSsh } from '@shared/project-ssh';
 import type { TerminalRequest } from '@shared/ssh-terminal';
 import { usePanelDocument } from './PanelWindow';
+import { highlightLimit, useTerminalTools } from './TerminalTools';
 import '@xterm/xterm/css/xterm.css';
 
-export default function TerminalView({ id, target, visible, restore }: {
-  id: string; target: ProjectSsh; visible: boolean; restore?: ReactNode;
+export default function TerminalView({ id, target, visible, restore, tools }: {
+  id: string; target: ProjectSsh; visible: boolean; restore?: ReactNode; tools: HTMLDivElement | null;
 }) {
   const doc = usePanelDocument();
   const mount = useRef<HTMLDivElement>(null);
-  const view = useRef<{ terminal: Terminal; resize: () => void; connect: () => void }>(null);
+  const [view, setView] = useState<{ terminal: Terminal; search: SearchAddon; resize: () => void; connect: () => void }>();
   const [status, setStatus] = useState({ ready: false, reason: '' });
+  const actions = useTerminalTools(view, doc, visible, status.ready);
 
   useEffect(() => {
     const host = mount.current!;
     const api = window.electronAPI.ssh.terminal;
     const send = (request: TerminalRequest) => api.send(id, request);
     const terminal = new Terminal({
+      allowProposedApi: true, // 查找插件使用 xterm 的匹配高亮接口。
       cursorBlink: true, disableStdin: true, scrollback: 5000, fontSize: 14, lineHeight: 1.2,
       fontFamily: 'Consolas, "Liberation Mono", Menlo, monospace',
       theme: {
@@ -27,7 +33,9 @@ export default function TerminalView({ id, target, visible, restore }: {
       },
     });
     const fit = new FitAddon();
+    const search = new SearchAddon({ highlightLimit });
     terminal.loadAddon(fit);
+    terminal.loadAddon(search);
     terminal.open(host);
     let ready = false;
     let generation = 0;
@@ -42,7 +50,7 @@ export default function TerminalView({ id, target, visible, restore }: {
       resize();
       send({ action: 'open', target, cols: terminal.cols, rows: terminal.rows });
     };
-    view.current = { terminal, resize, connect };
+    setView({ terminal, search, resize, connect });
     const unsubscribe = api.listen(id, event => {
       if (event.state === 'output') {
         const current = generation;
@@ -59,26 +67,6 @@ export default function TerminalView({ id, target, visible, restore }: {
     });
     terminal.onData(data => { if (ready) send({ action: 'input', data }); });
     terminal.onResize(({ cols, rows }) => { if (ready) send({ action: 'resize', cols, rows }); });
-    terminal.attachCustomKeyEventHandler(e => {
-      if ((!e.ctrlKey && !e.metaKey) || e.altKey) return true;
-      const key = e.key.toLowerCase();
-      const clipboard = host.ownerDocument.defaultView!.navigator.clipboard;
-      if (key === 'c' && terminal.hasSelection()) {
-        if (e.type === 'keydown') void clipboard.writeText(terminal.getSelection());
-        return false;
-      }
-      if (key === 'v' && e.shiftKey) {
-        if (e.type === 'keydown' && ready) {
-          e.preventDefault();
-          const current = generation;
-          void clipboard.readText().then(text => {
-            if (current === generation && ready) terminal.paste(text);
-          });
-        }
-        return false;
-      }
-      return true;
-    });
     // StrictMode 的首次试挂载结束后才建立连接。
     const start = setTimeout(connect, 0);
     return () => {
@@ -86,35 +74,41 @@ export default function TerminalView({ id, target, visible, restore }: {
       generation++;
       unsubscribe();
       terminal.dispose();
-      view.current = null;
       send({ action: 'close' });
     };
   }, [id, target]);
 
   useEffect(() => {
     const host = mount.current!;
-    const instance = view.current;
-    if (!visible || !instance || host.ownerDocument !== doc) return;
-    instance.terminal.open(host);
-    const observer = new doc.defaultView!.ResizeObserver(instance.resize);
+    if (!visible || !view || host.ownerDocument !== doc) return;
+    view.terminal.open(host);
+    const observer = new doc.defaultView!.ResizeObserver(view.resize);
     observer.observe(host);
-    instance.resize();
-    instance.terminal.focus();
+    view.resize();
+    view.terminal.focus();
     return () => observer.disconnect();
-  }, [doc, visible]);
+  }, [doc, visible, view]);
 
   function retry() {
-    view.current?.terminal.write('\x1b[?1049l\x1b[!p\x1b[0m\r\n\x1b[90m── 新连接 ──\x1b[0m\r\n');
-    view.current?.connect();
-    view.current?.terminal.focus();
+    if (!view) return;
+    // 普通缓冲区也执行 1049l 会把光标移回旧位置，覆盖断开前的输出。
+    const leaveAlt = view.terminal.buffer.active.type === 'alternate' ? '\x1b[?1049l' : '';
+    view.terminal.write(leaveAlt + '\x1b[!p\x1b[0m\r\n\x1b[90m── 新连接 ──\x1b[0m\r\n');
+    view.connect();
+    view.terminal.focus();
   }
   return <section className="terminal-view" hidden={!visible} onKeyDown={e => e.stopPropagation()}>
+    {tools && createPortal(actions.buttons, tools)}
     {(restore || !status.ready) && <div className="terminal-state" role="status">
       {restore && <span title={target.directory}>{target.directory}</span>}
       {!status.ready && (status.reason || '正在连接')}
       {status.reason && <button type="button" onClick={retry}>重新连接</button>}
+      {restore && <div className="terminal-actions">{actions.buttons}</div>}
       {restore}
     </div>}
-    <div className="terminal-mount" ref={mount} />
+    {actions.panel}
+    <Dropdown trigger={['contextMenu']} menu={actions.menu} destroyOnHidden>
+      <div className="terminal-mount" ref={mount} onKeyDownCapture={actions.keyDown} onPasteCapture={actions.pasteEvent} />
+    </Dropdown>
   </section>;
 }

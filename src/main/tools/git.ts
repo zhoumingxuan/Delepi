@@ -73,7 +73,7 @@ async function query(input: unknown, { executionTarget, signal }: ToolRuntimeCon
       (file && !['status', 'diff', 'log', 'show', 'ls-files'].includes(op))) {
     throw new ProjectFileError('不支持该 Git 命令或参数');
   }
-  const store = await openStore(target, false, signal);
+  const store = await openStore(target, signal);
   if (typeof target !== 'string' && (op === 'status' || op === 'diff')) {
     if (args.some(arg => !['-s', '--short', '--porcelain', 'HEAD', '--name-only', '--name-status'].includes(arg))) {
       throw new ProjectFileError('远端仅支持工作文件与本机版本对比');

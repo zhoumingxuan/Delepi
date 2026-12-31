@@ -620,7 +620,7 @@ export const ChatArea = memo(function ChatArea({
           className="chat-message-list"
           style={{
             width: '100%',
-            maxWidth: 880,
+            maxWidth: 'clamp(880px, 51vw, 1120px)',
             minHeight: '100%',
             margin: '0 auto',
             paddingTop: '0.75rem',

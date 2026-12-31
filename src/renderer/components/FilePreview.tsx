@@ -1,8 +1,8 @@
 import { useFileChanges } from '../hooks/useFileChanges';
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Alert, Button } from 'antd';
 import { CodeHighlighter } from '@ant-design/x';
-import { copyText, fileKind, localUrl, type WorkspaceFile } from '../lib/workspace-files';
+import { copyText, fileKind, localUrl, mediaType, type WorkspaceFile } from '../lib/workspace-files';
 import type { WordMode } from './WordPreview';
 import { notifyFileSaved } from './SmartEdit';
 import { DiffView } from './DiffView';
@@ -16,6 +16,28 @@ const WordPreview = lazy(() => import('./WordPreview'));
 const SheetPreview = lazy(() => import('./SheetPreview'));
 const PdfPages = lazy(() => import('./PdfPages'));
 const failure = '预览不可用，请打开原文件查看';
+
+function MediaPlayer({ kind, url, name, visible, onError }: {
+  kind: 'audio' | 'video'; url: string; name: string; visible: boolean; onError: () => void;
+}) {
+  const player = useRef<HTMLMediaElement | null>(null);
+  useEffect(() => {
+    const node = player.current!;
+    node.src = url;
+    return () => {
+      node.pause();
+      node.removeAttribute('src');
+      node.load();
+    };
+  }, [url]);
+  useEffect(() => { if (!visible) player.current?.pause(); }, [visible]);
+
+  const Player = kind;
+  return <div className="media-player">
+    {kind === 'audio' && <span title={name}>{name}</span>}
+    <Player ref={node => { player.current = node; }} aria-label={name} controls preload="metadata" onError={onError} />
+  </div>;
+}
 
 function SourceFile({ location, name }: { location: ReadPath; name: string }) {
   const [doc, setDoc] = useState<TextDocument>();
@@ -58,14 +80,15 @@ async function versionOf(data: ArrayBuffer) {
   return Array.from(hash, n => n.toString(16).padStart(2, '0')).join('');
 }
 
-export default function FilePreview({ file, conversationId, onQuote, editor, wordMode, onWordMode, onWordSelection, copyOpen }: {
+export default function FilePreview({ file, conversationId, onQuote, editor, visible, wordMode, onWordMode, onWordSelection, copyOpen }: {
   onWordSelection?: (text: string) => void;
   wordMode: WordMode; onWordMode: (mode: WordMode) => void; copyOpen: boolean;
-  editor: boolean;
+  editor: boolean; visible: boolean;
   file: WorkspaceFile; conversationId: string | null; onQuote?: (excerpt: string) => void;
 }) {
   const kind = fileKind(file.name);
   const [content, setContent] = useState<React.ReactNode>();
+  const [mediaUrl, setMediaUrl] = useState<string>();
   const [progress, setProgress] = useState<number>();
   const [failed, setFailed] = useState('');
   const [external, setExternal] = useState<'save' | 'rename' | 'delete'>();
@@ -91,6 +114,7 @@ export default function FilePreview({ file, conversationId, onQuote, editor, wor
     setFailed('');
     setOfficeData(undefined);
     setPdfSource(undefined);
+    setMediaUrl(undefined);
     let blob = '';
     const controller = new AbortController();
     const { signal } = controller;
@@ -104,8 +128,8 @@ export default function FilePreview({ file, conversationId, onQuote, editor, wor
         setContent(<SourceFile name={file.name} location={location} />);
         return;
       }
-      const media = kind === 'video' || kind === 'image';
-      let url = media && location.kind === 'local' ? localUrl(location.path) : undefined;
+      const type = mediaType(file.name);
+      let url = type && location.kind === 'local' ? localUrl(location.path, true) : undefined;
       if (url) {
         const metadata = await window.electronAPI.projectFiles.preview(location, 'size');
         if ('error' in metadata) throw Error(metadata.error);
@@ -122,15 +146,13 @@ export default function FilePreview({ file, conversationId, onQuote, editor, wor
           setOfficeData(data);
           return;
         }
-        const type = /\.webm$/i.test(file.name) ? 'video/webm' : '';
-        const mediaData = await source.mediaBlob(type, setProgress);
+        const mediaData = await source.mediaBlob(type ?? '', setProgress);
         if (signal.aborted) return;
         url = blob = URL.createObjectURL(mediaData);
       }
       if (signal.aborted) return;
-      setContent(kind === 'video'
-        ? <video controls preload="metadata" src={url} onError={() => setFailed(failure)} />
-        : <PreviewImage src={url} alt={file.name} />);
+      if (kind === 'image') setContent(<PreviewImage src={url} alt={file.name} />);
+      else setMediaUrl(url);
     }
     void load().catch(error => {
       if (!signal.aborted) setFailed(error instanceof Error && !error.message.includes('IPC') ? error.message : failure);
@@ -141,6 +163,10 @@ export default function FilePreview({ file, conversationId, onQuote, editor, wor
   function preview() {
     if (failed) return <Alert type="warning" title={failed}
       action={<Button size="small" onClick={() => setRevision(n => n + 1)}>重试</Button>} />;
+    if ((kind === 'audio' || kind === 'video') && mediaUrl) {
+      return <MediaPlayer kind={kind} name={file.name} url={mediaUrl} visible={visible}
+        onError={() => setFailed('无法播放此文件，请检查文件是否完整或使用支持该编码的播放器。')} />;
+    }
     if (kind === 'pdf' && pdfSource) return <PdfPages source={pdfSource} onQuote={onQuote} />;
     if (kind === 'sheet' && officeData) return <SheetPreview data={officeData} onQuote={onQuote} />;
     if (kind === 'word' && officeData) return <WordPreview onSelection={onWordSelection}
@@ -148,7 +174,7 @@ export default function FilePreview({ file, conversationId, onQuote, editor, wor
       onSave={file.uploaded || copyOpen || external ? undefined : saveWord} />;
     return content ?? <FileLoading progress={progress} />;
   }
-  const view = <div className="file-preview">
+  const view = <div className="file-preview" data-kind={kind}>
     {external && <Alert type="warning" title={external === 'save' ? '文件已在其他窗口更改。请先复制要保留的修改，退出编辑后将刷新预览。'
       : external === 'rename' ? '文件或上级目录已改名，请从新位置打开。' : '文件已删除，当前显示的是此前的预览。'} />}
     <Suspense fallback={<FileLoading />}>{preview()}</Suspense>

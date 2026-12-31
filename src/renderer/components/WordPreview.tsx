@@ -5,6 +5,7 @@ import { composeFontConfiguration } from '@docx-editor.dev/core';
 import { DocxEditor, LocaleProvider, useChromeTranslate, useDocxEditor, useDocumentSearch, useEditorState, useFontFamily } from '@docx-editor.dev/react';
 import zhCN from '@docx-editor.dev/i18n/zh-CN';
 import '@docx-editor.dev/core/styles/editor.css';
+import { useAppearance } from './Appearance';
 import { wordReadOnlyReason } from '@shared/word-document';
 
 export type WordMode = 'view' | 'editing' | 'dirty' | 'saving';
@@ -125,6 +126,7 @@ function WordPages({ editing, saving, children }: {
 }
 
 export default function WordPreview({ data, mode, onMode, onSave, remote, onSelection }: WordProps) {
+  const { theme } = useAppearance();
   const { message, modal } = App.useApp();
   const container = useRef<HTMLDivElement>(null);
   const input = useRef<InputRef>(null);
@@ -193,7 +195,7 @@ export default function WordPreview({ data, mode, onMode, onSave, remote, onSele
       if (key === 'f') input.current?.focus({ cursor: 'all' });
       else void save();
     }}>
-      <DocxEditor.Root key={revision} document={data} fonts={fonts} locale="zh-CN" colorMode="light"
+      <DocxEditor.Root key={revision} document={data} fonts={fonts} locale="zh-CN" colorMode={theme}
         zoomMode={actual ? actualSize : fit} zoom={1} mode={editing ? 'edit' : 'view'}
         onReady={setEditor} onChange={change => {
           if (!change.source && mode === 'editing' && editing) onMode('dirty');

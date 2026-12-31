@@ -4,21 +4,23 @@ import {
   type DragEvent, type ReactElement, type ReactNode, type RefObject,
 } from 'react';
 import { Button, Dropdown, Spin } from 'antd';
-import { CloseOutlined, EditOutlined, EyeOutlined, SplitCellsOutlined, MergeCellsOutlined, ImportOutlined, HolderOutlined, MinusOutlined, LayoutOutlined, ExpandOutlined } from '@ant-design/icons';
+import { CloseOutlined, EditOutlined, EyeOutlined, SplitCellsOutlined, MergeCellsOutlined, ImportOutlined, MinusOutlined, LayoutOutlined, ExpandOutlined } from '@ant-design/icons';
 import { createEditingFiles } from '../lib/editing-files';
 import { displayPath, fileKind, previewFormat, type PreviewFormat, type WorkspaceFile } from '../lib/workspace-files';
 import '../styles/editor-workspace.css';
 import { DockClose, DockTitle } from './DockLayout';
-import { PanelWindow, WindowButton, separateWindow } from './PanelWindow';
+import { showPanel } from './WorkspaceViews';
+import { PanelWindow, WindowButton, separateWindow, dragBack } from './PanelWindow';
 
 const TextEditor = lazy(() => import('./TextEditor'));
 type Group = 0 | 1;
 type Tab = {
-  popup?: Window;
+  popup?: Window; jump?: WorkspaceFile['jump'];
   id: string; file: WorkspaceFile; preview?: PreviewFormat; group: Group; active: boolean; dirty: boolean;
   guard: RefObject<((action: () => void) => void) | null>;
 };
 export type DocumentPanel = {
+  visible: boolean;
   guard: Tab['guard'];
   close: () => void;
   setDirty: (dirty: boolean) => void;
@@ -78,7 +80,7 @@ function fileAt(target: string): WorkspaceFile {
   return { target, name: target.slice(target.lastIndexOf(target.startsWith('/') ? '/' : '\\') + 1) };
 }
 function newTab(file: WorkspaceFile, group: Group, preview?: PreviewFormat): Tab {
-  return { id: fileKey(file), file, preview, group, active: true, dirty: false, guard: { current: null } };
+  return { id: fileKey(file), file, preview, jump: file.jump, group, active: true, dirty: false, guard: { current: null } };
 }
 
 export function useEditorWorkspace(initialPath?: string | null) {
@@ -99,9 +101,9 @@ export function useEditorWorkspace(initialPath?: string | null) {
     const tabs = current.current;
     const match = tabs.find(t => t.id === id);
     if (match) {
-      if (match.popup) match.popup.focus();
+      if (match.popup) showPanel(match.popup);
       else minimize(false);
-      set(prev => activate(prev.map(t => t.id === id && t.preview !== preview ? { ...t, preview } : t), id));
+      set(prev => activate(prev.map(t => t.id === id && (t.preview !== preview || file.jump) ? { ...t, preview, jump: file.jump } : t), id));
       return;
     }
     // 同一路径在不同项目中有独立的文档和窗口。
@@ -114,14 +116,14 @@ export function useEditorWorkspace(initialPath?: string | null) {
     const tab = newTab(file, popup ? 0 : focused.current, preview);
     tab.popup = popup;
     set(prev => activate([...prev, tab], id));
-    if (popup) popup.focus();
+    if (popup) showPanel(popup);
     else minimize(false);
   }, [set]);
   const openFile = useCallback((path: string, standalone: boolean) => {
     const file = fileAt(path);
     const id = fileKey(file);
     const existing = current.current.find(tab => tab.id === id);
-    if (existing?.popup && !existing.popup.closed) return existing.popup.focus();
+    if (existing?.popup && !existing.popup.closed) return showPanel(existing.popup);
     if (standalone && existing?.active) {
       window.electronAPI.showWorkspace?.();
       return;
@@ -146,7 +148,18 @@ export function useEditorWorkspace(initialPath?: string | null) {
   const move = useCallback((tab: Tab, popup?: Window) => {
     const tabs = current.current;
     const dock = tabs.find(t => !t.popup);
-    if (!popup && dock && scope(dock.file) !== scope(tab.file)) return;
+    if (!popup && dock && tab.popup && scope(dock.file) !== scope(tab.file)) {
+      // 项目不同则整组交换，避免把另一个项目的草稿混入当前编辑区。
+      const other = tab.popup;
+      const active = tabs.find(t => !t.popup && t.active && t.group === focused.current) ?? dock;
+      set(prev => activate(prev.map(t => t.popup === other ? { ...t, popup: undefined }
+        : !t.popup ? { ...t, popup: other, group: 0 as const, active: t === active } : t), tab.id));
+      other.document.title = active.file.name + ' · Delepi';
+      showPanel(other);
+      minimize(false);
+      window.electronAPI.showWorkspace?.();
+      return;
+    }
     set(prev => {
       const next = prev.map(t => t.id === tab.id ? { ...t, popup, group: 0 as const, active: false } : t);
       return popup ? normalize(next) : activate(next, tab.id);
@@ -200,7 +213,8 @@ function TabBar({ item, workspace }: { item: Tab; workspace: Workspace }) {
             <button role="tab" aria-selected={t.active} aria-label={t.file.name + (same ? ' · ' + place + ' ' + path : '')}
               aria-description={t.dirty ? '未保存' : undefined}
               title={place + ' · ' + path + (t.dirty ? ' · 未保存' : '')}
-              draggable={!item.popup} onDragStart={e => {
+              draggable onDragStart={e => {
+                if (t.popup) return dragBack(e, () => workspace.move(t));
                 e.dataTransfer.effectAllowed = 'move';
                 e.dataTransfer.setData(dragType, t.id);
               }}
@@ -258,37 +272,6 @@ export function EditorWorkspace({ workspace, docked, wide, onToggle, standalone,
   renderPreview: (file: WorkspaceFile, panel: DocumentPanel) => ReactNode;
 }) {
   const { tabs, panels, set, focused, minimize, minimized } = workspace;
-  const [returning, setReturning] = useState<Tab>();
-  const [over, setOver] = useState(false);
-  useLayoutEffect(() => {
-    if (!returning) return;
-    function enter(event: globalThis.DragEvent) {
-      if (!event.dataTransfer) return;
-      event.preventDefault();
-      event.stopPropagation();
-      event.dataTransfer.dropEffect = 'move';
-      setOver(true);
-    }
-    function leave(event: globalThis.DragEvent) {
-      if (!event.relatedTarget) setOver(false);
-    }
-    function putBack(event: globalThis.DragEvent) {
-      enter(event);
-      setOver(false);
-      setReturning(undefined);
-      if (standalone) showChat();
-      if (returning) workspace.move(returning);
-      window.focus();
-    }
-    window.addEventListener('dragover', enter, true);
-    window.addEventListener('dragleave', leave, true);
-    window.addEventListener('drop', putBack, true);
-    return () => {
-      window.removeEventListener('dragover', enter, true);
-      window.removeEventListener('dragleave', leave, true);
-      window.removeEventListener('drop', putBack, true);
-    };
-  }, [returning, workspace.move, standalone, showChat]);
   const [vertical, stack] = useState(false);
   const [drop, hint] = useState<Group>();
   const panel = useRef<HTMLDivElement>(null);
@@ -304,18 +287,14 @@ export function EditorWorkspace({ workspace, docked, wide, onToggle, standalone,
   }
   function body(tab: Tab) {
     const surface = standalone && !tab.popup;
-    const canReturn = !panels.length || scope(tab.file) === scope(panels[0].file);
+    const swap = tab.popup && panels.length && scope(tab.file) !== scope(panels[0].file);
+    const returnLabel = swap ? '与主窗口交换编辑区' : '放回主窗口';
     const multiple = tab.popup ? tabs.some(t => t !== tab && t.popup === tab.popup) : panels.length > 1;
     const heading = !multiple && <>
       <FileLabel tab={tab} workspace={workspace}>
-        <strong title={tab.popup && canReturn ? '拖回主窗口' : tab.file.target} draggable={!!tab.popup && canReturn}
-          onDragStart={event => {
-            if (!tab.popup || !canReturn) return;
-            event.dataTransfer.effectAllowed = 'move';
-            event.dataTransfer.setData('application/x-delepi-return', 'editor');
-            setReturning(tab);
-          }} onDragEnd={() => { setOver(false); setReturning(undefined); }}>
-          {tab.popup && canReturn && <HolderOutlined />}{tab.file.name}
+        <strong title={tab.popup ? '拖动以' + returnLabel : tab.file.target} draggable={!!tab.popup}
+          onDragStart={event => dragBack(event, () => workspace.move(tab), returnLabel)}>
+          {tab.file.name}
         </strong>
       </FileLabel>
       <span className="editor-file-dirty" aria-hidden={!tab.dirty} role="img" aria-label="未保存" title="未保存" />
@@ -323,7 +302,7 @@ export function EditorWorkspace({ workspace, docked, wide, onToggle, standalone,
     const controls = surface
       ? <Button type="text" size="small" title="在主窗口中打开" aria-label="在主窗口中打开"
           icon={<ImportOutlined />} onClick={showChat} />
-      : canReturn && <WindowButton editor popup={tab.popup} label={tab.file.name} move={popup => {
+      : <WindowButton editor returnLabel={returnLabel} popup={tab.popup} label={tab.file.name} move={popup => {
           if (!popup && standalone) showChat();
           workspace.move(tab, popup);
         }} />;
@@ -333,8 +312,8 @@ export function EditorWorkspace({ workspace, docked, wide, onToggle, standalone,
     const onDirty = (dirty: boolean) => set(prev => prev.some(t => t.id === tab.id && t.dirty !== dirty)
       ? prev.map(t => t.id === tab.id ? { ...t, dirty } : t) : prev);
     const kind = fileKind(tab.file.name);
-    if (kind !== 'code' && kind !== 'other') return renderPreview(tab.file, {
-      close, guard: tab.guard, setDirty: onDirty,
+    if (!tab.jump && kind !== 'code' && kind !== 'other') return renderPreview(tab.file, {
+      visible, close, guard: tab.guard, setDirty: onDirty,
       render: (actions, content, footer) =>
         <section className={'text-editor file-viewer document-editor' + (kind === 'word' || kind === 'sheet' ? ' office-viewer' : '')}
           hidden={!visible} data-group={tab.group} data-docked={!tab.popup && docked}>
@@ -351,7 +330,7 @@ export function EditorWorkspace({ workspace, docked, wide, onToggle, standalone,
           </DockTitle>{bar}{content}{footer}
         </section>,
     });
-    return <TextEditor file={tab.file} preview={tab.preview} guard={tab.guard} docked={!tab.popup && docked}
+    return <TextEditor file={tab.file} jump={tab.jump} preview={tab.preview} guard={tab.guard} docked={!tab.popup && docked}
       wide={!tab.popup && wide} onToggle={onToggle} windowButton={controls} group={tab.group} visible={visible}
       onActivate={() => { if (!tab.popup) focused.current = tab.group; }}
       onMinimize={tab.popup || surface ? undefined : () => minimize(true)} onClose={surface ? undefined : close}
@@ -359,7 +338,6 @@ export function EditorWorkspace({ workspace, docked, wide, onToggle, standalone,
   }
 
   return <>
-    {over && <div className="editor-return" role="status">松开以放回主窗口</div>}
     <div className="editor-workspace" ref={panel} hidden={!workspace.visible} data-docked={docked}
     data-vertical={vertical} data-split={split} data-drop={drop} onDragEnd={() => hint(undefined)}
     onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) hint(undefined); }}

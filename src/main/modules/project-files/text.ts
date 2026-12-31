@@ -1,5 +1,5 @@
 import iconv from 'iconv-lite';
-import { diffFileLimit, type ProjectFiles, type TextDraft, type TextEncoding } from '../../../shared/project-files';
+import { diffFileLimit, type ProjectFiles, type ReadPath, type TextDraft, type TextEncoding } from '../../../shared/project-files';
 import { listProjectDirectory, withProjectPath } from '../ssh/directory';
 import { readSnapshot, replaceSnapshot } from '../ssh/project-file';
 import { digest, editableTextLimit, fileOperation, ProjectFileError, requireVersion } from './common';
@@ -74,17 +74,19 @@ function boundary(bytes: Buffer, offset: number, encoding: TextEncoding) {
   return offset;
 }
 
-export const readText: ProjectFiles['readText'] = async (file, page = 0, previousEncoding) => {
+export const readText: ProjectFiles['readText'] = (file, page, encoding) => readTextPart(file, page, encoding);
+
+export async function readTextPart(file: ReadPath, page: number | 'compare' = 0, previousEncoding?: TextEncoding, read = readPart) {
   const index = page === 'compare' ? 0 : page;
   let start = 0;
-  const result = await readPart(file, size => {
+  const result = await read(file, size => {
     if (!Number.isInteger(index) || index < 0 || (index && index * partSize >= size)) {
       throw new ProjectFileError('文件大小已变化，请重新载入');
     }
     if (size <= editableTextLimit) return { start: 0, end: size };
     start = Math.max(0, index * partSize - lookAhead);
     return { start, end: Math.min(size, (index + 1) * partSize + lookAhead) };
-  }, page === 'compare' ? diffFileLimit : undefined);
+  }, page === 'compare' ? diffFileLimit : file?.kind === 'upload' ? undefined : Number.MAX_SAFE_INTEGER);
   if ('error' in result) return result;
   const { bytes, size } = result;
   return fileOperation(invalidText, async () => {
@@ -94,14 +96,14 @@ export const readText: ProjectFiles['readText'] = async (file, page = 0, previou
       const slice = (enc: TextEncoding) => bytes.subarray(boundary(bytes, from, enc), boundary(bytes, from + partSize, enc));
       let part = decode(slice(encoding), encoding, !index);
       if (part.encoding !== encoding) part = decode(slice(part.encoding), part.encoding, !index);
-      return { text: part.text, size, encoding: part.encoding, version: '', readOnly: '分段只读',
+      return { text: part.text, size, encoding: part.encoding, version: size + ':' + result.modified, readOnly: '分段只读',
         page: { index, count: Math.ceil(size / partSize) } };
     }
     const { text, encoding, lineBreak, bom, mixed } = decode(bytes);
     const lineEndings = mixed ? decodeBytes(bytes, encoding).replace(/\r\n|[^\r\n]+/g, part => part === '\r\n' ? 'B' : '') : undefined;
     return { text, lineEndings, size, encoding, format: { encoding, lineBreak, bom }, version: digest(bytes), readOnly: result.readOnly };
   });
-};
+}
 
 function restoreBreaks(text: string, endings?: string) {
   const invalid = '换行信息不完整，未覆盖原文件';

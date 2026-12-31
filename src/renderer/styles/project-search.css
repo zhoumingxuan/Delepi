@@ -1,0 +1,67 @@
+.project-search {
+  min-height: 0; flex: 1; display: flex; flex-direction: column; overflow-y: auto;
+  margin: 4px 0 0; font-size: 13px; padding: 0 10px 6px; gap: 6px;
+  container: file-query / inline-size;
+}
+.ps-root { direction: rtl; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; margin: 2px 0; }
+.project-search > * { flex: none; min-width: 0; }
+.ps-tools, .ps-field, .ps-hit, .ps-hit > button:first-child, .ps-results summary {
+  display: flex; align-items: center; gap: 4px; min-width: 0;
+}
+.ps-tools .ant-segmented { margin-right: auto; }
+.ps-field .ant-input-affix-wrapper, .ps-field > .ant-input { flex: 1; min-width: 0; font-size: 13px; height: 31px; padding-inline: 8px; }
+.ps-field .ant-btn, .ps-tools .ant-btn, .ps-hit .ant-btn { flex: none; }
+.ps-tools .ant-btn { padding-inline: 5px; }
+.ps-options .ant-btn:nth-child(2) { text-decoration: underline; text-underline-offset: 3px; }
+.remote-panel .ant-btn[aria-pressed=true], .remote-panel .ant-btn[aria-expanded=true] {
+  color: var(--blue); background: var(--row-selected);
+}
+.workspace .ps-scope { margin-left: auto; color: var(--muted); font-size: 12px; }
+.ps-filters { display: grid; gap: 5px; }
+.ps-status { font-size: 12px; line-height: 1.6; color: var(--muted); overflow-wrap: anywhere; }
+.ps-status small { display: block; font-size: inherit; }
+.ps-status > div { color: light-dark(#91550b,#ffc481); }
+.project-search .ps-results {
+  flex: 1 1 auto; min-height: 64px; overflow: auto; border-top: 1px solid var(--line);
+  margin: 0 -8px; padding: 4px 2px; overscroll-behavior: contain;
+}
+.ps-results summary { font-weight: 600; cursor: pointer; padding: 0 6px; min-height: 30px; }
+.ps-results summary::before { content: ''; border: solid currentColor; border-width: 0 1px 1px 0;
+  width: 5px; height: 5px; margin: 0 6px 0 3px; transform: rotate(-45deg); flex: none; }
+.ps-results details[open] summary::before { transform: rotate(45deg); }
+.ps-results summary > span, .ps-scope, .ps-name, .ps-hit span {
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0;
+}
+.ps-results summary > span { flex: 0 1 auto; text-align: left; }
+.ps-results summary em { flex: 1 2 auto; min-width: 0; color: var(--muted); font-size: 12px; font-weight: 400; font-style: normal;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ps-results summary small { margin-left: auto; }
+.ps-hit bdi { display: inline-block; vertical-align: bottom; max-width: 35%; overflow: hidden; white-space: pre; text-align: right; }
+.ps-hit span { flex: 1; }
+.ps-hit mark:has(+ ins) { display: inline-block; overflow: hidden; vertical-align: bottom; max-width: 32%; text-overflow: ellipsis; }
+.ps-results summary small { min-width: 20px; padding-inline: 4px; background: var(--row-hover); border-radius: 9px; text-align: center; }
+.ps-results :is(summary, .ps-hit, .ps-name) { border-radius: 5px; }
+.ps-results :is(summary, .ps-hit, .ps-name):hover { background: var(--row-hover); }
+.ps-results .ps-hit[data-current=true], .workspace .ps-name[aria-current=true] {
+  background: var(--row-selected); box-shadow: inset 3px 0 var(--blue);
+}
+.workspace .ps-name { padding: 6px 8px; width: 100%; display: block; font-size: 13px; }
+.ps-hit > button:first-child { min-height: 27px; flex: 1; font: inherit; line-height: 1.65; }
+.ps-hit small { min-width: 32px; text-align: right; padding-right: 4px; font-variant-numeric: tabular-nums; }
+.ps-results small { color: var(--muted); font-size: 11px; font-weight: 400; }
+.ps-hit span { white-space: pre; }
+.ps-hit mark { color: light-dark(#5e4000,#ffe5ac); background: light-dark(#ffe3a3,#64481f); border-radius: 2px; }
+.ps-hit mark:has(+ ins), .project-replace-confirm del { background: light-dark(#ffe1e1,#702e39); text-decoration: line-through; }
+.ps-hit ins, .project-replace-confirm ins { margin-left: 3px; background: light-dark(#c9f2df,#205747); text-decoration: none; }
+.project-replace-confirm { overflow-wrap: anywhere; }
+.project-replace-confirm > div { max-height: 28vh; overflow: auto; }
+.project-replace-confirm p { max-height: 16vh; overflow: auto; }
+@container file-query (width < 235px) {
+  .ps-tools { gap: 1px; }
+  .ps-field { gap: 1px; }
+  .ps-tools .ant-segmented-item-label { padding-inline: 5px; }
+}
+@container stage (height < 640px) {
+  .project-search { gap: 3px; }
+  .workspace-sidebar:has(.project-search) .nav-actions { display: none; }
+}

@@ -1,7 +1,7 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { App, Button, Dropdown, Input, Modal, type InputRef, type MenuProps } from 'antd';
-import { BranchesOutlined, CheckOutlined, CloseOutlined, DeleteOutlined, DownloadOutlined, EditOutlined, EyeOutlined, FileAddOutlined, FolderAddOutlined, MessageOutlined, MoreOutlined, SaveOutlined, UploadOutlined, SnippetsOutlined } from '@ant-design/icons';
+import { BranchesOutlined, CheckOutlined, CloseOutlined, DeleteOutlined, DownloadOutlined, EditOutlined, EyeOutlined, FileAddOutlined, FolderAddOutlined, MessageOutlined, MoreOutlined, SearchOutlined, SaveOutlined, UploadOutlined, SnippetsOutlined } from '@ant-design/icons';
 import type { TreeAction, VersionSource } from '@shared/project-files';
 import { EditingFiles } from '../lib/editing-files';
 
@@ -9,6 +9,7 @@ export const TreeContext = createContext<{
   target: VersionSource['target']; refresh: (parent: string, removed?: string, deletedName?: string) => void; actions?: HTMLElement | null;
   history: (relative: string) => void;
   repository: (relative: string) => void;
+  find?: (relative: string) => void;
   upload?: (relative: string, files?: File[]) => void;
   download?: (relative: string) => Promise<void>;
 }>({
@@ -22,7 +23,7 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
   onQuote?: () => void;
   relative: string; directory: boolean; className: string; expand?: () => void; children: ReactNode; link?: boolean;
 }) {
-  const { target, refresh, actions, history, repository, upload, download } = useContext(TreeContext);
+  const { target, refresh, actions, history, repository, find, upload, download } = useContext(TreeContext);
   const { message } = App.useApp();
   const editors = useContext(EditingFiles);
   const [action, setAction] = useState<TreeAction>();
@@ -106,6 +107,7 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
         { key: 'upload', label: '上传文件…', icon: <UploadOutlined /> },
         { key: 'paste', label: '粘贴文件', icon: <SnippetsOutlined /> },
       ] : []),
+      { key: 'find', label: '在文件夹中查找', icon: <SearchOutlined /> },
       { key: 'repository', label: '查看 Git 仓库', icon: <BranchesOutlined /> },
     );
     else items.push(
@@ -124,6 +126,7 @@ export function ProjectTreeRow({ relative, directory, className, expand, childre
       if (key === 'quote') onQuote?.();
       else if (key === 'preview') onPreview?.();
       else if (key === 'saveAs') void saveAs();
+      else if (key === 'find') find?.(relative);
       else if (key === 'history') history(relative);
       else if (key === 'repository') repository(relative);
       else if (key === 'upload') upload?.(relative);

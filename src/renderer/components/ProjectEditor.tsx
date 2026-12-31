@@ -198,7 +198,9 @@ export function ProjectEditor({ initial, focusDirectory, onSave, onCancel }: Pro
         <Typography.Text><BranchesOutlined /> 自动 Git 跟踪</Typography.Text>
         <Switch checked={initGit} aria-label="自动 Git 跟踪" onChange={setInitGit} />
       </Flex>}
-      {!isLocal && initGit && <Typography.Text type="secondary">优先使用远端仓库，无可用仓库时在本机建立版本缓存。</Typography.Text>}
+      {initGit && <Typography.Text type="secondary">
+        {isLocal ? '优先使用已有仓库，建仓前会请你确认目录。' : '优先使用远端仓库。无可用仓库时，确认后在本机建立版本缓存。'}
+      </Typography.Text>}
       <Typography.Text type="secondary">项目目录是默认交付位置。{initial.id && '更改目录不会移动现有文件。'}</Typography.Text>
     </Form>
   </Modal>;

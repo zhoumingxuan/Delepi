@@ -7,15 +7,15 @@ import {
 } from './editor-completion';
 
 export const editorColors = syntaxHighlighting(HighlightStyle.define([
-  { tag: [t.keyword, t.modifier, t.operatorKeyword], color: '#7741ac' },
-  { tag: [t.function(t.variableName), t.function(t.propertyName)], color: '#205dae' },
-  { tag: [t.typeName, t.className, t.tagName], color: '#056e73' },
-  { tag: [t.propertyName, t.attributeName], color: '#285e94' },
-  { tag: [t.string, t.special(t.string), t.regexp], color: '#9c441f' },
-  { tag: [t.number, t.bool, t.null, t.atom], color: '#126d54' },
-  { tag: t.comment, color: '#697990', fontStyle: 'italic' },
-  { tag: [t.heading, t.strong], color: '#244c82', fontWeight: 'bold' },
-  { tag: t.link, color: '#235ebe', textDecoration: 'underline' },
+  { tag: [t.keyword, t.modifier, t.operatorKeyword], color: 'light-dark(#7741ac, #c9a4ff)' },
+  { tag: [t.function(t.variableName), t.function(t.propertyName)], color: 'light-dark(#205dae, #82b6ff)' },
+  { tag: [t.typeName, t.className, t.tagName], color: 'light-dark(#056e73, #65d8dc)' },
+  { tag: [t.propertyName, t.attributeName], color: 'light-dark(#285e94, #9acbff)' },
+  { tag: [t.string, t.special(t.string), t.regexp], color: 'light-dark(#9c441f, #f2bc92)' },
+  { tag: [t.number, t.bool, t.null, t.atom], color: 'light-dark(#126d54, #7edbb8)' },
+  { tag: t.comment, color: 'light-dark(#697990, #95a5bd)', fontStyle: 'italic' },
+  { tag: [t.heading, t.strong], color: 'light-dark(#244c82, #a5ccff)', fontWeight: 'bold' },
+  { tag: t.link, color: 'light-dark(#235ebe, #85b8ff)', textDecoration: 'underline' },
   { tag: t.emphasis, fontStyle: 'italic' },
 ]));
 

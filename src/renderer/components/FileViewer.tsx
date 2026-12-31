@@ -7,6 +7,7 @@ import { IPC_DIALOG } from '@shared/ipc-channels';
 import { usePanelDocument } from './PanelWindow';
 import '../styles/workspace.css';
 import { PaneDivider } from './PaneDivider';
+import { ViewSection } from './WorkspaceViews';
 import { DockLayout } from './DockLayout';
 import { openFileLimit, openSizeError, type OfficeCopy } from '@shared/project-files';
 
@@ -59,6 +60,9 @@ interface Bindings {
   onQuote: (file: WorkspaceFile, excerpt: string) => void;
 }
 
+const RevealWorkspace = createContext<() => void>(() => {});
+export const useRevealWorkspace = () => useContext(RevealWorkspace);
+
 const ChatBindings = createContext<((bindings: Bindings) => void) | null>(null);
 export function useViewerBindings(bindings: Bindings) {
   const update = useContext(ChatBindings);
@@ -110,6 +114,9 @@ export function FileViewer({ children, initialPath }: { children: ReactNode; ini
   }, []);
   const editing = editors.visible;
   const docked = !standalone && editing && split && wide;
+  const reveal = useCallback(() => {
+    if (editing && !docked && !standalone) editors.minimize(true);
+  }, [editing, docked, standalone, editors.minimize]);
   useLayoutEffect(() => setActive(null), [conversationId]);
   useLayoutEffect(() => { onDock?.(docked); }, [docked, onDock]);
   const latestQuote = useRef(onQuote);
@@ -122,7 +129,7 @@ export function FileViewer({ children, initialPath }: { children: ReactNode; ini
   }, [active]);
   const open = useCallback((file: OpenFile) => {
     if (file.size && file.size > openFileLimit) return void message.warning(openSizeError);
-    if (!file.uploaded && (file.edit || (file.versionSource && ['word', 'sheet', 'pdf', 'image', 'video'].includes(fileKind(file.name))))) {
+    if (!file.uploaded && (file.edit || (file.versionSource && ['word', 'sheet', 'pdf', 'image', 'video', 'audio'].includes(fileKind(file.name))))) {
       file.leaveOrigin?.();
       setActive(null);
       const project = file.project;
@@ -134,8 +141,14 @@ export function FileViewer({ children, initialPath }: { children: ReactNode; ini
     <DockLayout onDockEditor={() => changeSplit(true)}>
       <div className="workspace-stage" inert={editing && !docked}>
         <EditingFiles.Provider value={editors.files}>
-          <ReturnToEditor.Provider value={editors.minimized ? () => editors.minimize(false) : undefined}>
-            {!standalone && children}
+          <ReturnToEditor.Provider value={editors.minimized && editors.panels.length ? () => editors.minimize(false) : undefined}>
+            <ViewSection label="编辑区" visible={editing}
+              toggle={editors.panels.length ? () => editors.minimize(editing) : undefined}
+              windows={editors.tabs.filter(t => t.popup && t.active).map(t => ({
+                popup: t.popup!, label: t.file.name, dock: () => editors.move(t),
+              }))}>
+              <RevealWorkspace.Provider value={reveal}>{!standalone && children}</RevealWorkspace.Provider>
+            </ViewSection>
           </ReturnToEditor.Provider>
         </EditingFiles.Provider>
       </div>
@@ -224,7 +237,7 @@ function PreviewWindow({ file, conversationId, onQuote, onEdit, onClose, panel }
   const actions = <>
     {onQuote && !copy && ['code','word'].includes(kind) && <QuoteSelection onQuote={quote} word={kind === 'word' ? wordSelection : undefined} />}
     {(kind === 'code' || kind === 'other') && onEdit && !file.uploaded && <Button size="small" onClick={onEdit}>编辑</Button>}
-    {!remote && (!panel || kind === 'word') && <Button size="small" onClick={() => openLocal(file.target)}>
+    {!remote && (!panel || kind === 'word' || kind === 'audio' || kind === 'video') && <Button size="small" onClick={() => openLocal(file.target)}>
       {file.uploaded ? '打开附件' : kind === 'sheet' ? '编辑原文件' : '打开原文件'}</Button>}
     {remote && office && !copy && <Button size="small" loading={busy} onClick={editCopy}>
       {kind === 'word' ? '打开本机副本' : '编辑本机副本'}</Button>}
@@ -234,7 +247,7 @@ function PreviewWindow({ file, conversationId, onQuote, onEdit, onClose, panel }
     <Button disabled={busy} title={copy.path} onClick={() => openLocal(copy.path)}>打开本机副本</Button>
     <Button type="primary" loading={busy} onClick={() => confirmLeave(saveCopy)}>保存到远端</Button>
   </div>;
-  const content = <Suspense fallback={<Spin />}><FilePreview editor={!!panel} key={revision} file={file}
+  const content = <Suspense fallback={<Spin />}><FilePreview editor={!!panel} visible={panel?.visible ?? true} key={revision} file={file}
     wordMode={wordMode} onWordMode={setWordMode} onWordSelection={onQuote ? setWordSelection : undefined} copyOpen={busy || !!copy}
     onQuote={onQuote ? quote : undefined} conversationId={conversationId} /></Suspense>;
   if (panel) return panel.render(actions, content, footer);

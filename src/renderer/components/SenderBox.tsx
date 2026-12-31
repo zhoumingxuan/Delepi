@@ -235,7 +235,7 @@ export const SenderBox = memo(function SenderBox({
   return (
     <div className={welcome ? 'start-workspace' : 'reply-workspace'}>
       <div className="compose-wrap">
-        {welcome && <div className="start-heading"><BrandWave /><h1>今天想完成什么？</h1></div>}
+        {welcome && <div className="start-heading"><h1>今天想完成什么？</h1></div>}
         <div className="compose-box" data-dragging={dragActive}
           onDragEnter={handleDragEnter} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
           {!!pendingFiles.length && <div className="pending-files">
@@ -358,19 +358,3 @@ function suggestedDrafts(names: string[]): readonly (readonly [string, string])[
   if (names.every(name => /\.(patch|diff)$/i.test(name))) return [examples[3].items[2]];
   if (names.every(name => /\.log$/i.test(name))) return [examples[3].items[1]];
 }
-
-const BrandWave = memo(function BrandWave() {
-  return <svg className="brand-wave" viewBox="0 0 640 104" fill="none" aria-hidden="true">
-    <defs>
-      <linearGradient id="wave"><stop stopColor="#6191fc" stopOpacity="0" />
-        <stop offset=".3" stopColor="#4e83f5" /><stop offset=".55" stopColor="#3478ff" />
-        <stop offset=".72" stopColor="#0cbcae" /><stop offset="1" stopColor="#0cbcae" stopOpacity="0" /></linearGradient>
-      <linearGradient id="pi" x1="0" y1="0" x2="1" y2="1"><stop stopColor="#306cdc" />
-        <stop offset=".48" stopColor="#2371f8" /><stop offset="1" stopColor="#13cada" /></linearGradient>
-    </defs>
-    {Array.from({length: 22}, (_, i) => <path key={i} opacity=".25" stroke="url(#wave)" strokeWidth=".85"
-      d={`M0 ${48+i} C114 ${108-i*3} 153 ${-58+i*7} 249 ${48+i} S415 ${92-i*4} 467 ${47-i} S556 ${110-i*3} 640 54`} />)}
-    <path d="M292 39 Q296 29 309 29 H349 L345 40 H335 L331 63 Q330 72 342 66 L340 76 Q316 84 319 63 L323 40 H313 Q309 67 301 78 H287 Q298 62 301 40 Z"
-      fill="url(#pi)" stroke="white" strokeWidth="6" paintOrder="stroke" strokeLinejoin="round" />
-  </svg>;
-});

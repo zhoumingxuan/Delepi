@@ -60,14 +60,8 @@
 .assistant-process .ant-think-status-wrapper { max-width: 100%; }
 .assistant-process .ant-think-status-text { min-width: 0; }
 .assistant-process .ant-think-content { box-sizing: border-box; }
-.assistant-log .chat-rich-markdown table {
-  display: block; max-width: 100%; width: max-content; overflow-x: auto; overscroll-behavior-x: contain;
-  scrollbar-width: thin; scrollbar-color: #9aaac1 transparent;
-}
-.editor-assistant .assistant-log .chat-rich-markdown table :is(th, td) {
-  padding: .36em .85em; white-space: nowrap; word-break: normal; overflow-wrap: normal; background: #fff;
-}
-.editor-assistant .assistant-log .chat-rich-markdown table th { background: #e8eef6; }
+.assistant-log .markdown-table-scroll { overscroll-behavior-x: contain; scrollbar-width: thin; }
+.editor-assistant .assistant-log .chat-rich-markdown table :is(th, td) { padding: .36em .85em; }
 .assistant-log .chat-rich-markdown { min-width: 0; max-width: 100%; font-size: 1.04em; line-height: 1.75; color: #192d48; }
 .assistant-copy { font-size: .92em; color: #637896; padding: .3em; margin-block: 0 .6em; }
 .assistant-latest.ant-btn {
@@ -93,7 +87,7 @@
 }
 .office-viewer .word-find { flex: none; position: static; width: 100%; margin-inline: auto; padding-block: .35em; border-bottom: 0; }
 .word-tools { gap: .4em; margin-inline-end: auto; }
-.word-tools small, .word-tools .word-zoom { color: #64758e; }
+.word-tools small, .word-tools .word-zoom { color: light-dark(#566781, #adbbd0); }
 @container office (width > 54em) {
   .word-tools .word-zoom { display: none; }
 }
@@ -103,8 +97,17 @@
 .word-pages { overflow: hidden; position: relative; }
 .word-pages .word-scroll {
   flex: 1; min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain;
-  background: #eef1f5; scrollbar-color: #8998ad #e4e9f0; scrollbar-width: auto;
+  background: light-dark(#eef1f5, #101722); scrollbar-color: light-dark(#8998ad, #526782) light-dark(#e4e9f0, #151c27); scrollbar-width: auto;
 }
+/* 编辑器的深色模式也会反转纸张、页眉、脚注和插图。仅保留操作区的主题。 */
+.word-pages .word-scroll.docx-editor.dark {
+  --doc-page-bg: #fff; --doc-page-bg-rendered: #fff; --doc-page-text: #000;
+  --doc-caret: #202124; --doc-caret-contrast: #fff;
+}
+.word-pages .word-scroll .docx-page { color-scheme: only light; }
+:root[data-theme=dark] .word-pages .word-scroll.docx-editor.dark .docx-page :is(.docx-page-content, .docx-hf > *, .docx-hf-behind-layer,
+  .docx-notes, .docx-drawing-layer, img, svg, canvas, video, [data-highlight], [data-no-color-invert]) { filter: none; }
+:root[data-theme=dark] .word-pages .word-scroll.docx-editor.dark .docx-page *::selection { color: inherit; background: #4e9dff52; }
 .word-tools [role=note] { font-size: .94em; }
 .word-pages[data-system-font="true"] .docx-pages .layout-run-text { font-family: system-ui !important; }
 .word-pages .word-font-picker { width: 10.5em; }

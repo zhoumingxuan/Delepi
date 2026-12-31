@@ -28,6 +28,7 @@ import type {
 
 const electronAPI = {
   openMainWindow: () => ipcRenderer.send(IPC_DIALOG.OPEN_MAIN),
+  panelVisibility: (name: string, visible: boolean) => ipcRenderer.send(IPC_DIALOG.PANEL_VISIBILITY, name, visible),
   showWorkspace: () => ipcRenderer.send(IPC_DIALOG.SHOW_WORKSPACE),
   editorReady: () => ipcRenderer.send(IPC_DIALOG.EDITOR_READY),
   viewing: (id: string | null) => ipcRenderer.send(IPC_CHAT.VIEWING, id),
@@ -286,6 +287,7 @@ const electronAPI = {
     versions: request => ipcRenderer.invoke(IPC_PROJECT_FILES.VERSIONS, request),
     list: file => ipcRenderer.invoke(IPC_PROJECT_FILES.LIST, file),
     readText: (file, page, encoding) => ipcRenderer.invoke(IPC_PROJECT_FILES.READ, file, page, encoding),
+    searchRead: (id, request) => ipcRenderer.invoke(IPC_PROJECT_FILES.SEARCH_READ, id, request),
     saveWord: (file, draft) => ipcRenderer.invoke(IPC_PROJECT_FILES.SAVE_WORD, file, draft),
     saveText: (file, draft) => ipcRenderer.invoke(IPC_PROJECT_FILES.SAVE, file, draft),
     preview: (file, offset) => ipcRenderer.invoke(IPC_PROJECT_FILES.PREVIEW, file, offset),

@@ -1,4 +1,6 @@
-﻿; 首次安装没有旧程序。覆盖安装与卸载只处理目标目录中的进程。
+﻿!include "${PROJECT_DIR}\resources\start-menu.nsh"
+
+; 首次安装没有旧程序。覆盖安装与卸载只处理目标目录中的进程。
 !macro customCheckAppRunning
   ${If} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
   ${OrIf} ${FileExists} "$INSTDIR\resources\delepi-build.json"
@@ -30,6 +32,7 @@ delepi_check:
 
 ; 仅在“打开方式”中列出 Delepi，保留每种文件的默认应用。
 !macro customInstall
+  !insertmacro DelepiStartMenuIcon "$newStartMenuLink"
   !define DelepiAppKey "Software\Classes\Applications\${APP_EXECUTABLE_FILENAME}"
   WriteRegStr SHELL_CONTEXT "${DelepiAppKey}" "FriendlyAppName" "Delepi"
   WriteRegStr SHELL_CONTEXT "${DelepiAppKey}\shell\open\command" "" '"$appExe" "%1"'

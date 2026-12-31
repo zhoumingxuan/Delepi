@@ -3,8 +3,8 @@ import { App, Button, Dropdown, Tooltip } from 'antd';
 import {
   CloudServerOutlined, HddOutlined, DownOutlined, CodeOutlined, CopyOutlined, FileExcelOutlined,
   FileImageOutlined, FileOutlined, FilePdfOutlined, FileWordOutlined, FolderFilled,
-  FolderOpenFilled, LinkOutlined, LoadingOutlined, PlaySquareOutlined,
-  ReloadOutlined, RightOutlined, SwapOutlined, UnorderedListOutlined,
+  FolderOpenFilled, SoundOutlined, LinkOutlined, LoadingOutlined, PlaySquareOutlined,
+  ReloadOutlined, SearchOutlined, RightOutlined, SwapOutlined, UnorderedListOutlined,
 } from '@ant-design/icons';
 
 import type { ProjectSsh } from '@shared/project-ssh';
@@ -13,6 +13,7 @@ import { createDirectoryReader, type DirectoryReader } from '../lib/directory-re
 import { useDirectoryRefresh } from '../hooks/useDirectoryRefresh';
 import type { DirectoryEntry, DirectoryListing } from '@shared/project-files';
 import { useFileViewer } from './FileViewer';
+import { ProjectSearch, type SearchRequest } from './ProjectSearch';
 import { ProjectChanges } from './ProjectVersions';
 import { ProjectTreeRow, TreeContext } from './ProjectTreeRow';
 import { projectUploads } from '../lib/project-uploads';
@@ -28,7 +29,7 @@ type BrowserProps = {
 
 const icons = {
   code: CodeOutlined, image: FileImageOutlined, word: FileWordOutlined, pdf: FilePdfOutlined,
-  sheet: FileExcelOutlined, video: PlaySquareOutlined, other: FileOutlined, link: LinkOutlined,
+  sheet: FileExcelOutlined, video: PlaySquareOutlined, audio: SoundOutlined, other: FileOutlined, link: LinkOutlined,
 };
 
 const FileRow = memo(function FileRow({ projectId, projectName, name, type, ignored, path, onInsert, target, relative }: BrowserProps & {
@@ -179,10 +180,14 @@ const Branch = memo(function DirectoryBranch({
 });
 
 export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
-  projectId, projectName, target, onSelectMode, onInsert, access, onChangeDirectory, remoteReader,
-}: BrowserProps & { remoteReader?: DirectoryReader; onSelectMode?: (remote: boolean) => void; access: RootAccess; onChangeDirectory: () => void }) {
+  projectId, projectName, target, onSelectMode, onInsert, access, onChangeDirectory, remoteReader, searchRequest,
+}: BrowserProps & { searchRequest?: SearchRequest; remoteReader?: DirectoryReader; onSelectMode?: (remote: boolean) => void; access: RootAccess; onChangeDirectory: () => void }) {
   const reader = useMemo(() => typeof target !== 'string' && remoteReader
     ? remoteReader : createDirectoryReader(target), [target, remoteReader]);
+  const [search, setSearch] = useState<SearchRequest>();
+  useEffect(() => {
+    if (searchRequest?.projectId === projectId) setSearch(searchRequest);
+  }, [searchRequest, projectId]);
   const [revision, setRevision] = useState(0);
   const [ignoredPaths, setIgnoredPaths] = useState(() => new Set<string>());
   const updateIgnored = useCallback((paths: string[]) => {
@@ -225,6 +230,7 @@ export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
     return row ? row.dataset.uploadDir : '';
   }
   const tree = useMemo(() => ({
+    find: (folder: string) => setSearch({ projectId, mode: 'find', folder }),
     target, actions, history: select, repository: (folder: string) => setRepository({ folder }), refresh,
     upload: typeof target === 'string' ? undefined : upload,
     download: typeof target === 'string' ? undefined : (relative: string) =>
@@ -253,7 +259,10 @@ export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
           {local ? <HddOutlined /> : <CloudServerOutlined />}{label}<DownOutlined />
         </Button>
       </Dropdown> : <>{local ? <HddOutlined /> : <CloudServerOutlined title={address} />}{label}</>}
-      <span className="root-actions" ref={setActions} inert={access.offline} />
+      <Button type="text" size="small" aria-label="在项目中查找" title="在项目中查找 (Ctrl+Shift+F)"
+        icon={<SearchOutlined />} aria-pressed={!!search} disabled={!!access.problem || access.offline}
+        onClick={() => setSearch(search ? undefined : { projectId, mode: 'find' })} />
+      <span className="root-actions" hidden={!!search} ref={setActions} inert={access.offline} />
       {!local && <Button type="text" size="small" title="传输队列" aria-label="传输队列"
         onClick={projectUploads.show} icon={<UnorderedListOutlined />} />}
       {!access.problem && !access.offline && <Button type="text" size="small" aria-label="刷新目录" title="刷新目录" icon={<ReloadOutlined />}
@@ -265,6 +274,9 @@ export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
       <Button size="small" aria-label="重试" loading={checking} onClick={retry}>重试</Button>
       <Button size="small" type="link" onClick={onChangeDirectory}>更改目录</Button>
     </div> : <>
+    {search && <ProjectSearch key={search.folder ?? ''} projectId={projectId} projectName={projectName} target={target} request={search}
+      close={() => setSearch(undefined)} offline={access.offline} />}
+    <div style={{ display: search ? 'none' : 'contents' }}>
     <div className="directory-tree" inert={access.offline} tabIndex={local ? undefined : 0}
       onPaste={e => {
         if (local || access.offline || (e.target as Element).closest('input,textarea,[contenteditable]')) return;
@@ -304,6 +316,7 @@ export const ProjectDirectoryPanel = memo(function ProjectDirectoryPanel({
     </div>
     <ProjectChanges projectId={projectId} target={target} onIgnored={updateIgnored} selected={selection} select={select}
       repository={repository} refreshTree={refresh} />
+    </div>
     </>}
   </section>;
 });

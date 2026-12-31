@@ -1,0 +1,250 @@
+:root { color-scheme: light; }
+.theme-setting { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.view-placeholder { display: inline-block; width: 1em; }
+.view-window { display: inline-block; vertical-align: middle; max-width: 15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-views .ant-dropdown-menu { max-height: 80vh; overflow-y: auto; }
+.workspace .workspace-header .panel-actions { gap: 1px; flex: none; }
+.workspace .workspace-header .panel-actions .ant-btn { padding-inline: 8px; }
+.workspace .workspace-title { min-width: 0; }
+.workspace .remote-panel .root-actions[hidden] { display: none; }
+.workspace .remote-panel header { container: directory-header / inline-size; }
+.workspace .remote-panel:has(.project-search) header .remote-address { display: block; }
+.workspace .remote-panel:has(.project-search) header > .anticon { margin-right: 0; }
+.workspace .remote-panel:has(.project-search) header > .directory-mode { min-width: 60px; }
+.workspace .remote-panel header .ant-btn-sm { flex: none; }
+.workspace .remote-panel header .directory-mode { flex: 0 1 auto; }
+.window-grip {
+  border: 0; border-radius: 4px; background: transparent; display: inline-grid; place-items: center;
+  font-size: 16px; color: inherit; cursor: grab; height: 26px; width: 25px; flex: none;
+}
+.window-grip:hover { background: #6990b82b; }
+.window-grip:active { cursor: grabbing; }
+.panel-window .terminal-state .window-grip { color: #bbcee7; background: transparent; border: 0; cursor: grab; padding: 0; }
+.panel-window .terminal-state { gap: 4px; }
+.panel-window .editor-heading strong { flex: 1; }
+.panel-window .editor-heading .window-grip, .panel-window .upload-heading .window-grip { order: -1; }
+@container (width < 920px) {
+  .workspace-header .terminal-label, .workspace-header .view-label { display: none; }
+  .workspace .workspace-header .panel-actions .ant-btn { padding-inline: 6px; }
+}
+@container (width < 730px) {
+  .workspace-header .assistant-label, .workspace-header .task-label { display: none; }
+}
+@container (width < 580px) {
+  .workspace .workspace-header { padding-inline: 6px; gap: 2px; }
+  .workspace-header .model-switch, .workspace-header .model-switch + .panel-actions::before { display: none; }
+  .workspace .workspace-header .ant-btn { padding-inline: 5px; min-width: 28px; }
+  .workspace .workspace-header .panel-actions .ant-btn { padding-inline: 5px; }
+}
+@container (width < 420px) {
+  .workspace .workspace-header .panel-actions .ant-btn:is([aria-label="任务"],[aria-label="智能助手"]) { display: none; }
+  .workspace .workspace-header .run-state { font-size: 11px; }
+}
+@container directory-header (width < 240px) {
+  .workspace .remote-panel header .remote-address { display: none; }
+  .workspace .remote-panel header .directory-mode { padding-inline: 0; gap: 2px; }
+}
+@container editor (width < 420px) {
+  .text-editor .editor-heading { gap: 2px; padding-inline: 4px; }
+  .text-editor .editor-heading .editor-language { display: none; }
+  .text-editor .editor-heading strong { margin-inline-end: auto; }
+  .text-editor .editor-heading .ant-btn { padding-inline: 4px; width: 27px; }
+}
+@media (max-height: 740px) {
+  :root { --workspace-header-height: 46px; }
+}
+
+/* 原始文档、图片和终端调色板保留自身的前景与背景。 */
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --surface: #151c27; --layer: #1c2635; --text: #e1e8f3; --secondary: #adbbd0;
+  --line: #303e52; --blue: #83b5ff; --muted: #9eafc8; --row-hover: #263449; --row-selected: #203f65;
+  --dpl-color-tool-text: #69d6c4; --dpl-color-assistant: #77acff; --dpl-color-delegate: #c49cff;
+  color: var(--text); background: var(--surface);
+}
+:root[data-theme=dark] .workspace {
+  --sidebar-bg: #101722; --line: #303e52; --row-hover: #263449; --row-selected: #203f65;
+  --blue: #83b5ff; --muted: #9eafc8;
+}
+:root[data-theme=dark] :is(body, .workspace, .workspace-main, .workspace-inspector, .editor-workspace, .text-editor,
+  .project-uploads, .zoom-body, .cm-editor, .editor-file .file-loading, .diff-view, .quick-list) {
+  background-color: var(--surface); color: var(--text); border-color: var(--line);
+}
+:root[data-theme=dark] :is(.compose-box, .workspace .example-list button, .terminal-heading, .editor-tabs, .editor-bar,
+  .editor-find-host, .cm-panels, .cm-tooltip.cm-tooltip-autocomplete, .cm-gutters, .upload-heading, .file-pages,
+  .project-connection, .workspace-frame .background-uploads, .file-preview .word-find, .version-comparison, .diff-labels,
+  .diff-view .diff-file-nav, .diff-file-nav .ant-select, .cell-bar, .sheet-scroll th, .chat-question, .chat-answer-options,
+  .chat-answer, .result-info pre, .workspace .file-chip, .nav-item kbd, .workspace .workspace-inspector) {
+  background-color: var(--layer); color: var(--text); border-color: var(--line);
+}
+:root[data-theme=dark] .workspace-sidebar .brand img { filter: brightness(1.2) saturate(.92); }
+:root[data-theme=dark] .compose-box:focus-within { border-color: var(--blue); }
+:root[data-theme=dark] :is(.workspace-sidebar .brand, .start-heading h1, .remote-row, .remote-root, .history-heading, .conversation-open,
+  .conversation-row, .workspace .nav-item, .project-filter, .workspace-title, .task-heading, .task-row,
+  .delegate-batch, .changes-scroll, .editor-tab, .project-versions, .git-toggle, .git-line, .git-section, .upload-row,
+  .editor-mount .cm-activeLineGutter, .chat-rich-markdown, .chat-rich-markdown table th, .workspace .example-list button) {
+  color: var(--text);
+}
+:root[data-theme=dark] :is(.workspace-header .ant-btn, .workspace-header .project-link, .workspace-title span, .conversation-project,
+  .remote-name > .anticon, .remote-panel .ant-btn-text:enabled, .remote-panel .root-actions .ant-btn, .editor-language,
+  .editor-heading .ant-btn-text:enabled, .terminal-tab, .terminal-heading .ant-btn:enabled, .editor-bar, .editor-tab small,
+  .editor-find-host, .find-actions output, .editor-mount .cm-completionDetail, .editor-preview-toggle, .cm-gutters,
+  .task-row > div, .example-tabs button, .compose-tip, .compose-bar .ant-btn-text:enabled, .chat-tool-group-stats,
+  .history-empty, .local-note, .quick-open small, .nav-item > .anticon, .project-filter > .anticon,
+  .dock-title .dock-grip.ant-btn, .dock-close.ant-btn, .upload-heading .ant-btn:enabled, .git-line button, .remote-state) {
+  color: var(--secondary);
+}
+:root[data-theme=dark] :is(.remote-panel header > .anticon, .workspace .project-link:hover,
+  .workspace .remote-file[data-editing=true], .editor-mount .cm-completionMatchedText, .example-tabs button[aria-pressed=true],
+  .project-connection button, .chat-rich-markdown a, .workspace .conversation-row[data-active=true]) { color: var(--blue); }
+:root[data-theme=dark] :is(.workspace .example-list button:hover, .remote-panel .ant-btn-text:enabled:hover, .editor-tab:hover,
+  .dock-title .dock-grip:hover, .editor-mount .cm-focused .cm-activeLineGutter,
+  .editor-mount .cm-tooltip-autocomplete li:hover, .chat-rich-markdown table th, .sheet-scroll tr:hover,
+  .terminal-tab:hover, .workspace .compose-bar .send-action:disabled) { background: var(--row-hover); }
+:root[data-theme=dark] :is(.editor-tab[data-active=true], .terminal-tab:has([aria-selected=true]),
+  .terminal-actions .ant-btn[aria-pressed=true], .workspace .panel-actions button[aria-pressed=true],
+  .remote-panel .ant-btn[aria-pressed=true], .editor-mount .cm-tooltip-autocomplete li[aria-selected=true],
+  .chat-answer-options li[data-selected=true]) {
+  color: var(--blue); background: var(--row-selected);
+}
+:root[data-theme=dark] :is(.terminal-actions, .terminal-panel, .model-switch + .panel-actions, .editor-heading,
+  .editor-workspace[data-docked=true], .terminal-layout .terminal-panel, .workspace-sidebar, .project-tabs, .cm-panels,
+  .remote-panel, .changes-scroll, .git-line, .project-versions, .project-uploads, .history-heading, .project-filter, .file-conflict) {
+  border-color: var(--line);
+}
+:root[data-theme=dark] :is(.root-problem, .root-problem > div, .editor-error, .workspace-header .run-state.waiting,
+  .file-conflict, .project-connection[data-state=blocked], .project-connection[data-state=retrying]) {
+  color: #ffce90; background: #45321e;
+}
+:root[data-theme=dark] :is(.find-actions output[data-empty=true], .tree-form small, .chat-tool-group-status-error) { color: #ff999c; }
+:root[data-theme=dark] :is(.project-connection[data-state=connected] > .anticon, .run-state:not(.waiting), .chat-tool-group-status-success) { color: #61dbb7; }
+:root[data-theme=dark] .workspace * { scrollbar-color: #43546b transparent; }
+:root[data-theme=dark] .cm-editor .cm-cursor { border-left-color: #eaf1ff; }
+/* CodeMirror 将选区绘在正文后面，活动行用半透明底色，不能盖住选区。 */
+.editor-mount .cm-focused .cm-content .cm-activeLine { background: light-dark(#528dd812, #84adf31a); }
+:root[data-theme] .cm-editor .cm-scroller .cm-selectionLayer .cm-selectionBackground { background: light-dark(#b7d7ff, #294976); }
+:root[data-theme=dark] .editor-mount .cm-content { color: var(--text); }
+:root[data-theme=dark] .cm-editor .cm-searchMatch { background: #6a512a; color: white; }
+:root[data-theme=dark] .cm-editor .cm-searchMatch-selected { background: #926124; color: white; }
+:root[data-theme=dark] .editor-divider { background: var(--line); }
+:root[data-theme=dark] .diff-view { --diff-border: var(--line); --diff-green: #7ce0ad; --diff-red: #ffb3b5; }
+:root[data-theme=dark] .diff-line { --row: var(--surface); }
+:root[data-theme=dark] .diff-line.diff-add { --row: #153c31; color: #b2f1cd; }
+:root[data-theme=dark] .diff-line.diff-remove { --row: #49232e; color: #ffc3c9; }
+:root[data-theme=dark] .diff-line.diff-meta { --row: #1b2f47; color: var(--secondary); }
+:root[data-theme=dark] .diff-line .diff-gutter { background: var(--row); }
+:root[data-theme=dark] :is(.diff-toolbar .ant-btn, .diff-path small, .diff-file-step, .diff-nav > span, .upload-summary, .upload-heading strong,
+  .git-heading, .project-changes button, .changes-scroll button, .git-branch, .changes-heading, .upload-item, .upload-name) { color: var(--secondary); }
+:root[data-theme=dark] .editor-return { background: #14283deb; color: var(--blue); }
+
+/* 正文、检索和当前项都随所在窗口的配色切换。焦点与选中状态可以并存。 */
+::selection { background: light-dark(#bedbff, #3d6092); color: light-dark(#102944, #fff); }
+:is(.workspace, .workspace-frame, .panel-window, .quick-open) :is(button, a, summary, [role=tab], [tabindex]):focus-visible {
+  outline: 2px solid light-dark(#1c65c4, #91c2ff);
+  outline-offset: -2px;
+}
+.workspace .compose-box:focus-within, .project-search :is(.ant-input-affix-wrapper-focused, input.ant-input:focus:not(.ant-input-borderless)),
+.quick-open .ant-input-affix-wrapper:focus-within {
+  border-color: light-dark(#226ac6, #8bbdff);
+  box-shadow: 0 0 0 2px light-dark(#2369d324, #8bbdff38);
+}
+.project-search .ant-input-affix-wrapper input.ant-input:focus { box-shadow: none; }
+.workspace .project-search .ant-btn[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--blue); }
+.project-search .ant-segmented-item-selected { font-weight: 600; }
+.workspace .conversation-row[data-active=true] { box-shadow: inset 3px 0 var(--blue); }
+:root[data-theme=dark] :is(.workspace .memory-action button, .chat-rich-markdown, .chat-rich-markdown :is(h1,h2,h3,h4,h5,h6,strong)) {
+  color: var(--text);
+}
+:root[data-theme=dark] .chat-rich-markdown {
+  --text-color: var(--text); --heading-color: var(--text); --line-color: var(--line); --border-color: var(--line);
+  --table-head-bg: var(--row-hover); --table-body-bg: transparent; --primary-color: var(--blue);
+}
+:root[data-theme=dark] .message-avatar, :root[data-theme=dark] .chat-rich-markdown a.patch-link {
+  color: #a9cdff; background: #243a59;
+}
+:root[data-theme=dark] .message-avatar.tool { color: #79e2cb; background: #153e3d; }
+:root[data-theme=dark] .message-avatar.delegate { color: #c9b5ff; background: #392f56; }
+:root[data-theme=dark] :is(.delegate-counts, .delegate-detail, .delegate-actions, .delegate-icon, .chat-answer-row small,
+  .task-time, .task-composer-heading, .result-meta, .result-info summary, .file-chip small, .chat-tool-group-chevron,
+  .chat-tool-group-status-abort, .workspace .project-filter .ant-btn, .workspace .project-filter .ant-select-arrow,
+  .chat-message-list .ant-think-status-text) { color: var(--secondary); }
+:root[data-theme=dark] :is(.delegate-list li, .chat-rich-markdown hr) { border-color: #40516a; }
+:root[data-theme=dark] :is(.chat-tool-group-header:hover, .workspace .memory-action button:hover, .assistant-choices .ant-radio-wrapper:hover,
+  .quick-list .ant-btn:hover, .workspace .nav-item:hover, .workspace .remote-row:hover) { background: var(--row-hover); }
+:root[data-theme=dark] :is(.workspace .nav-item:hover, .workspace .remote-row:hover) { color: var(--text); }
+:root[data-theme=dark] .workspace .remote-row:focus-within { background: var(--row-selected); }
+:root[data-theme=dark] :is(.assistant-choices .ant-radio-wrapper, .chat-question) { background: var(--layer); border-color: var(--line); }
+:root[data-theme=dark] :is(.quick-list .ant-btn[aria-current=true], .assistant-choices .ant-radio-wrapper-checked,
+  .workspace .panel-actions .ant-btn[aria-pressed=true], .workspace .compose-bar .ant-btn[aria-pressed=true]) {
+  color: #a9cdff; background-color: var(--row-selected);
+}
+:root[data-theme=dark] :is(.delegate-batch [data-state=running] .delegate-icon, .memory-action small, .chat-rich-markdown a) { color: var(--blue); }
+:root[data-theme=dark] .delegate-batch [data-state=completed] .delegate-icon { color: #69d6c4; }
+:root[data-theme=dark] :is(.delegate-batch [data-state=failed], .memory-action [data-error=true], .file-chip small[role=alert],
+  .delegate-batch [data-state=failed] :is(.delegate-icon,.delegate-state), .result-meta [data-status=失败]) { color: #ff999c; }
+
+:root[data-theme=dark] :is(.editor-assistant, .assistant-panel .task-heading, .project-versions .preview-actions) {
+  color: var(--text); background: var(--surface);
+}
+:root[data-theme=dark] :is(.editor-assistant .assistant-compose, .merge-marker) {
+  color: var(--text); background: var(--layer); border-color: var(--line);
+}
+:root[data-theme=dark] .editor-assistant .assistant-compose:focus-within { border-color: var(--blue); }
+:root[data-theme=dark] :is(.editor-assistant .assistant-compose textarea.ant-input, .assistant-log .chat-rich-markdown,
+  .merge-tools, .workspace .change-file) { color: var(--text); }
+:root[data-theme=dark] .assistant-compose textarea.ant-input::placeholder { color: var(--muted); }
+:root[data-theme=dark] :is(.assistant-actions .ant-btn, .assistant-welcome > span, .assistant-control span:last-child,
+  .assistant-compression, .assistant-question small, .assistant-process.ant-collapse > .ant-collapse-item > .ant-collapse-header,
+  .assistant-process .chat-rich-markdown, .assistant-copy, .git-merge-state, .git-restore-paths, .change-file small,
+  .batch-commit small, .version-toolbar, .version-footer > span) { color: var(--secondary); }
+:root[data-theme=dark] :is(.git-branch-list .ant-radio-wrapper:hover, .batch-files .ant-checkbox-wrapper:hover) { background: var(--row-hover); }
+:root[data-theme=dark] :is(.assistant-question, .assistant-control, .git-branch-list .ant-radio-wrapper-checked,
+  .merge-side[data-incoming=true] .merge-tools, .merge-marker.merge-incoming) { color: #cfe5ff; background: var(--row-selected); }
+:root[data-theme=dark] :is(.assistant-latest.ant-btn, .assistant-process.ant-collapse .ant-collapse-header:hover) { color: var(--blue); }
+:root[data-theme=dark] :is(.merge-side:not([data-incoming=true]) .merge-tools, .merge-marker.merge-current) { color: #ade8ce; background: #173b32; }
+:root[data-theme=dark] :is(.assistant-waiting .ant-badge-status-text, .change-file b, .batch-files b) { color: #ffc481; }
+:root[data-theme=dark] :is(.change-file[data-kind=A] b, .batch-files b[data-kind=A], .git-file [data-kind=U] b) { color: #69d6b5; }
+:root[data-theme=dark] :is(.change-file[data-kind=D] b, .batch-files b[data-kind=D], .git-file [data-kind=C] b,
+  .git-restore-paths span[data-remove=true]) { color: #ff999c; }
+
+/* 表单内容单独滚动，长页面仍能切换设置分区。 */
+.config-sections.ant-tabs { min-height: 0; flex: 1; }
+.config-sections > .ant-tabs-body-holder { overflow: auto; scrollbar-width: thin; }
+.config-sections > .ant-tabs-body-holder > .ant-tabs-body { padding: 3px; }
+.config-sections .ant-segmented-item-selected { font-weight: 600; }
+:root[data-theme=dark] :is(.profile-note, .memory-summary small, .memory-scope, .screen-lock-settings p,
+  .role-tools .role-users, .role-delivery > span, .role-tool-row p, .role-empty p, .role-footnote,
+  .role-preview-scope, .role-prompt-actions, .tool-editor, .tool-editor small,
+  .memory-library .ant-table-tbody .ant-btn-dangerous:not(:hover)) { color: var(--secondary); }
+:root[data-theme=dark] :is(.role-tools, .tool-editor label, .memory-library .memory-summary a) { color: var(--text); }
+:root[data-theme=dark] :is(.role-section, .role-tool-row, .tool-interface + .tool-interface,
+  .batch-files, .remote-children) { border-color: var(--line); }
+:root[data-theme=dark] :is(.role-prompt-actions [role=status], .role-draft) { color: #ffc481; }
+:root[data-theme=dark] .role-changed::after { background: #ffc481; }
+:root[data-theme=dark] :is(.role-preview, .tool-example) { color: var(--text); background: var(--surface); }
+:root[data-theme=dark] :is(.tool-example code, .memory-library .memory-summary a:hover) { color: var(--blue); }
+:root[data-theme=dark] .role-empty > .anticon { color: var(--blue); background: var(--row-selected); }
+:root[data-theme=dark] .memory-summary .ant-tag { color: #83e1cc; background: #153e3d; }
+:root[data-theme=dark] :is(.screen-lock[open], .lock-failure) {
+  color: var(--text); background: var(--surface);
+}
+:root[data-theme=dark] .screen-lock::backdrop { background: var(--surface); }
+:root[data-theme=dark] .lock-error { color: #ff999c; }
+:root[data-theme=dark] .tool-error { color: #ffce90; background: #45321e; }
+:root[data-theme=dark] :is(.ant-drawer, .ant-modal) .ant-btn-color-primary.ant-btn-variant-solid:enabled {
+  background: #2562b7; color: white;
+}
+:root[data-theme=dark] :is(.ant-drawer, .ant-modal) .ant-btn-color-primary.ant-btn-variant-solid:enabled:hover {
+  background: #2b6cca;
+}
+:root[data-theme=dark] :is(.ant-drawer, .ant-modal) .ant-btn-color-primary.ant-btn-variant-solid:enabled:active {
+  background: #1b4e97;
+}
+
+/* 选择状态在失去焦点后保留。键盘焦点单独标记，避免与选中或悬停混淆。 */
+:root .batch-files .ant-checkbox-wrapper { padding-inline: .5em; border-radius: .4em; }
+.batch-files .ant-checkbox-wrapper:has(input:checked) { background: light-dark(#edf4ff, #203f65); }
+:is(.assistant-choices, .git-branch-list, .batch-files) label:has(input:focus-visible),
+:is(.ant-drawer, .ant-modal) :is(.ant-segmented-item:has(input:focus-visible), summary:focus-visible) {
+  outline: 2px solid light-dark(#1c65c4, #91c2ff); outline-offset: -2px;
+}

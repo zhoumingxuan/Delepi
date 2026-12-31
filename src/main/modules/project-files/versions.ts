@@ -11,17 +11,19 @@ import { digest, fileOperation, ProjectFileError, textLimit, validateRelative } 
 import { readLocal } from './local';
 import { decode } from './text';
 import { MissingRepository, openStore, type Store } from './version-store';
-import { remoteChanges } from './remote-changes';
-import { probeRepository, withWorktree } from './git-worktree';
+import { cacheIgnores, remoteChanges } from './remote-changes';
 
-export async function currentFile({ target, relative }: VersionSource, mode: 'save' | 'compare' | 'stat' = 'save') {
+type ReadMode = 'save' | 'compare' | 'stat';
+
+function withRemoteReader<T>(target: Exclude<VersionSource['target'], string>, mode: ReadMode,
+  run: (read: (relative: string) => Promise<Buffer | undefined>) => Promise<T>) {
+  const ssh = projectSsh(target);
+  if (!ssh) throw new ProjectFileError('远端项目目录无效');
   const limit = mode === 'save' ? textLimit : diffFileLimit;
-  if (typeof target !== 'string') {
-    const ssh = projectSsh(target);
-    if (!ssh) throw new ProjectFileError('远端项目目录无效');
-    return withProjectSftp(ssh, async sftp => {
-      const canonical = promisify(sftp.realpath.bind(sftp));
-      const root = await canonicalProjectRoot(sftp, ssh.directory);
+  return withProjectSftp(ssh, async sftp => {
+    const canonical = promisify(sftp.realpath.bind(sftp));
+    const root = await canonicalProjectRoot(sftp, ssh.directory);
+    return run(async relative => {
       const file = path.posix.join(root, relative);
       try {
         if (await canonical(file) !== file) throw new ProjectFileError('文件位置已变化，请刷新目录');
@@ -37,7 +39,12 @@ export async function currentFile({ target, relative }: VersionSource, mode: 'sa
         throw err;
       }
     });
-  }
+  });
+}
+
+export async function currentFile({ target, relative }: VersionSource, mode: ReadMode = 'save') {
+  if (typeof target !== 'string') return withRemoteReader(target, mode, read => read(relative));
+  const limit = mode === 'save' ? textLimit : diffFileLimit;
   const root = await realpath(target);
   const file = path.join(root, relative);
   try {
@@ -120,32 +127,34 @@ async function saveBatch(store: Store, request: Extract<VersionRequest, { action
     selected.set(file.relative, file);
   }
   const message = request.message.trim().slice(0, 120) || `更新 ${selected.size} 个文件`;
-  const id = await store.saveMany([...selected.keys()], message, async relative => {
+  if (typeof target !== 'string') {
+    const ignored = await cacheIgnores(store, files.filter(f => f.status === 'A').map(f => f.relative));
+    if (ignored.size) throw new ProjectFileError('所选文件已被缓存规则忽略，请刷新后核对');
+  }
+  const save = (read: (relative: string) => Promise<Buffer | undefined>) => store.saveMany([...selected.keys()], message, async relative => {
     const file = selected.get(relative)!;
-    const bytes = await currentFile({ target, relative });
+    const bytes = await read(relative);
     if ((file.status === 'D') !== !bytes || (file.version && (!bytes || digest(bytes) !== file.version))) {
       throw new ProjectFileError(relative + ' 已变化，请刷新后重新核对');
     }
     return bytes;
   });
+  const id = await (typeof target === 'string' ? save(relative => currentFile({ target, relative })) : withRemoteReader(target, 'save', save));
   return { history: [], version: '', last: id, ref: id, changed: false };
 }
 
 export const versions: ProjectFiles['versions'] = request => fileOperation('无法访问文件或项目版本库', () =>
   exclusive(async (): Promise<VersionView | null> => {
-    if (request.action === 'init') {
-      const { target } = request;
-      if (typeof target !== 'string' && await withWorktree(target, '', git => probeRepository(target, git))) return null;
-      await openStore(target, true);
-      return null;
-    }
     const store = await openStore(request.target);
     if (request.action === 'saveBatch') return saveBatch(store, request);
     if (request.action !== 'compare' && request.action !== 'save') throw new ProjectFileError('操作无效');
     const { relative } = request;
     validateRelative(relative);
-    const bytes = await currentFile(request, request.action);
     const history = await store.history(relative);
+    if (typeof request.target !== 'string' && !history.length && (await cacheIgnores(store, [relative])).size) {
+      throw new ProjectFileError('本机版本缓存已忽略此文件');
+    }
+    const bytes = await currentFile(request, request.action);
     const latest = await store.read(relative, store.head, request.action === 'compare' ? diffFileLimit : undefined);
     if (latest === undefined && !bytes && (request.action === 'save' || !history.length)) {
       throw new ProjectFileError('文件已不存在，请刷新更改列表');
