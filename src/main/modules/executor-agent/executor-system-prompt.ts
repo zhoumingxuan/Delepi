@@ -55,13 +55,11 @@ export function buildExecutorSystemPrompt(options: {
   sessionDirectoryText: string;
   deliveryDir: string;
   executionTarget?: ExecutionTarget;
-  /** 技能清单章节文本（同一字符串内含「基础技能清单」与「人员扩展技能清单」两块；插槽无条件保留） */
+  /** 基础技能、人员优先使用的基础技能及人员扩展技能清单。 */
   memberRoleSkillsSectionText: string;
   currentPid?: number;
   /** 执行人员画像注入文本（落在「# 角色定义」章节内部；插槽无条件保留） */
   memberProfileText: string;
-  /** 可优先使用的技能章节文本（落在「# 角色定义」章节之后；插槽无条件保留） */
-  memberSkillSectionText: string;
   roleExecution?: RoleExecution;
   mcpSection?: string;
 }): string {
@@ -70,7 +68,6 @@ export function buildExecutorSystemPrompt(options: {
   };
   const sessionDirectoryText = (options.sessionDirectoryText ?? '').trim();
   const memberProfileText = (options.memberProfileText ?? '').trim();
-  const memberSkillSectionText = (options.memberSkillSectionText ?? '').trim();
   const memberRoleSkillsSectionText = (options.memberRoleSkillsSectionText ?? '').trim();
 
   return `
@@ -94,9 +91,6 @@ ${memberProfileText}
 - 操作系统：${osType()}（${arch()}）。
 - Python环境:内置Python 3.14 环境，使用【run_with_python】工具可直接使用此环境。
 \`\`\`
-
-${memberSkillSectionText}
-
 
 ${memberRoleSkillsSectionText}
 

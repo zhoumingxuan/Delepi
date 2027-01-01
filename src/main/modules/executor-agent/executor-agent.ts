@@ -757,20 +757,6 @@ function buildMemberProfileSection(nickname: string, profession: string): string
   return profession ? `${nicknameLine}\n- 职业：${profession}` : nicknameLine;
 }
 
-/** 技能章节：skillTags 非空才注入，正文只直接列出技能标签本身；为空数组时整段不注入（不编造默认技能名） */
-function buildMemberSkillPrioritySection(skillTags: string[]): string {
-  if (!skillTags.length) {
-    return '';
-  }
-
-  return `
-# 优先使用的【基础技能】清单(**特别注意【优先不代表仅能使用这些基础技能】，代表的是这些【基础技能】优先级相对其他【基础技能】高一级**)
-\`\`\`
-${skillTags.map((tag) => `- ${tag}`).join('\n')}
-\`\`\`
-`.trim();
-}
-
 function buildMemberInjectionText({ memberNickname: nickname, member }: ParsedDelegateExecutorInput) {
   const roleType = member?.roleType;
   const profession = normalizeString(member?.profession);
@@ -783,7 +769,7 @@ function buildMemberInjectionText({ memberNickname: nickname, member }: ParsedDe
       member?.roleLabel && `- 角色：${member.roleLabel}`,
       member?.duty && `- 职责：${member.duty}`,
     ].filter(Boolean).join('\n'),
-    skillSectionText: buildMemberSkillPrioritySection(skillTags),
+    skillTags,
   };
 }
 
@@ -843,7 +829,10 @@ export async function runDelegatedTask(
   const hasMcp = roleTools.length > 0;
   // 系统提示词仅注入技能清单，维护规则和本机技能库路径由工具按需提供。
   // 读取失败按空清单降级，绝不阻断委派任务（role-skills 层内部已 try/catch）。
-  const memberRoleSkillsInjection = await buildExecutorSkillInventorySection(parsedInput.memberNickname);
+  const memberRoleSkillsInjection = await buildExecutorSkillInventorySection(
+    parsedInput.memberNickname,
+    memberInjection.skillTags,
+  );
 
   // 构建工具上下文
   if (options.toolContext?.executionTarget?.kind === 'ssh') sshShell = new RunShellWithSsh();
@@ -896,7 +885,6 @@ export async function runDelegatedTask(
         memberRoleSkillsSectionText: memberRoleSkillsInjection.sectionText,
         currentPid: process.pid,
         memberProfileText: memberInjection.profileText,
-        memberSkillSectionText: memberInjection.skillSectionText,
         mcpSection: mcpInventory(roleTools),
       }),
     },

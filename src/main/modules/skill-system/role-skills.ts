@@ -445,7 +445,7 @@ export async function readMemberRoleSkill(
 // 系统提示词清单章节
 // ============================================================
 
-/** 系统提示词清单条目（每个技能条目成对呈现两个字段；键名逐字锁定，禁止任何变体写法） */
+/** 基础技能和人员扩展技能的清单条目。优先清单仅列名称。 */
 type SkillInventoryPromptEntry = {
   技能名称: string;
   适用条件: string;
@@ -457,12 +457,12 @@ function buildSkillInventoryEntriesText(entries: SkillInventoryPromptEntry[]): s
 }
 
 /**
- * 构建技能清单注入文本：返回技能目录绝对路径 + 清单章节（基础技能清单与人员扩展技能清单同段，空清单也返回章节）。
- * 基础技能与查询工具共用执行智能体的完整清单，人员优先级单独注入。
+ * 基础技能与查询工具共用完整清单。人员优先项仅在适配度几乎相同时生效。
  * 人员扩展技能仅列当前人员的技能，读取失败时按空清单降级。
  */
 export async function buildExecutorSkillInventorySection(
   nickname: unknown,
+  preferredSkillNames: readonly string[] = [],
 ): Promise<{ dirText: string; sectionText: string }> {
   const trimmed = typeof nickname === 'string' ? nickname.trim() : '';
   let skills: RoleSkillSummary[] = [];
@@ -478,6 +478,8 @@ export async function buildExecutorSkillInventorySection(
     技能名称: entry.技能标签,
     适用条件: entry.适用条件,
   }));
+  const availableNames = new Set(baseSkillEntries.map(entry => entry.技能名称));
+  const preferred = [...new Set(preferredSkillNames.filter(name => availableNames.has(name)))];
   const roleSkillEntries: SkillInventoryPromptEntry[] = skills.map((item) => ({
     技能名称: item.name,
     适用条件: item.applicableConditions,
@@ -486,6 +488,11 @@ export async function buildExecutorSkillInventorySection(
 # 基础技能清单（通过技能查询工具读取，属于【基础技能】类型）
 \`\`\`json
 ${buildSkillInventoryEntriesText(baseSkillEntries)}
+\`\`\`
+
+# 推荐适用的基础技能清单（仅在与当前任务的【适配度】几乎相同时优先选用）
+\`\`\`
+${preferred.length ? preferred.map(name => `- ${name}`).join('\n') : '- 无'}
 \`\`\`
 
 # 人员扩展技能清单（通过技能查询工具读取，属于【扩展技能】类型）

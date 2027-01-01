@@ -2,7 +2,7 @@ import {
   missingFile, readTools, roleSections,
   type DeliveryType, type RoleAction, type RoleConfiguration, type RoleExecution, type RoleView, type TeamRole, type ToolFiles,
 } from '@shared/role-tools';
-import { defaultRolePrompt } from '../../modules/executor-agent/role-defaults';
+import { baseSkillPriorityRule, defaultRolePrompt } from '../../modules/executor-agent/role-defaults';
 import { getDb } from '../sqlite-adapter';
 
 const deliveryColumns = 'd.id, d.name, d.description, d.protocol, COALESCE(d.custom_prompt, d.default_prompt) AS prompt';
@@ -15,10 +15,18 @@ function readRoleConfiguration(id: number): { configuration: RoleConfiguration; 
   `).get(id) as (DeliveryType & { default_prompt_json: string; custom_prompt_json: string }) | undefined;
   if (!row) throw Error('角色或交付类型已不存在，请重新选择');
   const { default_prompt_json, custom_prompt_json, ...delivery } = row;
+  const defaults: RoleConfiguration['defaults'] = JSON.parse(default_prompt_json);
+  // 同版本的存量角色仍保存旧排序规则，仅兼容默认章节，保留用户覆盖。
+  if (defaults.analysis) {
+    defaults.analysis = defaults.analysis.replace(
+      '- 2.其中列入【优先使用的基础技能清单】的技能，排名各提升一位。',
+      baseSkillPriorityRule,
+    );
+  }
   return {
     configuration: {
       deliveryTypeId: delivery.id,
-      defaults: JSON.parse(default_prompt_json),
+      defaults,
       custom: JSON.parse(custom_prompt_json),
     },
     delivery,
