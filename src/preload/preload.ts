@@ -10,6 +10,7 @@ import { realpathSync, watch } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { IPC_CHAT, IPC_CONFIG, IPC_CONV, IPC_EXECUTOR, IPC_FILE, IPC_SSH, IPC_PROJECTS, IPC_PROJECT_FILES, IPC_PYTHON, IPC_DIALOG, IPC_SKILLS, IPC_TEAM, IPC_MEMORY, IPC_LOG, IPC_WATCH, IPC_UPDATE } from '@shared/ipc-channels';
 import { GET_LAST_ACTIVE_CONVERSATION } from '@shared/last-active-conversation';
+import type { ModelModeRequest } from '@shared/model-mode';
 import { screenLockChanged, screenLockChannel, type ScreenLockApi } from '@shared/screen-lock';
 import type { ConversationCleanupOptions } from '@shared/types/conversation-cleanup';
 import type {
@@ -78,6 +79,7 @@ const electronAPI = {
      * （{boundProfileId, boundProfileName, boundProfileValid, activeProfileId, activeProfileName}）
      */
     listProfiles: (params?: { conversationId?: string }) => ipcRenderer.invoke(IPC_CONFIG.PROFILES_LIST, params),
+    setModelMode: (params: ModelModeRequest) => ipcRenderer.invoke(IPC_CONFIG.PROFILES_SET_MODE, params),
     /**
      * 会话模型配置就绪检查（与 chat:send 运行期取值同一解析函数）
      * 可选 { conversationId } → 该会话绑定方案；缺省 → 新建对话将要绑定的方案

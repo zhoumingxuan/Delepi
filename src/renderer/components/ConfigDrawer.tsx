@@ -48,7 +48,8 @@ import {
 import type { AppSettings, ModelProfile, CustomSkillTag } from '@shared/types/config';
 import { EMPTY_MODEL_SLOT_VALUES, MODEL_SLOT_CONFIG_KEYS, PROTOCOL_CONFIG_KEYS, resolveModelProtocolValue } from '@shared/constants';
 import { RoleManagementTab } from './RoleManagementTab';
-import { ModelProfileBar, type ModelSection } from './ModelProfileBar';
+import { ModelSourceChoice, ModelProfileBar, modelSources } from './ModelProfileBar';
+import { detectModelMode, modelFields, type ModelMode, type ModelModeRequest, type ModelSection } from '@shared/model-mode';
 import { useModelFieldSave } from '../hooks/useModelFieldSave';
 import { TeamManagementTab } from './TeamManagementTab';
 import { MemoryManagementTab } from './MemoryManagementTab';
@@ -117,6 +118,7 @@ interface ProfileMutationResult {
 }
 
 type ProfilesConfigApi = {
+  setModelMode: (params: ModelModeRequest) => Promise<ModelProfile | null>;
   listProfiles: (params?: { conversationId?: string }) => Promise<ProfileListResult>;
   saveProfile: (params: { name: string; blank?: boolean }) => Promise<ProfileMutationResult>;
   deleteProfile: (params: { id: string }) => Promise<ProfileMutationResult>;
@@ -246,7 +248,7 @@ const MODEL_PROTOCOL_OPTIONS: Array<{ value: string; label: string | ReactElemen
   { value: 'responses', label: 'Response API' },
 ];
 
-/** 执行子智能体触发上下文压缩阈值（字符数）档位选项（子智能体专用；''=不设置=默认；64K/128K/256K=对应字符数阈值档位） */
+/** 仅用于任务上下文压缩，空值表示不设置。 */
 const EXECUTOR_CONTEXT_COMPRESSION_THRESHOLD_OPTIONS: Array<{ value: string; label: string | ReactElement }> = [
   { value: '', label: '不设置（默认）' },
   { value: '64K', label: '64K' },
@@ -328,6 +330,7 @@ interface ConfigDrawerProps {
     value: unknown,
     conversationId?: string | null,
     profileId?: string | null,
+    mode?: ModelMode,
   ) => Promise<void> | void;
   onSaveAll: (updates: Partial<AppSettings>) => Promise<void> | void;
   onReload: () => Promise<void> | void;
@@ -416,7 +419,13 @@ export const ConfigDrawer = memo(function ConfigDrawer({
   const [profileCreateModalOpen, setProfileCreateModalOpen] = useState(false);
   const [profileCreateNameInput, setProfileCreateNameInput] = useState('');
   const [profileActionLoading, setProfileActionLoading] = useState(false);
+  // 进入模型方案或选中方案时识别一次，编辑期间保留用户手动选择的方式。
+  const [modelMode, setMode] = useState<ModelMode>('all');
+  const unified = modelMode !== 'separate';
+  const manualSplit = useRef(false);
+  const visionEnabled = useRef(config.visionEnabled);
   const [section, setSection] = useState<ModelSection>('main');
+  const [modelSource, setModelSource] = useState<ModelSection | null>(null);
   const [listing, setListing] = useState(true);
   const [listFailed, setListFailed] = useState(false);
   const listVersion = useRef(0);
@@ -443,6 +452,14 @@ export const ConfigDrawer = memo(function ConfigDrawer({
   const selectedProfile = matchedProfile === undefined ? null : matchedProfile;
   /** 无方案：三块模型配置必须为空、不出现任何替代值 */
   const noProfile = selectedProfile === null;
+
+  useEffect(() => {
+    if (visionEnabled.current === config.visionEnabled) return;
+    visionEnabled.current = config.visionEnabled;
+    if (selectedProfile && !manualSplit.current) {
+      setMode(detectModelMode(selectedProfile, config.visionEnabled));
+    }
+  }, [config.visionEnabled, selectedProfile]);
 
   /**
    * 表单显示值 = 全局非槽位键（visionEnabled 等）+ 当前选中方案的 15 个槽位键。
@@ -489,12 +506,12 @@ export const ConfigDrawer = memo(function ConfigDrawer({
   }, [form]);
 
   const { save: handleSave, saving, pending } = useModelFieldSave({
-    form, profileId: selectedProfile?.id ?? '', conversationId, onSave, setProfiles, displayConfig,
+    form, profileId: selectedProfile?.id ?? '', mode: modelMode, conversationId, onSave, setProfiles, displayConfig,
   });
   const busy = configLoading || profileActionLoading || listing;
   const fieldsDisabled = busy || noProfile || listFailed;
 
-  const loadProfiles = useCallback(async () => {
+  const loadProfiles = useCallback(async (detectMode = true) => {
     const version = ++listVersion.current;
     setListing(true);
     try {
@@ -502,6 +519,14 @@ export const ConfigDrawer = memo(function ConfigDrawer({
       if (!profilesApi) throw new Error();
       const result = await profilesApi.listProfiles(conversationId ? { conversationId } : undefined);
       if (version !== listVersion.current) return null;
+      if (detectMode) {
+        const id = conversationId ? result.conversationBoundProfileId : result.activeProfileId;
+        const profile = result.profiles.find(item => item.id === id);
+        manualSplit.current = false;
+        setMode(profile ? detectModelMode(profile, visionEnabled.current) : 'all');
+        setModelSource(null);
+        if (profile) form.setFieldsValue({ ...EMPTY_SLOT_FORM_VALUES, ...pickSlotValues(profile) });
+      }
       setProfiles(result.profiles ?? []);
       setActiveProfileId(result.activeProfileId ?? '');
       setConversationBoundProfileId(conversationId ? result.conversationBoundProfileId ?? '' : '');
@@ -513,12 +538,61 @@ export const ConfigDrawer = memo(function ConfigDrawer({
     } finally {
       if (version === listVersion.current) setListing(false);
     }
-  }, [profilesApi, conversationId, pending]);
+  }, [profilesApi, conversationId, pending, form]);
+
+  async function setModelMode(profile: ModelProfile, source: ModelSection) {
+    if (!profilesApi) return;
+    setProfileActionLoading(true);
+    try {
+      const updated = await profilesApi.setModelMode({ profile, source, visionEnabled: config.visionEnabled });
+      setModelSource(null);
+      if (!updated) {
+        const list = await loadProfiles();
+        const latest = list?.profiles.find(p => p.id === profile.id);
+        replayModelSlots(latest ? pickSlotValues(latest) : null);
+        antdMessage.warning('方案已变更，请核对后重新选择');
+        return;
+      }
+      manualSplit.current = false;
+      setMode(detectModelMode(updated, config.visionEnabled));
+      setProfiles(prev => prev.map(p => p.id === updated.id ? updated : p));
+      setSection('main');
+      replayModelSlots({ ...displayConfig, ...pickSlotValues(updated) });
+      await onReload();
+      onProfileBindingChanged?.();
+    } catch {
+      antdMessage.error('切换配置方式失败，已保留原配置');
+    } finally {
+      setProfileActionLoading(false);
+    }
+  }
+
+  async function requestModelMode(unified: boolean) {
+    if (!selectedProfile || fieldsDisabled) return;
+    if (modelSource) {
+      setModelSource(null);
+      return;
+    }
+    // 切换方式也会触发输入框失焦。先等自动保存，再按实际保存结果判断是否需要选择来源。
+    const draft = form.getFieldsValue(true);
+    const list = await loadProfiles(false);
+    const profile = list?.profiles.find(p => p.id === selectedProfile.id);
+    if (!profile || MODEL_SLOT_CONFIG_KEYS.some(key => draft[key] !== form.getFieldValue(key))) return;
+    const nextMode = unified ? detectModelMode(profile, config.visionEnabled) : 'separate';
+    if (unified && nextMode === 'separate') {
+      setModelSource(modelSources(profile, config.visionEnabled)[0].value);
+      return;
+    }
+    setSection('main');
+    manualSplit.current = !unified;
+    setMode(nextMode);
+  }
 
   useEffect(() => {
-    if (open) void loadProfiles();
+    setModelSource(null);
+    if (open && activeKey === 'model') void loadProfiles();
     return () => { listVersion.current++; };
-  }, [open, loadProfiles]);
+  }, [open, activeKey, loadProfiles]);
 
   const latestConfigRef = useRef(displayConfig);
   latestConfigRef.current = displayConfig;
@@ -572,7 +646,11 @@ export const ConfigDrawer = memo(function ConfigDrawer({
    */
   const handleSwitchProfile = useCallback(
     async (id: string) => {
-      if (!profilesApi || !id || profileActionLoading || id === selectedProfile?.id) return;
+      if (!profilesApi || !id || profileActionLoading) return;
+      if (id === selectedProfile?.id) {
+        await loadProfiles();
+        return;
+      }
       setProfileActionLoading(true);
       try {
         await pending.current;
@@ -641,6 +719,9 @@ export const ConfigDrawer = memo(function ConfigDrawer({
       const switchResult = await profilesApi.switchProfile(
         conversationId ? { id: target.id, conversationId } : { id: target.id },
       );
+      manualSplit.current = false;
+      setMode(detectModelMode(target, visionEnabled.current));
+      setModelSource(null);
       setProfiles(newProfiles);
       setActiveProfileId(switchResult?.activeProfileId ?? '');
       if (conversationId && switchResult && typeof switchResult.conversationProfileId === 'string') {
@@ -1055,6 +1136,21 @@ export const ConfigDrawer = memo(function ConfigDrawer({
 
 
 
+  const initialProfile = !selectedProfile && !profiles.length && !busy && !listFailed;
+  const currentSection = unified ? 'main' : section;
+  const showMain = currentSection === 'main';
+  const showExecutor = unified || currentSection === 'executor';
+  const [urlKey, apiKey, nameKey] = modelFields[currentSection];
+  const protocolKey = currentSection === 'vision' ? null : `${currentSection}ModelProtocol` as const;
+  const differentProtocols = unified && displayConfig.mainModelProtocol !== displayConfig.executorModelProtocol;
+  const connectionDisabled = fieldsDisabled || (currentSection === 'vision' && !config.visionEnabled);
+  const visionToggle = (
+    <Form.Item className={unified ? undefined : 'model-wide'} label="启用视觉识别（全局）" name="visionEnabled" valuePropName="checked"
+      extra={!unified && config.visionEnabled && visionLlmUnconfigured ? '请填写下方的视觉模型配置' : undefined}>
+      <Switch onChange={value => handleSave('visionEnabled', value)} />
+    </Form.Item>
+  );
+
   return (
     <Drawer
       title="设置"
@@ -1062,6 +1158,12 @@ export const ConfigDrawer = memo(function ConfigDrawer({
       closable={profileActionLoading ? false : { placement: "end" }}
       width={drawerWidth}
       open={open}
+      footer={activeKey === 'model' && modelSource && selectedProfile && !listFailed ? (
+        <Flex justify="end" gap={8}>
+          <Button disabled={busy} onClick={() => setModelSource(null)}>取消</Button>
+          <Button type="primary" loading={busy} onClick={() => setModelMode(selectedProfile, modelSource)}>确认统一</Button>
+        </Flex>
+      ) : null}
       onClose={() => {
         if (profileActionLoading) return;
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
@@ -1087,429 +1189,48 @@ export const ConfigDrawer = memo(function ConfigDrawer({
                 <>
                   <ModelProfileBar profiles={profiles} selected={selectedProfile} bound={!!conversationId}
                     busy={busy} saving={saving} failed={listFailed} section={section} onSection={setSection}
-                    onRetry={loadProfiles} onSelect={handleSwitchProfile}
+                    visionEnabled={config.visionEnabled} unified={unified || !!modelSource} onMode={requestModelMode}
+                    onRetry={() => void loadProfiles()} onSelect={handleSwitchProfile}
                     onCreate={() => { setProfileCreateNameInput(''); setProfileCreateModalOpen(true); }}
                     onImport={handleImportProfile} onExport={handleExportProfile} onDelete={handleDeleteProfile} />
 
-                  <Form
-                    form={form}
-                    layout="vertical"
-                    initialValues={displayConfig}
-                    disabled={fieldsDisabled}
-                    className="model-fields"
-                    style={{ display: noProfile || listFailed ? 'none' : undefined }}
-                  >
-                    {/* 主智能体配置 */}
-                    <div hidden={section !== 'main'}
-                      style={{
-                        borderLeft: `3px solid ${token.colorPrimary}`,
-                        background: token.colorBgContainer,
-                        border: `1px solid ${token.colorBorderSecondary}`,
-                        borderRadius: token.borderRadius,
-                        padding: 16,
-                        marginBottom: 24,
-                      }}
-                    >
-
-                      <Form.Item
-                        label={
-                          <span
-                            style={{
-                              color: token.colorTextSecondary,
-                              fontSize: 13,
-                            }}
-                          >
-                            接口地址（Base URL）
-                          </span>
-                        }
-                        name="mainModelBaseUrl"
-                      >
-                        <Input
-                          placeholder="https://api.example.com/v1"
-                          onBlur={() => handleSave("mainModelBaseUrl")}
-                        />
+                  {modelSource && selectedProfile && !listFailed && <ModelSourceChoice profile={selectedProfile} busy={busy} visionEnabled={config.visionEnabled}
+                    source={modelSource} onChange={setModelSource} />}
+                  <Form form={form} layout="vertical" initialValues={displayConfig} disabled={fieldsDisabled}
+                    className="model-fields" style={{ display: (noProfile && !initialProfile) || listFailed || modelSource ? 'none' : undefined }}>
+                    <div key={currentSection} className="model-panel">
+                      {currentSection === 'vision' && visionToggle}
+                      <Form.Item className="model-wide" label="接口地址（Base URL）" name={urlKey}>
+                        <Input disabled={connectionDisabled} placeholder="https://api.example.com/v1"
+                          onBlur={() => handleSave(urlKey)} />
                       </Form.Item>
-
-                      <Form.Item
-                        label={
-                          <span
-                            style={{
-                              color: token.colorTextSecondary,
-                              fontSize: 13,
-                            }}
-                          >
-                            API 密钥
-                          </span>
-                        }
-                        name="mainModelApiKey"
-                      >
-                        <ApiKeyPassword
-                          placeholder="在模型服务商官网申请，如 sk-..."
-                          onBlur={() => handleSave("mainModelApiKey")}
-                        />
+                      <Form.Item className="model-wide" label="API 密钥" name={apiKey}>
+                        <ApiKeyPassword disabled={connectionDisabled} placeholder="在模型服务商官网申请，如 sk-..."
+                          onBlur={() => handleSave(apiKey)} />
                       </Form.Item>
-
-                      <Form.Item
-                        label={
-                          <span
-                            style={{
-                              color: token.colorTextSecondary,
-                              fontSize: 13,
-                            }}
-                          >
-                            模型名称
-                          </span>
-                        }
-                        name="mainModelName"
-                      >
-                        <AutoComplete
-                          options={modelNamePresetOptions}
-                          filterOption={(input, option) =>
-                            String(
-                              (option as { value?: unknown } | undefined)
-                                ?.value ?? "",
-                            )
-                              .toLowerCase()
-                              .includes(input.toLowerCase())
-                          }
-                          placeholder="选择或输入模型名称（支持自由输入）"
-                          onBlur={() => handleSave("mainModelName")}
-                        />
+                      <Form.Item className={protocolKey ? undefined : 'model-wide'} label="模型名称" name={nameKey}>
+                        <AutoComplete disabled={connectionDisabled} options={modelNamePresetOptions}
+                          filterOption={(input, option) => String((option as { value?: string })?.value ?? '')
+                            .toLowerCase().includes(input.toLowerCase())}
+                          placeholder="选择或输入模型名称" onBlur={() => handleSave(nameKey)} />
                       </Form.Item>
-
-                      <Form.Item
-                        label={
-                          <span
-                            style={{
-                              color: token.colorTextSecondary,
-                              fontSize: 13,
-                            }}
-                          >
-                            支持图片输入（多模态）
-                          </span>
-                        }
-                        name="mainModelMultimodal"
-                        valuePropName="checked"
-                        extra={
-                          !config.visionEnabled
-                            ? "视觉识别已关闭，此开关暂不生效"
-                            : undefined
-                        }
-                      >
-                        <Switch
-                          disabled={fieldsDisabled || !config.visionEnabled}
-                          onChange={(value) => {
-                            // 同值跳过（基准=合成显示值）；第 4 参=保存发起时
-                            // 的上下文方案身份（displayProfileId），主进程按载荷定位写入，无需切换窗口拦截
-
-                            handleSave("mainModelMultimodal", value);
-                          }}
-                        />
-                      </Form.Item>
-
-                      <Form.Item
-                        label={
-                          <span
-                            style={{
-                              color: token.colorTextSecondary,
-                              fontSize: 13,
-                            }}
-                          >
-                            思考程度（推理档位）
-                          </span>
-                        }
-                        name="mainThinkingLevel"
-                      >
-                        <Select
-                          options={REASONING_EFFORT_OPTIONS}
-                          onChange={(value) => {
-                            // 同值跳过（基准=合成显示值）；第 4 参=保存发起时
-                            // 的上下文方案身份（displayProfileId），主进程按载荷定位写入，无需切换窗口拦截
-
-                            handleSave("mainThinkingLevel", value);
-                          }}
-                          style={{ maxWidth: 220 }}
-                        />
-                      </Form.Item>
-
-                      <Form.Item
-                        label={
-                          <span
-                            style={{
-                              color: token.colorTextSecondary,
-                              fontSize: 13,
-                            }}
-                          >
-                            API 协议
-                          </span>
-                        }
-                        name="mainModelProtocol"
-                      >
-                        <Select
-                          options={MODEL_PROTOCOL_OPTIONS}
-                          placeholder="选择 API 协议"
-                          onChange={(value) => {
-                            handleSave("mainModelProtocol", value);
-                          }}
-                          style={{ maxWidth: 220 }}
-                        />
-                      </Form.Item>
-                    </div>
-
-                    {/* 子智能体配置 */}
-                    <div hidden={section !== 'executor'}
-                      style={{
-                        borderLeft: `3px solid ${token.colorWarning}`,
-                        background: token.colorBgContainer,
-                        border: `1px solid ${token.colorBorderSecondary}`,
-                        borderRadius: token.borderRadius,
-                        padding: 16,
-                        marginBottom: 24,
-                      }}
-                    >
-
-                      <Form.Item
-                        label={
-                          <span
-                            style={{
-                              color: token.colorTextSecondary,
-                              fontSize: 13,
-                            }}
-                          >
-                            接口地址（Base URL）
-                          </span>
-                        }
-                        name="executorModelBaseUrl"
-                      >
-                        <Input
-                          placeholder="https://api.example.com/v1"
-                          onBlur={() => handleSave("executorModelBaseUrl")}
-                        />
-                      </Form.Item>
-
-                      <Form.Item
-                        label={
-                          <span
-                            style={{
-                              color: token.colorTextSecondary,
-                              fontSize: 13,
-                            }}
-                          >
-                            API 密钥
-                          </span>
-                        }
-                        name="executorModelApiKey"
-                      >
-                        <ApiKeyPassword
-                          placeholder="在模型服务商官网申请，如 sk-..."
-                          onBlur={() => handleSave("executorModelApiKey")}
-                        />
-                      </Form.Item>
-
-                      <Form.Item
-                        label={
-                          <span
-                            style={{
-                              color: token.colorTextSecondary,
-                              fontSize: 13,
-                            }}
-                          >
-                            模型名称
-                          </span>
-                        }
-                        name="executorModelName"
-                      >
-                        <AutoComplete
-                          options={modelNamePresetOptions}
-                          filterOption={(input, option) =>
-                            String(
-                              (option as { value?: unknown } | undefined)
-                                ?.value ?? "",
-                            )
-                              .toLowerCase()
-                              .includes(input.toLowerCase())
-                          }
-                          placeholder="选择或输入模型名称（支持自由输入）"
-                          onBlur={() => handleSave("executorModelName")}
-                        />
-                      </Form.Item>
-
-                      <Form.Item
-                        label={
-                          <span
-                            style={{
-                              color: token.colorTextSecondary,
-                              fontSize: 13,
-                            }}
-                          >
-                            思考程度（推理档位）
-                          </span>
-                        }
-                        name="executorThinkingLevel"
-                      >
-                        <Select
-                          options={REASONING_EFFORT_OPTIONS}
-                          onChange={(value) => {
-                            // 同值跳过（基准=合成显示值）；第 4 参=保存发起时
-                            // 的上下文方案身份（displayProfileId），主进程按载荷定位写入，无需切换窗口拦截
-
-                            handleSave("executorThinkingLevel", value);
-                          }}
-                          style={{ maxWidth: 220 }}
-                        />
-                      </Form.Item>
-
-                      <Form.Item
-                        label={
-                          <span
-                            style={{
-                              color: token.colorTextSecondary,
-                              fontSize: 13,
-                            }}
-                          >
-                            触发上下文压缩阈值（字符数）
-                          </span>
-                        }
-                        name="executorContextCompressionThreshold"
-                      >
-                        <Select
-                          options={EXECUTOR_CONTEXT_COMPRESSION_THRESHOLD_OPTIONS}
-                          onChange={(value) => {
-                            // 同值跳过（基准=合成显示值）；第 4 参=保存发起时
-                            // 的上下文方案身份（displayProfileId），主进程按载荷定位写入，无需切换窗口拦截
-
-                            handleSave("executorContextCompressionThreshold", value);
-                          }}
-                          style={{ maxWidth: 220 }}
-                        />
-                      </Form.Item>
-
-                      <Form.Item
-                        label={
-                          <span
-                            style={{
-                              color: token.colorTextSecondary,
-                              fontSize: 13,
-                            }}
-                          >
-                            API 协议
-                          </span>
-                        }
-                        name="executorModelProtocol"
-                      >
-                        <Select
-                          options={MODEL_PROTOCOL_OPTIONS}
-                          placeholder="选择 API 协议"
-                          onChange={(value) => {
-                            handleSave("executorModelProtocol", value);
-                          }}
-                          style={{ maxWidth: 220 }}
-                        />
-                      </Form.Item>
-                    </div>
-
-                    {/* 视觉识别配置 */}
-                    <div hidden={section !== 'vision'}
-                      style={{
-                        borderLeft: `3px solid ${token.colorSuccess}`,
-                        background: token.colorBgContainer,
-                        border: `1px solid ${token.colorBorderSecondary}`,
-                        borderRadius: token.borderRadius,
-                        padding: 16,
-                        marginBottom: 24,
-                      }}
-                    >
-
-                      <Form.Item
-                        label={
-                          <span
-                            style={{
-                              color: token.colorTextSecondary,
-                              fontSize: 13,
-                            }}
-                          >
-                            启用视觉识别（全局）
-                          </span>
-                        }
-                        name="visionEnabled"
-                        valuePropName="checked"
-                        extra={
-                          config.visionEnabled && visionLlmUnconfigured
-                            ? "请填写下方的视觉模型配置"
-                            : undefined
-                        }
-                      >
-                        <Switch onChange={(value) => handleSave("visionEnabled", value)} />
-                      </Form.Item>
-
-                      <Form.Item
-                        label={
-                          <span
-                            style={{
-                              color: token.colorTextSecondary,
-                              fontSize: 13,
-                            }}
-                          >
-                            接口地址（Base URL）
-                          </span>
-                        }
-                        name="visionLlmBaseUrl"
-                      >
-                        <Input
-                          disabled={fieldsDisabled || !config.visionEnabled}
-                          placeholder="https://api.example.com/v1"
-                          onBlur={() => handleSave("visionLlmBaseUrl")}
-                        />
-                      </Form.Item>
-
-                      <Form.Item
-                        label={
-                          <span
-                            style={{
-                              color: token.colorTextSecondary,
-                              fontSize: 13,
-                            }}
-                          >
-                            API 密钥
-                          </span>
-                        }
-                        name="visionLlmApiKey"
-                      >
-                        <ApiKeyPassword
-                          disabled={fieldsDisabled || !config.visionEnabled}
-                          placeholder="在模型服务商官网申请，如 sk-..."
-                          onBlur={() => handleSave("visionLlmApiKey")}
-                        />
-                      </Form.Item>
-
-                      <Form.Item
-                        label={
-                          <span
-                            style={{
-                              color: token.colorTextSecondary,
-                              fontSize: 13,
-                            }}
-                          >
-                            模型名称
-                          </span>
-                        }
-                        name="visionLlmModel"
-                      >
-                        <AutoComplete
-                          disabled={fieldsDisabled || !config.visionEnabled}
-                          options={modelNamePresetOptions}
-                          filterOption={(input, option) =>
-                            String(
-                              (option as { value?: unknown } | undefined)
-                                ?.value ?? "",
-                            )
-                              .toLowerCase()
-                              .includes(input.toLowerCase())
-                          }
-                          placeholder="选择或输入模型名称（支持自由输入）"
-                          onBlur={() => handleSave("visionLlmModel")}
-                        />
-                      </Form.Item>
+                      {protocolKey && <Form.Item label="API 协议" name={protocolKey}
+                        getValueProps={differentProtocols ? () => ({ value: undefined }) : undefined}>
+                        <Select options={MODEL_PROTOCOL_OPTIONS} placeholder={differentProtocols ? '协议不同，选择后统一' : '选择 API 协议'}
+                          onChange={value => handleSave(protocolKey, value)} />
+                      </Form.Item>}
+                      {currentSection !== 'vision' && <Form.Item label="思考程度" name={`${currentSection}ThinkingLevel`}>
+                        <Select options={REASONING_EFFORT_OPTIONS} onChange={value => handleSave(`${currentSection}ThinkingLevel`, value)} />
+                      </Form.Item>}
+                      {showExecutor && <Form.Item label="任务上下文压缩阈值" name="executorContextCompressionThreshold">
+                        <Select options={EXECUTOR_CONTEXT_COMPRESSION_THRESHOLD_OPTIONS}
+                          onChange={value => handleSave('executorContextCompressionThreshold', value)} />
+                      </Form.Item>}
+                      {unified && visionToggle}
+                      {showMain && <Form.Item label={unified ? '启用多模态（图片输入）' : '支持图片输入（多模态）'} name="mainModelMultimodal"
+                        valuePropName="checked" extra={!config.visionEnabled && '视觉识别已关闭，此开关暂不生效'}>
+                        <Switch disabled={fieldsDisabled || !config.visionEnabled} onChange={value => handleSave('mainModelMultimodal', value)} />
+                      </Form.Item>}
                     </div>
                   </Form>
 
@@ -1561,7 +1282,7 @@ export const ConfigDrawer = memo(function ConfigDrawer({
           okButtonProps={{ disabled: !profileCreateNameTrimmed || profileCreateNameDuplicate }}
         >
           <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
-            {conversationId ? '创建空白方案并绑定到当前对话。' : '创建空白方案并设为全局默认。'}
+            {conversationId ? '新方案将绑定到当前对话。' : '新方案将设为全局默认。'}默认使用统一配置。
           </Typography.Paragraph>
           <Input
             placeholder="方案名称，如：DeepSeek-生产 / GLM-测试"

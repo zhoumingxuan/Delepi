@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AppSettings } from '@shared/types/config';
 import { DEFAULT_APP_SETTINGS } from '@shared/constants';
+import { modelFieldPatch, type ModelMode } from '@shared/model-mode';
 
 export function useSettings() {
   const [config, setConfig] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
@@ -51,6 +52,7 @@ export function useSettings() {
       value: unknown,
       conversationId?: string | null,
       profileId?: string | null,
+      modelMode: ModelMode = 'separate',
     ) => {
       try {
         setError(null);
@@ -58,7 +60,7 @@ export function useSettings() {
         if (window.electronAPI) {
           // electron.d.ts 的 save 参数类型为 ConfigSaveParams（该文件不在改动白名单），扩展字段经
           // 具名变量（非新鲜对象字面量）传递以规避多余属性检查，结构类型化赋值天然向后兼容。
-          const payload: { key: string; value: unknown; conversationId?: string; profileId?: string } = {
+          const payload: { key: string; value: unknown; conversationId?: string; profileId?: string; modelMode?: ModelMode } = {
             key,
             value,
           };
@@ -67,14 +69,16 @@ export function useSettings() {
           }
           if (profileId) {
             payload.profileId = profileId;
+            payload.modelMode = modelMode;
           }
           await window.electronAPI.config.save(payload);
         }
         if (profileId !== undefined) {
           setConfig(prev => {
             if (!profileId) return { ...prev, [key]: value };
-            const modelProfiles = prev.modelProfiles.map(p => p.id === profileId ? { ...p, [key]: value } : p);
-            return prev.activeProfileId === profileId ? { ...prev, [key]: value, modelProfiles } : { ...prev, modelProfiles };
+            const patch = modelFieldPatch(modelMode, key, value);
+            const modelProfiles = prev.modelProfiles.map(p => p.id === profileId ? { ...p, ...patch } : p);
+            return prev.activeProfileId === profileId ? { ...prev, ...patch, modelProfiles } : { ...prev, modelProfiles };
           });
         }
       } catch (err) {

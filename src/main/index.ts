@@ -3,7 +3,7 @@
  * 创建 BrowserWindow，初始化数据库、注册 IPC 处理器、挂载客户端自动更新调度
  */
 
-import { app, BrowserWindow, dialog } from 'electron';
+import { app, BrowserWindow, dialog, screen } from 'electron';
 import path from 'path';
 import { IPC_DIALOG } from '@shared/ipc-channels';
 import { mkdir, readdir, rm } from 'node:fs/promises';
@@ -91,11 +91,14 @@ const workspaces = createWorkspaceManager(app, {
 }, launchFiles(process.argv, process.cwd(), process.defaultApp));
 
 function createWindow({ file }: WindowRequest): BrowserWindow {
+  const { width, height } = screen.getPrimaryDisplay().workAreaSize;
+  const minWidth = Math.min(900, width);
+  const minHeight = Math.min(600, height);
   return new BrowserWindow({
-    width: 1280,
-    height: 800,
-    minWidth: 900,
-    minHeight: 600,
+    width: Math.min(1440, Math.max(minWidth, width - 32)),
+    height: Math.min(900, Math.max(minHeight, height - 32)),
+    minWidth,
+    minHeight,
     title: file ? path.basename(file) + ' — Delepi' : 'Delepi',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
     titleBarOverlay: process.platform === 'darwin' ? true : {

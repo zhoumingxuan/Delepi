@@ -421,9 +421,16 @@
 .profile-bar { margin: 5px 0 16px; }
 .profile-line > .ant-select { flex: 1; min-width: 0; }
 .profile-note { color: #63728b; font-size: 13px; padding: 8px 0 14px; }
-.model-fields > div:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
-.model-fields > div > .ant-form-item:nth-child(-n+3) { grid-column: 1/-1; }
-.model-fields .ant-form-item { min-width: 0; margin-bottom: 15px; }
+.model-panel, .model-source {
+  padding: 16px; border-radius: 8px; border: 1px solid var(--line); overflow-wrap: anywhere;
+}
+.model-panel { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; }
+.model-panel .model-wide { grid-column: 1/-1; }
+.model-source .ant-radio-wrapper { display: flex; margin: 0; }
+.model-source .ant-radio-label { flex: 1; min-width: 0; }
+.model-origin { display: grid; grid-template-columns: 6em minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.model-fields .ant-form-item { min-width: 0; margin-bottom: 0; }
+.model-fields .ant-form-item-label > label { color: var(--secondary); font-size: 13px; }
 .model-fields .ant-form-item-label { padding-bottom: 4px; }
 .member-summary, .memory-summary { display: grid; gap: 6px; padding: 6px 3px; overflow-wrap: anywhere; }
 .member-summary .ant-typography, .memory-summary p { margin: 0; }

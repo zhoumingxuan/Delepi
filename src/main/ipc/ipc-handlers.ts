@@ -14,6 +14,7 @@ import { mkdirSync, appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { IPC_CHAT, IPC_CONFIG, IPC_CONV, IPC_EXECUTOR, IPC_FILE, IPC_PROJECT_FILES, IPC_PYTHON, IPC_DIALOG, IPC_SKILLS, IPC_TEAM, IPC_MEMORY, IPC_LOG, IPC_WATCH, IPC_UPDATE } from '@shared/ipc-channels';
+import { modelFieldPatch, modelFields, modelModePatch, detectModelMode, type ModelMode, type ModelModeRequest } from '@shared/model-mode';
 import { GET_LAST_ACTIVE_CONVERSATION } from '@shared/last-active-conversation';
 
 import type {
@@ -697,6 +698,7 @@ export function registerIpcHandlers(openResult: (id: string) => void): void {
     conversationId?: string;
     /** 编辑发起时的上下文方案 id（首选通道：保存到达时直接定位该方案写入） */
     profileId?: string;
+    modelMode?: ModelMode;
   };
 
   configMutation(IPC_CONFIG.SAVE, async (_event, params: ConfigSaveParamsWithContext): Promise<void> => {
@@ -738,25 +740,15 @@ export function registerIpcHandlers(openResult: (id: string) => void): void {
           'ERR_NO_MODEL_PROFILE：当前对话没有绑定模型配置方案（或方案已被删除），模型配置无处保存；请先选择或新建方案',
         );
       }
-      const profiles = [...s.modelProfiles];
-      const idx = profiles.findIndex((item) => item.id === targetId);
-      // 无条件写入目标方案：写入身份由载荷固定（随数据携带），不取自到达时刻的可变状态
-      const next = { ...profiles[idx] } as ModelProfile & Record<string, unknown>;
-      next[params.key] = params.value;
-      profiles[idx] = next as ModelProfile;
-      saveSetting('modelProfiles', profiles);
-      configManager.setSetting('modelProfiles', profiles);
-      // 运行时镜像仅当写入目标 = 当前全局选中方案时同步（非选中方案零全局写入）
-      if (targetId === s.activeProfileId) {
-        saveSetting(params.key, params.value);
-        const appSettings = configManager.getSettings();
-        if (params.key in appSettings) {
-          configManager.setSetting(
-            params.key as keyof AppSettings,
-            params.value as AppSettings[keyof AppSettings],
-          );
-        }
+      const profile = s.modelProfiles.find(item => item.id === targetId)!;
+      // 其他窗口可能已将三组改成不同的配置，不能按旧界面覆盖。
+      const mode = params.modelMode ?? 'separate';
+      const currentMode = detectModelMode(profile, s.visionEnabled);
+      const agentsOnly = mode === 'agents' && !s.visionEnabled && currentMode === 'all';
+      if (mode !== 'separate' && mode !== currentMode && !agentsOnly) {
+        throw new Error('方案已变更，请重新选择方案');
       }
+      persistModelFields(profile, modelFieldPatch(mode, params.key, params.value));
       return;
     }
     // 非方案键：旧行为（写运行时单键 + 客户端更新联动；无方案身份、不入档）
@@ -832,6 +824,34 @@ export function registerIpcHandlers(openResult: (id: string) => void): void {
    * 唯一来源 = @shared/constants 的 MODEL_SLOT_CONFIG_KEYS，禁止在本文件另立一份字面量。
    */
   const PROFILE_CONFIG_KEYS = MODEL_SLOT_CONFIG_KEYS;
+
+  function persistModelFields(current: ModelProfile, patch: Partial<ModelProfile>) {
+    const settings = configManager.getSettings();
+    const updated = { ...current, ...patch };
+    const modelProfiles = settings.modelProfiles.map(p => p === current ? updated : p);
+    // 只有全局激活方案的模型字段才写入运行配置。
+    const runtime = current.id === settings.activeProfileId
+      ? Object.fromEntries(PROFILE_CONFIG_KEYS.filter(key => key in patch).map(key => [key, patch[key]]))
+      : {};
+    getDb().transaction(() => {
+      saveSetting('modelProfiles', modelProfiles);
+      for (const [key, value] of Object.entries(runtime)) saveSetting(key, value);
+    })();
+    configManager.patchSettings({ modelProfiles, ...runtime });
+    return updated;
+  }
+
+  configMutation(IPC_CONFIG.PROFILES_SET_MODE, async (_event, { profile, source, visionEnabled }: ModelModeRequest) => {
+    const settings = configManager.getSettings();
+    const current = settings.modelProfiles.find(item => item.id === profile.id);
+    // 确认期间方案已变动时，不能按旧快照覆盖新配置。
+    if (typeof source !== 'string' || !Object.hasOwn(modelFields, source) || (!visionEnabled && source === 'vision')) {
+      throw new Error('请选择有效的模型配置');
+    }
+    if (!current || visionEnabled !== settings.visionEnabled ||
+        PROFILE_CONFIG_KEYS.some(key => current[key] !== profile[key])) return null;
+    return persistModelFields(current, modelModePatch(current, source, visionEnabled));
+  });
 
   ipcMain.handle(IPC_CONFIG.PROFILES_LIST, async (_event, params?: ProfileListParams): Promise<ProfileListResult> => {
     const settings = configManager.getSettings();

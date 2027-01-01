@@ -254,7 +254,7 @@ export function ChatShell() {
   const { config, loading: configLoading, saveConfig, saveAllConfig, reloadConfig } =
     useSettings();
   const saveConversationConfig = useCallback<typeof saveConfig>(
-    (key, value, id, profileId) => saveConfig(key, value, id ?? conversationId, profileId),
+    (key, value, id, profileId, mode) => saveConfig(key, value, id ?? conversationId, profileId, mode),
     [saveConfig, conversationId],
   );
   // ============================================================

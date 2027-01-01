@@ -66,6 +66,7 @@ export const IPC_CONFIG = {
   RELOAD: 'config:reload',
   /** 列出全部模型档案与当前激活档案 id（渲染→主，invoke） */
   PROFILES_LIST: 'config:profiles-list',
+  PROFILES_SET_MODE: 'config:profiles-set-mode',
   /** 另存为模型档案：主进程把当前生效配置快照为新档案，同名覆盖（渲染→主，invoke） */
   PROFILES_SAVE: 'config:profiles-save',
   /** 删除模型档案；删除激活方案时激活自动转移至剩余第一个方案并应用其 15 键（事务整体成功或整体回滚）（渲染→主，invoke） */
