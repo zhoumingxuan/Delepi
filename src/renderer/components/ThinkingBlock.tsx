@@ -107,7 +107,7 @@ export const ThinkingBlock = memo(function ThinkingBlock({
   const resolvedTitle: ReactNode = isLongContent ? (
     <div>
       <div>{baseTitle}</div>
-      <div style={{ fontSize: 12, color: 'light-dark(#596984, #adbbd0)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+      <div className="thinking-summary">
         {text.slice(0, LONG_THINKING_SUMMARY_HEAD_CHARS)}
         {text.length > LONG_THINKING_SUMMARY_HEAD_CHARS ? '…' : ''}
       </div>
@@ -116,6 +116,7 @@ export const ThinkingBlock = memo(function ThinkingBlock({
 
   return (
     <Think
+      className="thinking-block"
       title={resolvedTitle}
       loading={loading}
       defaultExpanded={resolvedDefaultExpanded}

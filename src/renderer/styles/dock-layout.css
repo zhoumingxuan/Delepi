@@ -1,4 +1,45 @@
 .panel-window { height: 100dvh; margin: 0; overflow: hidden; }
+.workspace-body { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.workspace-toolbar {
+  flex: none; container-type: inline-size; height: var(--toolbar-height); padding-right: var(--caption-right);
+  app-region: drag; user-select: none;
+}
+.workspace-toolbar .workspace-header { height: 100%; }
+.workspace-header button { app-region: no-drag; }
+.upload-layout { position: relative; }
+
+/* 系统按钮的位置由窗口管理器决定，工具栏按扣除按钮后的实际宽度折叠。 */
+:root {
+  --caption-height: env(titlebar-area-height, 0px);
+  --caption-left: env(titlebar-area-x, 0px);
+  --caption-right: max(0px, 100vw - var(--caption-left) - env(titlebar-area-width, 100vw));
+  --toolbar-height: max(48px, var(--caption-height));
+}
+.workspace-frame {
+  --drag-strip: var(--caption-height);
+  padding-top: var(--drag-strip);
+  background: var(--surface);
+}
+.workspace-frame::before, :is(.screen-lock[open], .lock-failure)::before {
+  content: ''; position: fixed; top: 0; left: var(--caption-left); right: var(--caption-right);
+  height: var(--drag-strip, var(--caption-height)); app-region: drag;
+}
+/* 单独打开文档时没有对话工具栏，仍需给窗口按钮及拖动留位。 */
+.workspace-frame:has(.workspace-stage:not([inert]) .workspace-toolbar) {
+  --drag-strip: 0px;
+}
+/* 避开 macOS 左上角的窗口按钮，以及分栏编辑和右置侧栏的停靠控件。 */
+.workspace-frame:is([data-mac], :has(.editor-workspace[data-docked=true]:not([hidden]), [data-sidebar=right] .sidebar-slot:not([hidden]))) {
+  padding-top: var(--toolbar-height);
+  .workspace-toolbar { position: fixed; inset: 0 0 auto; padding-left: var(--caption-left); }
+}
+/* 弹层不能继承后方工具栏的拖动命中区。 */
+body:has(.ant-modal-wrap:not([style*="display: none"]), .ant-drawer-open, .screen-lock[open]) .workspace-toolbar {
+  app-region: no-drag;
+}
+body .ant-drawer:is(.ant-drawer-right, .ant-drawer-left) > .ant-drawer-content-wrapper {
+  top: var(--caption-height); bottom: 0; height: auto;
+}
 .workspace-content { display: flex; flex: 1; min-width: 0; min-height: 0; }
 .workspace-layout[data-sidebar=right] .workspace,
 .workspace-layout[data-inspector=left] .workspace-content,
@@ -78,7 +119,7 @@
   .workspace .workspace-content .pane-divider[aria-orientation=horizontal] { display: block; }
 }
 @container stage (max-height: 590px) {
-  .workspace .brand { padding-block: 8px; font-size: 18px; }
+  .workspace .brand { font-size: 18px; }
   .workspace .brand img { width: 25px; height: 25px; }
   .workspace .nav-actions, .workspace .sidebar-footer { padding-block: 4px; }
   .workspace .local-note { display: none; }
@@ -91,8 +132,9 @@
 }
 @container stage (height < 30rem) {
   .workspace-layout:has(> .pane-divider[aria-orientation=horizontal]) .workspace-sidebar {
-    .brand { padding-block: .3em; }
+    .brand { height: 36px; }
     .nav-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); padding-inline: .65em; }
+    .nav-actions .ant-btn { gap: .3em; padding-inline: .18em; font-size: .92em; }
     .nav-actions .nav-item { grid-column: auto; justify-content: center; }
     .nav-actions kbd { display: none; }
     .project-tabs { margin-block-start: 0; }

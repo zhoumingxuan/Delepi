@@ -64,7 +64,7 @@
   color: light-dark(#1258b4, #b9d8ff); background: light-dark(#fff, #234671); font-weight: 600;
 }
 .workspace .project-changes .ant-segmented .ant-segmented-item:has(input:focus-visible),
-.git-record .ant-btn:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.git-record .ant-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .git-timeline { display: flex; flex-direction: column; min-height: 0; font-size: 13px; }
 .git-history-label, .git-record > div:last-child { display: flex; align-items: center; gap: 7px; }
 .git-history-label { padding: 2px 6px 6px; color: light-dark(#526680, #adbbd0); }
@@ -112,7 +112,7 @@
 .git-section .git-heading { padding-inline-end: 8px; }
 .git-line { display: flex; align-items: center; min-width: 0; gap: 4px; }
 .git-line > .ant-btn { flex: none; gap: 3px; }
-.git-line > .ant-btn:disabled { color: #91a0b7; }
+.git-line > .ant-btn:disabled { color: var(--disabled); }
 .git-branch, .git-heading { color: #516681; font-size: 12px; padding: 2px 0 2px 6px; }
 .git-line .git-current-branch { min-width: 0; flex: 1; justify-content: flex-start; font: inherit; padding-inline: .2em; }
 .git-current-branch > span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }

@@ -61,7 +61,7 @@ const ALLOWED_URI_REGEXP =
 const blockquoteStyle: CSSProperties = {
   margin: '0.25rem 0',
   paddingLeft: '1rem',
-  borderLeft: '3px solid light-dark(#bed0e5, #546e91)',
+  borderLeft: '2px solid light-dark(#e5e7eb, #546e91)',
   color: 'light-dark(#4b5563, #bccce1)',
 };
 

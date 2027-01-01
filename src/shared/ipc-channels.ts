@@ -336,6 +336,7 @@ export const IPC_DIALOG = {
   EDITOR_READY: 'dialog:editor-ready',
   OPEN_EDITOR: 'dialog:open-editor',
   PANEL_VISIBILITY: 'dialog:panel-visibility',
+  WINDOW_SYMBOL_COLOR: 'dialog:window-symbol-color',
   /** 打开文件选择对话框（渲染→主，invoke） */
   SHOW_OPEN: 'dialog:show-open',
 } as const;

@@ -21,6 +21,7 @@
  */
 
 import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useProjectRoot } from '../hooks/useProjectRoot';
 import { App as AntApp } from 'antd';
 import { CloudServerOutlined, DisconnectOutlined, LoadingOutlined, ReloadOutlined } from '@ant-design/icons';
@@ -838,6 +839,7 @@ const { check } = useConfigReadiness();
   const [overlay, setOverlay] = useState(false);
   const [overlayOpen, setOverlayOpen] = useState(false);
   const stageRef = useRef<HTMLDivElement>(null);
+  const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     const observer = new ResizeObserver(([entry]) => setOverlay(entry.contentRect.width < 740));
     observer.observe(stageRef.current!);
@@ -1009,11 +1011,11 @@ const { check } = useConfigReadiness();
           onRename={renameConversation} onCleanupClick={openCleanup} />
       </div>
       {!collapsed && <PaneDivider pane="sidebar" />}
+      <div className="workspace-body">
+      <div className="workspace-toolbar" ref={setToolbar} />
       <UploadWorkspace><TerminalWorkspace workspace={terminals}>
-      <div className="workspace-content">
-      <main className="workspace-main" onPointerDown={e => {
-        if (overlay && !(e.target as HTMLElement).closest('.workspace-header')) setOverlayOpen(false);
-      }}>
+      {/* 工具栏跨越各停靠区，视图菜单仍需读取终端和传输队列的状态。 */}
+      {toolbar && createPortal(
         <ChatHeader title={activeConversation?.title || '新对话'} project={activeConversation?.projectName ?? project?.name ?? ''}
           onOpenTerminal={openTerminal}
           onProject={openProject} canFindFiles={canFindFiles} onFindFiles={() => void findFiles()}
@@ -1022,7 +1024,9 @@ const { check } = useConfigReadiness();
           collapsed={collapsed} assistant={assistant} panel={recordOpen ? 'tasks' : panel}
           model={conversationReadiness?.profileName || (conversationModelReady && configConfigured ? '模型方案' : '配置模型')}
           onMenuClick={toggleSidebar} onPanel={togglePanel} onSearch={openSearch} onNewChat={handleNewChat}
-          onSettingsClick={openModel} />
+          onSettingsClick={openModel} />, toolbar)}
+      <div className="workspace-content">
+      <main className="workspace-main" onPointerDown={() => { if (overlay) setOverlayOpen(false); }}>
         <QuestionDrafts conversationId={conversationId} activeId={activeQuestionId} onExpired={expireQuestion}>
           {!welcome && <ChatArea key={conversationId} messages={timeline}
             activeQuestionId={activeQuestionId} questionRef={questionRef}
@@ -1111,6 +1115,7 @@ const { check } = useConfigReadiness();
       ) : null}
       </div>
       </TerminalWorkspace></UploadWorkspace>
+      </div>
       {browsingSsh && <ProjectConnectionStatus ssh={browsingSsh} connection={access.connection} />}
     </div>
   );

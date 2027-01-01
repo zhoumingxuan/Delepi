@@ -74,6 +74,15 @@ textarea {
   vertical-align: top;
 }
 
+/* 思考标题、摘要及展开正文在对话和助手面板中使用同一套主题色。 */
+.thinking-block .ant-think-status-wrapper { color: var(--ant-color-text-secondary); }
+.thinking-block .ant-think-status-text { color: var(--ant-color-text); }
+.thinking-block .thinking-summary {
+  font-size: 12px; color: var(--ant-color-text-secondary);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.thinking-block .ant-think-content { color: var(--ant-color-text); }
+
 /* --- Tool result chain styles --- */
 .chat-tool-result-chain .ant-thought-chain-node {
   min-width: 0;
@@ -98,18 +107,18 @@ textarea {
   border-radius: 6px; cursor: pointer; user-select: none;
   transition: background-color 0.16s ease;
 }
-.chat-tool-group-header:hover { background: rgba(0, 0, 0, 0.04); }
-.chat-tool-group-header:focus-visible { outline: 2px solid rgba(37, 99, 235, 0.35); outline-offset: 2px; }
+.chat-tool-group-header:hover { background: var(--row-hover); }
+.chat-tool-group-header:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .chat-tool-group-status { display: inline-flex; align-items: center; font-size: 15px; line-height: 1; }
-.chat-tool-group-status-success { color: #16a34a; }
-.chat-tool-group-status-loading { color: var(--dpl-color-tool); }
-.chat-tool-group-status-error { color: #ff4d4f; }
-.chat-tool-group-status-abort { color: rgba(0, 0, 0, 0.45); }
+.chat-tool-group-status-success { color: var(--success); }
+.chat-tool-group-status-loading { color: var(--blue); }
+.chat-tool-group-status-error { color: var(--danger); }
+.chat-tool-group-status-abort { color: var(--secondary); }
 .chat-tool-group-title { font-size: 15px; font-weight: 500; line-height: 22px; color: var(--dpl-color-tool-text); flex-shrink: 0; }
-.chat-tool-group-stats { font-size: 12px; line-height: 22px; color: #6b7280; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.chat-tool-group-stats { font-size: 12px; line-height: 22px; color: var(--secondary); min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .chat-tool-group-chevron {
   display: inline-flex; align-items: center; margin-inline-start: auto; margin-inline-end: 4px;
-  font-size: 12px; color: rgba(0, 0, 0, 0.45);
+  font-size: 12px; color: var(--secondary);
   transition: transform 0.2s ease-in-out;
 }
 .chat-tool-group-chevron-expanded { transform: rotate(90deg); }

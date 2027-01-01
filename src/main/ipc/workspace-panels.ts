@@ -6,6 +6,12 @@ import { createTerminal } from '../modules/ssh/terminal';
 
 export function registerWorkspacePanels(main: BrowserWindow) {
   const owner = main.webContents;
+  if (process.platform !== 'darwin') {
+    owner.ipc.on(IPC_DIALOG.WINDOW_SYMBOL_COLOR, (event, color: string) => {
+      if (event.senderFrame !== owner.mainFrame || typeof color !== 'string' || !/^#[\da-f]{6}$/i.test(color)) return;
+      main.setTitleBarOverlay({ symbolColor: color });
+    });
+  }
   const panels = new Map<string, BrowserWindow>();
   const hidden = new Set<string>();
   owner.ipc.on(IPC_DIALOG.PANEL_VISIBILITY, (event, name: string, visible: boolean) => {
@@ -42,6 +48,7 @@ export function registerWorkspacePanels(main: BrowserWindow) {
     if (locked) return { action: 'deny' };
     return { action: 'allow', overrideBrowserWindowOptions: {
       minWidth: 460, minHeight: 260, autoHideMenuBar: true,
+      titleBarStyle: 'default', titleBarOverlay: false,
       // 空白分离页须与创建者共用渲染环境，才能迁移现有编辑节点。
       webPreferences: { sandbox: false, nodeIntegration: false, contextIsolation: true },
     } };

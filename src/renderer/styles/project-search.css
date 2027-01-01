@@ -43,7 +43,10 @@
 .ps-results :is(summary, .ps-hit, .ps-name) { border-radius: 5px; }
 .ps-results :is(summary, .ps-hit, .ps-name):hover { background: var(--row-hover); }
 .ps-results .ps-hit[data-current=true], .workspace .ps-name[aria-current=true] {
-  background: var(--row-selected); box-shadow: inset 3px 0 var(--blue);
+  background: var(--row-selected);
+}
+.ps-hit[data-current=true] small, .workspace .ps-name[aria-current=true] {
+  color: light-dark(#155bb8, var(--blue));
 }
 .workspace .ps-name { padding: 6px 8px; width: 100%; display: block; font-size: 13px; }
 .ps-hit > button:first-child { min-height: 27px; flex: 1; font: inherit; line-height: 1.65; }

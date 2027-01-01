@@ -7,6 +7,7 @@
 /** 通过 contextBridge 暴露给渲染进程的 API */
 export interface ElectronAPI {
   openMainWindow: () => void;
+  setWindowSymbolColor: (color: string) => void;
   editorReady: () => void;
   panelVisibility: (name: string, visible: boolean) => void;
   showWorkspace: () => void;

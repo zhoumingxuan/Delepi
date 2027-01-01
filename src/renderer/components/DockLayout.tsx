@@ -73,7 +73,7 @@ export function DockLayout({ children, onDockEditor }: { children: ReactNode; on
     save(defaults);
   }
   return <Dock.Provider value={{ layout, place, reset, status }}>
-    <div className="workspace-frame">
+    <div className="workspace-frame" data-mac={/Mac/.test(navigator.platform) || undefined}>
       <div className="workspace-layout" data-sidebar={layout.sidebar} data-inspector={layout.inspector}
         data-editor={layout.editor}>{children}</div>
       <div ref={setStatus} />

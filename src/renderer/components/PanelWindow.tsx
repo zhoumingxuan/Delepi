@@ -2,7 +2,7 @@ import { createContext, useContext, useLayoutEffect, useRef, useState, type Reac
 import { createPortal } from 'react-dom';
 import { Button, ConfigProvider, message } from 'antd';
 import { showPanel } from './WorkspaceViews';
-import { useAppearance } from './Appearance';
+import { applyDocumentTheme, useAppearance } from './Appearance';
 import { ExportOutlined, ImportOutlined, HolderOutlined, MinusOutlined } from '@ant-design/icons';
 
 const PanelDocument = createContext(document);
@@ -86,7 +86,7 @@ export function PanelWindow({ popup, children, onWindowClose, onBeforeClose }: {
 }) {
   const { theme } = useAppearance();
   useLayoutEffect(() => {
-    if (popup && !popup.closed) popup.document.documentElement.dataset.theme = theme;
+    if (popup && !popup.closed) applyDocumentTheme(popup.document, theme);
   }, [popup, theme]);
   const anchor = useRef<HTMLSpanElement>(null);
   const [container, setContainer] = useState(document);

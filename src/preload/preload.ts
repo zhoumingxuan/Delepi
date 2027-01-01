@@ -28,6 +28,7 @@ import type {
 
 const electronAPI = {
   openMainWindow: () => ipcRenderer.send(IPC_DIALOG.OPEN_MAIN),
+  setWindowSymbolColor: (color: string) => ipcRenderer.send(IPC_DIALOG.WINDOW_SYMBOL_COLOR, color),
   panelVisibility: (name: string, visible: boolean) => ipcRenderer.send(IPC_DIALOG.PANEL_VISIBILITY, name, visible),
   showWorkspace: () => ipcRenderer.send(IPC_DIALOG.SHOW_WORKSPACE),
   editorReady: () => ipcRenderer.send(IPC_DIALOG.EDITOR_READY),

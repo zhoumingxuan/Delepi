@@ -10,8 +10,8 @@
  * - 时间线滚动区：左侧 2px colorSplit 轨道 + 8px 状态圆点；思考条目（头部"思考 #seq · HH:mm:ss"
  *   12px colorTextTertiary，running 补"思考中"徽标与圆点高亮；正文 13px/22px/colorText：running
  *   纯文本 pre-wrap+闪烁光标，completed 经 RichMarkdown 渲染、折叠按渲染后高度（132px 裁切）判定）；工具条目（ToolOutlined + displayName + 三态徽标：
- *   执行中 LoadingOutlined colorPrimary / 已完成 CheckCircleFilled colorSuccess /
- *   失败 CloseCircleFilled colorError；行点击展开 argsPreview/resultPreview 全文——JSON
+ *   执行中 LoadingOutlined colorPrimaryText / 已完成 CheckCircleFilled colorSuccessText /
+ *   失败 CloseCircleFilled colorErrorText。行点击展开 argsPreview/resultPreview 全文——JSON
  *   感知 markdown 渲染（JSON → ```json 代码块，同 ChatMessageContent.renderToolResultContent
  *   与 RichMarkdown）、colorFillQuaternary 背景块 max-height 200px 滚动上限）；
  * - 滚动跟随：定位到记录末尾，上翻暂停，点击“回到最新”或切换任务时恢复。
@@ -123,17 +123,18 @@ function renderToolPreviewMarkdown(value: string): string {
   return value;
 }
 
-function statusTagOf(status: ExecutorTaskRecordStatus): ReactElement {
+function StatusTag({ status }: { status: ExecutorTaskRecordStatus }): ReactElement {
+  const { token } = theme.useToken();
   if (status === 'completed') {
-    return <Tag color="success">已完成</Tag>;
+    return <Tag color="success" style={{ color: token.colorSuccessText }}>已完成</Tag>;
   }
   if (status === 'failed') {
-    return <Tag color="error">失败</Tag>;
+    return <Tag color="error" style={{ color: token.colorErrorText }}>失败</Tag>;
   }
   if (status === 'aborted') {
     return <Tag>已取消</Tag>;
   }
-  return <Tag color="processing">执行中</Tag>;
+  return <Tag color="processing" style={{ color: token.colorPrimaryText }}>执行中</Tag>;
 }
 
 /** 思考条目（内聚子组件，不外泄）
@@ -210,13 +211,13 @@ function ThinkingRecordItem(options: { record: ExecutorThinkingRecord }): ReactE
               marginLeft: 'auto',
               flexShrink: 0,
               fontSize: 12,
-              color: token.colorPrimary,
+              color: token.colorPrimaryText,
               display: 'inline-flex',
               alignItems: 'center',
               gap: 4,
             }}
           >
-            <LoadingOutlined spin style={{ fontSize: 12, color: token.colorPrimary }} />
+            <LoadingOutlined spin />
             思考中
           </span>
         ) : null}
@@ -290,18 +291,18 @@ function ToolRecordItem(options: { record: ExecutorToolRecord }): ReactElement {
   const [expanded, setExpanded] = useState(false);
 
   const badge = record.status === 'running' ? (
-    <span style={{ fontSize: 12, color: token.colorPrimary, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-      <LoadingOutlined spin style={{ fontSize: 12, color: token.colorPrimary }} />
+    <span style={{ fontSize: 12, color: token.colorPrimaryText, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+      <LoadingOutlined spin />
       执行中
     </span>
   ) : record.status === 'completed' ? (
-    <span style={{ fontSize: 12, color: token.colorSuccess, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-      <CheckCircleFilled style={{ fontSize: 12, color: token.colorSuccess }} />
+    <span style={{ fontSize: 12, color: token.colorSuccessText, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+      <CheckCircleFilled />
       已完成
     </span>
   ) : (
-    <span style={{ fontSize: 12, color: token.colorError, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-      <CloseCircleFilled style={{ fontSize: 12, color: token.colorError }} />
+    <span style={{ fontSize: 12, color: token.colorErrorText, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+      <CloseCircleFilled />
       失败
     </span>
   );
@@ -309,7 +310,9 @@ function ToolRecordItem(options: { record: ExecutorToolRecord }): ReactElement {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
       <div
+        className="record-tool-toggle"
         role="button"
+        aria-expanded={expanded}
         tabIndex={0}
         onClick={() => setExpanded((current) => !current)}
         onKeyDown={(event) => {
@@ -676,14 +679,14 @@ export function ExecutorRecordDrawer(options: {
   const entries: ExecutorRecordEntry[] = taskView.entries ?? [];
 
   return (
-    <div className="workspace-inspector executor-record" style={{ background: token.colorBgContainer }}>
+    <div className="workspace-inspector executor-record">
       <style>{PANEL_KEYFRAMES}{THINKING_MARKDOWN_SCOPE_CSS}</style>
       <DockTitle pane="inspector" label="任务执行记录" className="task-heading record-title">
         <span title={taskView.taskName || '子智能体任务'} style={{ color: token.colorText }}>
           {taskView.taskName || '子智能体任务'}
         </span>
         <DockClose label="关闭任务执行记录" onClose={onClose} />
-        {statusTagOf(taskView.status)}
+        <StatusTag status={taskView.status} />
       </DockTitle>
 
       {/* 时间线滚动区 */}

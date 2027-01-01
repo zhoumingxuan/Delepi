@@ -97,6 +97,10 @@ function createWindow({ file }: WindowRequest): BrowserWindow {
     minWidth: 900,
     minHeight: 600,
     title: file ? path.basename(file) + ' — Delepi' : 'Delepi',
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
+    titleBarOverlay: process.platform === 'darwin' ? true : {
+      color: '#00000000', symbolColor: '#53647d', height: 48,
+    },
     webPreferences: {
       preload: path.join(__dirname, '..', PRELOAD_PATH_SEGMENT, PRELOAD_FILE_NAME),
       contextIsolation: true,

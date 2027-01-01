@@ -2,8 +2,7 @@
  * ExecutorTaskCard —— 运行中委派任务卡
  *
  * 布局（运行中卡片内容区）：
- * - 标题行：任务名（无显式文字样式，继承 ThoughtChain item title 默认值——与完成态
- *   ChatMessageContent 任务名观感一致；仅保留单行省略号溢出保护）+ 既有 TaskTime 计时；
+ * - 标题行与完成态共用 colorText，任务名单行省略，保留 TaskTime 计时。
  * - 思考行：最新一行思考（13px/20px colorTextSecondary，单行省略号；抽为 React.memo
  *   子组件 ThinkingLine：props 全原始值、无 key 无动画——值未变零重渲染零 DOM 变更，
  *   值变化仅原地更新文本节点；无思考时占位"执行子智能体正在执行…"）；
@@ -90,6 +89,7 @@ export function ExecutorTaskCard(options: {
       <span
         title={badge.taskName}
         style={{
+          color: token.colorText,
           overflow: 'hidden',
           whiteSpace: 'nowrap',
           textOverflow: 'ellipsis',
@@ -119,7 +119,7 @@ export function ExecutorTaskCard(options: {
             marginLeft: 'auto',
             padding: 0,
             fontSize: 12,
-            color: token.colorPrimary,
+            color: token.colorPrimaryText,
             background: panelActive ? token.colorPrimaryBg : 'transparent',
           }}
         >执行记录</Button>
