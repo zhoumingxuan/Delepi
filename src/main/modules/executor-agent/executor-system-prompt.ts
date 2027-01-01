@@ -55,7 +55,7 @@ export function buildExecutorSystemPrompt(options: {
   sessionDirectoryText: string;
   deliveryDir: string;
   executionTarget?: ExecutionTarget;
-  /** 基础技能、人员优先使用的基础技能及人员扩展技能清单。 */
+  /** 基础技能、人员推荐适用的基础技能及人员扩展技能清单。 */
   memberRoleSkillsSectionText: string;
   currentPid?: number;
   /** 执行人员画像注入文本（落在「# 角色定义」章节内部；插槽无条件保留） */

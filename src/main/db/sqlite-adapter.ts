@@ -10,6 +10,7 @@
  */
 
 import Database from 'better-sqlite3';
+import { isDeepStrictEqual } from 'node:util';
 import { app as electronApp } from 'electron';
 import { nowIso } from './helpers';
 import { migrateModelProfiles } from './model-profiles';
@@ -598,9 +599,22 @@ function saveAppVersion(db: Database.Database, version: string): void {
   `).run(JSON.stringify(version), nowIso());
 }
 
-function rebuildRolePrompts(db: Database.Database): void {
+function syncRolePrompts(db: Database.Database, currentVersion: string): void {
   db.transaction(() => {
-    const roles = db.prepare('SELECT id, name, builtin FROM team_roles').all() as { id: number; name: string; builtin: number }[];
+    const previousVersion = readAppVersion(db);
+    const sameVersion = previousVersion === currentVersion;
+    if (!sameVersion) {
+      saveAppVersion(db, currentVersion);
+      if (previousVersion && compareUpdateVersion(previousVersion, currentVersion) >= 0) return;
+    }
+
+    // 同版本只核对内置角色，首次初始化和升级仍按原逻辑重置全部角色。
+    const roles = db.prepare(`
+      SELECT id, name, builtin, default_prompt_json FROM team_roles
+      WHERE builtin = 1 OR ? = 0
+    `).all(Number(sameVersion)) as {
+      id: number; name: string; builtin: number; default_prompt_json: string;
+    }[];
     const reset = db.prepare(`
       UPDATE team_roles SET default_prompt_json = @prompt, custom_prompt_json = '{}'
       WHERE id = @id AND (default_prompt_json <> @prompt OR custom_prompt_json <> '{}')
@@ -608,7 +622,10 @@ function rebuildRolePrompts(db: Database.Database): void {
     for (const role of roles) {
       // 同名时 availableBuiltinName 会为内置角色添加后缀，自建角色始终沿用执行者模板。
       const name = role.builtin ? role.name.replace(/（内置(?: \d+)?）$/, '') : '执行者';
-      reset.run({ id: role.id, prompt: JSON.stringify(defaultRolePrompt(name)) });
+      const defaults = defaultRolePrompt(name);
+      // 比较默认章节的实际内容，忽略 JSON 排版和键顺序。
+      if (sameVersion && isDeepStrictEqual(JSON.parse(role.default_prompt_json), defaults)) continue;
+      reset.run({ id: role.id, prompt: JSON.stringify(defaults) });
     }
   }).immediate();
 }
@@ -840,13 +857,8 @@ export function getDb(): Database.Database {
   // 人员数据全为空（首次建库 / 存量库表为空）→ 注入默认种子人员（5 角色各 1 名 + 技能绑定）
   seedDefaultTeamMembersIfEmpty(dbInstance);
   try {
-    const currentVersion = electronApp.getVersion();
-    const previousVersion = readAppVersion(dbInstance);
     migrateRolePrompts(dbInstance);
-    if (!previousVersion || compareUpdateVersion(previousVersion, currentVersion) < 0) {
-      rebuildRolePrompts(dbInstance);
-    }
-    if (previousVersion !== currentVersion) saveAppVersion(dbInstance, currentVersion);
+    syncRolePrompts(dbInstance, electronApp.getVersion());
   } catch (error) {
     closeDb();
     throw error;

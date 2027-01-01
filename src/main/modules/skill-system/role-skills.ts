@@ -445,7 +445,7 @@ export async function readMemberRoleSkill(
 // 系统提示词清单章节
 // ============================================================
 
-/** 基础技能和人员扩展技能的清单条目。优先清单仅列名称。 */
+/** 基础技能和人员扩展技能的清单条目。推荐清单仅列名称。 */
 type SkillInventoryPromptEntry = {
   技能名称: string;
   适用条件: string;
@@ -457,7 +457,7 @@ function buildSkillInventoryEntriesText(entries: SkillInventoryPromptEntry[]): s
 }
 
 /**
- * 基础技能与查询工具共用完整清单。人员优先项仅在适配度几乎相同时生效。
+ * 基础技能与查询工具共用完整清单。人员推荐清单用于核查遗漏。
  * 人员扩展技能仅列当前人员的技能，读取失败时按空清单降级。
  */
 export async function buildExecutorSkillInventorySection(
@@ -490,7 +490,7 @@ export async function buildExecutorSkillInventorySection(
 ${buildSkillInventoryEntriesText(baseSkillEntries)}
 \`\`\`
 
-# 推荐适用的基础技能清单（仅在与当前任务的【适配度】几乎相同时优先选用）
+# 推荐适用的基础技能清单
 \`\`\`
 ${preferred.length ? preferred.map(name => `- ${name}`).join('\n') : '- 无'}
 \`\`\`
