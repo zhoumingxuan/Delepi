@@ -30,7 +30,7 @@ function BatchCommit({ target, list, close, onSaved }: {
 }) {
   const { message } = App.useApp();
   const [checked, setChecked] = useState(new Set<string>());
-  const [summary, setSummary] = useState('');
+  const summary = useRef('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const available = list.files.filter(file => !file.staged);
@@ -41,7 +41,7 @@ function BatchCommit({ target, list, close, onSaved }: {
     setError('');
     try {
       const result = await window.electronAPI.projectFiles.versions({
-        action: 'saveBatch', target, last: list.last, message: summary,
+        action: 'saveBatch', target, last: list.last, message: summary.current,
         files: available.filter(file => checked.has(file.relative)),
       });
       if (!result || 'error' in result) return setError(result?.error || '提交失败');
@@ -71,8 +71,8 @@ function BatchCommit({ target, list, close, onSaved }: {
             {staged ? <small>已暂存</small> : <b data-kind={status} title={statusLabels[status]}>{status}</b>}
           </Checkbox>)}
       </div>
-      <Input aria-label="批量提交说明" placeholder="提交说明（选填）" value={summary} maxLength={120}
-        disabled={busy} onChange={e => setSummary(e.target.value)} />
+      <Input aria-label="批量提交说明" placeholder="提交说明（选填）" maxLength={120}
+        disabled={busy} onChange={e => { summary.current = e.target.value; }} />
       {typeof target !== 'string' && <small>提交到本机版本库，远端文件保持不变。</small>}
       {error && <Alert type="error" title={error} />}
     </div>

@@ -116,6 +116,19 @@ export default function FilePreview({ file, conversationId, onQuote, editor, vis
     setPdfSource(undefined);
     setMediaUrl(undefined);
     let blob = '';
+    let frame: number | undefined;
+    let latestProgress = 0;
+    function showProgress(value: number) {
+      latestProgress = value;
+      if (frame !== undefined) return;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        setProgress(latestProgress);
+      });
+    }
+    function cancelProgress() {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    }
     const controller = new AbortController();
     const { signal } = controller;
     setProgress(undefined);
@@ -146,7 +159,7 @@ export default function FilePreview({ file, conversationId, onQuote, editor, vis
           setOfficeData(data);
           return;
         }
-        const mediaData = await source.mediaBlob(type ?? '', setProgress);
+        const mediaData = await source.mediaBlob(type ?? '', showProgress);
         if (signal.aborted) return;
         url = blob = URL.createObjectURL(mediaData);
       }
@@ -156,8 +169,8 @@ export default function FilePreview({ file, conversationId, onQuote, editor, vis
     }
     void load().catch(error => {
       if (!signal.aborted) setFailed(error instanceof Error && !error.message.includes('IPC') ? error.message : failure);
-    });
-    return () => { controller.abort(); if (blob) URL.revokeObjectURL(blob); };
+    }).finally(cancelProgress);
+    return () => { controller.abort(); cancelProgress(); if (blob) URL.revokeObjectURL(blob); };
   }, [kind, file, conversationId, revision]);
   // 切换项目只改变引用入口，保留当前页、选区和未保存的文档。
   function preview() {

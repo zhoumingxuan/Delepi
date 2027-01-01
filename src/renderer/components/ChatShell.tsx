@@ -291,9 +291,8 @@ export function ChatShell() {
   const queuedResendsRef = useRef<Map<string, QueuedSend>>(new Map());
   // ：handleSend 最新引用（排队重发经此调用，规避 useCallback 自引用依赖；
   //   渲染期同步赋值，模式对齐 messageApiRef/conversationsRef）
-  const handleSendRef = useRef<((senderTextOrQueued?: string | QueuedSend) => Promise<void>) | null>(null);
+  const handleSendRef = useRef<((senderTextOrQueued: string | QueuedSend) => Promise<void>) | null>(null);
 
-  const [inputValue, setInputValue] = useState('');
   const draftActions = useRef<DraftActions>(null);
   const previousDraft = useRef({ draftKey, conversationId });
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -368,10 +367,11 @@ const { check } = useConfigReadiness();
       return;
     }
     const exists = !!filter || !previous.conversationId || conversations.some(c => c.id === previous.conversationId);
+    const inputValue = draftActions.current?.read() ?? '';
     if (exists && inputValue.trim()) draftsRef.current.set(previous.draftKey, inputValue);
     else draftsRef.current.delete(previous.draftKey);
-    setInputValue(draftsRef.current.get(draftKey) ?? '');
-  }, [draftKey, conversationId, inputValue, conversations, filter]);
+    draftActions.current?.write(draftsRef.current.get(draftKey) ?? '');
+  }, [draftKey, conversationId, conversations, filter]);
 
   // ============================================================
 // useFileUpload 需要知道当前会话 ID 才能调用 file:upload
@@ -518,13 +518,9 @@ const { check } = useConfigReadiness();
 
   // 模型配置就绪不参与按钮禁用判定：发送前置守卫在 handleSend 内以「会话绑定方案」权威判定，
   // 未就绪时弹窗显式失败（不按全局运行时键置灰，避免会话绑定方案非全局激活时误判为不可发送）。
-  const draftAtSend = useRef({ conversationId, inputValue, pendingFiles, target });
-  draftAtSend.current = { conversationId, inputValue, pendingFiles, target };
-  const canSend = !!target &&
-    !showCancel &&
-    !uploading &&
-    (inputValue.trim().length > 0 ||
-      pendingFiles.length > 0);
+  const draftAtSend = useRef({ conversationId, pendingFiles, target });
+  draftAtSend.current = { conversationId, pendingFiles, target };
+  const canSend = !!target && !showCancel && !uploading;
 
   // ============================================================
   // 交互事件（不准动 Delepi 原有 sendMessage / abortChat 逻辑）
@@ -536,18 +532,15 @@ const { check } = useConfigReadiness();
   // - 落盘窗口内的文件（saving）由场景c 拦截发送；error 项不随消息发送（场景d 提示）
   // - sendMessage 第二参数为 SendAttachment[]（来自 file:upload 已落盘元数据，粘贴时已产生）
   // ============================================================
-  const handleSend = useCallback(async (senderTextOrQueued?: string | QueuedSend) => {
-    // ：queued 非空=取消窗口内排队重发（text/conversationId 均为暂存时的原快照）；
-    //   SenderBox 常规调用只传 string（该实参本就不参与发送内容组装），沿用 inputValue，
-    //   全部行为不变
+  const handleSend = useCallback(async (senderTextOrQueued: string | QueuedSend) => {
+    // 普通发送和取消后排队重发都使用按下发送时的文本快照。
     const queued = typeof senderTextOrQueued === 'object' ? senderTextOrQueued : undefined;
     // ── （一个对话一个 is_running 标志位）：在任何 await 之前捕获目标会话 ID。
     //    本函数内一切守卫/停止/上传/发送一律以该捕获值为唯一身份依据，消除
     //    conversationIdRef.current 在 await 期间被切会话改写导致的身份漂移：
     //    B 的消息只发往 B、停止动作只作用于用户按下那一刻所在的目标会话 ──
     const targetConversationId = queued ? queued.conversationId : conversationId;
-    // ：发送文本统一取 sendText（正常= inputValue；queued 重发=原文本快照）
-    const sendText = queued ? queued.text : inputValue;
+    const sendText = typeof senderTextOrQueued === 'string' ? senderTextOrQueued : senderTextOrQueued.text;
 
     // ：queued 重发是程序触发的发送动作，不是"点发送=停止"的用户手势；
     //   且重发仅在前序 chat:send promise settle（目标会话运行态已复位）后发生
@@ -562,12 +555,9 @@ const { check } = useConfigReadiness();
       messageApi.warning('文件上传中，请稍候再发送');
       return;
     }
-    // ：queued 重发不做 canSend 渲染闭包判定——canSend 基于当前会话/当前
-    //   输入框计算，与重发目标（暂存快照）无关；其内容非空性由暂存前提保证（暂存仅发生
-    //   在 canSend=true 的发送尝试上），showCancel/上传中已在上方对 queued 逐项生效，
-    //   方案决策与就绪守卫在下方（与正常发送同一顺序）逐项生效，重发仍通过全部现有发送守卫
+    // 排队重发使用已通过非空检查的快照，不受当前输入框影响。
     const executionTarget: ExecutionTarget | undefined = queued ? queued.executionTarget : target;
-    if (!executionTarget || (!queued && !canSend)) return;
+    if (!executionTarget || (!queued && (!canSend || (!sendText.trim() && !pendingFiles.length)))) return;
     // 创建前按草稿位置防重入，已有对话按发送时的会话 ID 隔离。
     const flightConversationId = targetConversationId;
     const flightKey = flightConversationId ?? draftKey;
@@ -591,7 +581,7 @@ const { check } = useConfigReadiness();
       if (root) {
         const problem = await access.check(root);
         const current = draftAtSend.current;
-        if (!queued && (currentDraft.current !== draftKey || current.conversationId !== targetConversationId || current.inputValue !== sendText ||
+        if (!queued && (currentDraft.current !== draftKey || current.conversationId !== targetConversationId || draftActions.current?.read() !== sendText ||
             current.pendingFiles !== pendingFiles || current.target !== executionTarget)) return;
         if (problem) {
           if (!viewingTarget || !access.visible()) messageApi.error(problem);
@@ -647,19 +637,18 @@ const { check } = useConfigReadiness();
       // 发送即清空输入框附件（clearLocalOnly 仅清本地 state，不触发 file:delete，保留磁盘文件）
       if (active()) {
         clearLocalOnly();
-        setInputValue('');
+        draftActions.current?.write('');
       } else if (draftsRef.current.get(resolvedConversationId) === sendText) {
         draftsRef.current.delete(resolvedConversationId);
       }
       if (createdConversationForSend) draftsRef.current.delete(draftKey);
 // 第三参显式传入已解析的目标会话 ID（已有会话=进入时捕获值；无会话直发=本次方案决策新建的会话 id）——
       //   sendMessage 内部五重守卫与 IPC 投递均按该 ID 判定/路由，不再依赖 await 后的 conversationIdRef.current
-// 发送文本统一取 sendText（queued 重发=原文本快照，正常= inputValue 不变）
       const sent = await sendMessage(sendText, attachments, resolvedConversationId, executionTarget);
       if (!sent && !queued) {
 // 受理失败（守卫拦截 / 创建在途去重 / 投递失败）：恢复草稿，杜绝文本静默丢失
         //   （替代原 creatingConversation 在途拦截对输入文本的隐式保护副作用）
-        if (active()) setInputValue(sendText);
+        if (active()) draftActions.current?.write(sendText);
         else draftsRef.current.set(resolvedConversationId, sendText);
       }
     } finally {
@@ -688,7 +677,6 @@ const { check } = useConfigReadiness();
     sendMessage,
     createConversation,
     resolveNewConversationProfileChoice,
-    inputValue,
     pendingFiles,
     clearLocalOnly,
     check,
@@ -928,6 +916,7 @@ const { check } = useConfigReadiness();
     requestSearch({ projectId: searchProject.id, mode });
   }, [searchProject, canFindFiles, browsing, directory, target?.kind, browseProject, revealWorkspace]);
   useProjectSearchKeys(canFindFiles, findFiles);
+  const openFileSearch = useCallback(() => void findFiles(), [findFiles]);
   const openQuestion = useCallback(() => questionRef.current?.(), []);
   const openAssistantSettings = useCallback(() => handleGoToConfig('assistant'), [handleGoToConfig]);
   const openModel = useCallback(() => handleGoToConfig('model'), [handleGoToConfig]);
@@ -1018,7 +1007,7 @@ const { check } = useConfigReadiness();
       {toolbar && createPortal(
         <ChatHeader title={activeConversation?.title || '新对话'} project={activeConversation?.projectName ?? project?.name ?? ''}
           onOpenTerminal={openTerminal}
-          onProject={openProject} canFindFiles={canFindFiles} onFindFiles={() => void findFiles()}
+          onProject={openProject} canFindFiles={canFindFiles} onFindFiles={openFileSearch}
           runState={activeQuestionId ? '等待确认' : showCancel ? runningTask ? '执行中' : '正在回复' : null}
           onQuestion={openQuestion}
           collapsed={collapsed} assistant={assistant} panel={recordOpen ? 'tasks' : panel}
@@ -1037,7 +1026,7 @@ const { check } = useConfigReadiness();
         </QuestionDrafts>
         <SenderBox ref={draftActions} welcome={welcome} projectPath={project?.path ?? ''} execution={senderExecution}
           directoryOpen={directoryOpen} onToggleDirectory={toggleDirectory}
-          value={inputValue} onChange={setInputValue} onSend={handleSend} onCancel={handleAbort}
+          onSend={handleSend} onCancel={handleAbort}
           showCancel={showCancel} runningTask={runningTask} waiting={!!activeQuestionId} onBlocked={handleSendBlocked} canSend={canSend}
           directoryProblem={viewingTarget && !collapsed ? access.problem : undefined}
           pendingFiles={pendingFiles} onAddFiles={addPendingFiles} onRemoveFile={removePendingFile} />

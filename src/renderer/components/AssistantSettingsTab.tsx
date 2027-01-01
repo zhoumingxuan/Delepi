@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, App, Button, Flex, Form, Input, Select, Spin, Switch, Typography } from 'antd';
-import { SmartEditIcon } from './SmartEditIcon';
+import { GrowingTextArea } from './GrowingTextArea';
 import type { EditSettings } from '@shared/smart-edit';
 import '../styles/smart-edit.css';
 
@@ -59,10 +59,7 @@ export function AssistantSettingsTab({ effortOptions }: { effortOptions: { value
   }
   const dirty = saved !== form || key !== undefined || mcp !== savedMcp;
   return <section aria-label="智能助手配置" className="assistant-settings">
-    <Flex align="center" justify="space-between">
-      <Typography.Title level={5} style={{ margin: 0 }}><SmartEditIcon /> 智能助手</Typography.Title>
-    </Flex>
-    <Typography.Paragraph type="secondary" style={{ margin: '0.3em 0 .8em' }}>
+    <Typography.Paragraph type="secondary" style={{ marginBottom: 16 }}>
       智能助手使用独立模型，可答疑、检索本机资料和分析数据。
     </Typography.Paragraph>
     <Form layout="vertical" disabled={busy} onFinish={() => save(form, key, mcp === savedMcp ? undefined : mcp)}>
@@ -106,7 +103,7 @@ export function AssistantSettingsTab({ effortOptions }: { effortOptions: { value
         <Typography.Paragraph type="secondary">
           填入 mcpServers JSON，支持 stdio 和 Streamable HTTP。测试连接或提问时会连接服务，工具调用将直接执行。清空并保存可移除。
         </Typography.Paragraph>
-        <Input.TextArea aria-label="MCP 配置" autoSize={{ minRows: 3, maxRows: 12 }} value={mcp ?? ''}
+        <GrowingTextArea aria-label="MCP 配置" minRows={3} maxRows={12} value={mcp ?? ''}
           disabled={busy || mcp === undefined} spellCheck={false}
           placeholder={'{"mcpServers":{"docs":{"url":"http://localhost:3000/mcp"},"local":{"command":"node","args":["server.js"]}}}'}
           onChange={e => { setMcp(e.target.value); setTools(undefined); }} />

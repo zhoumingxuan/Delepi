@@ -11,4 +11,4 @@
 }
 .assistant-choices .ant-radio-wrapper:hover { background: #edf3fd; }
 .assistant-choices .ant-radio-wrapper-checked { background: #e3edff; color: #174e9e; }
-.assistant-choices textarea.ant-input { font-size: inherit; resize: none; }
+.assistant-choices .growing-textarea { font-size: inherit; }

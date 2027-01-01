@@ -56,6 +56,47 @@ function groupIndex(date: Date, today: number) {
   return days <= 0 ? 0 : days === 1 ? 1 : days < 7 ? 2 : days < 30 ? 3 : 4;
 }
 
+// 列表对账会返回新对象。按每行实际展示和操作所需的字段复用菜单及按钮。
+const ConversationRow = memo(function ConversationRow({
+  id, name, group, projectId, active, running, waiting, projects, onSwitchConversation, onMenu,
+}: {
+  id: string; name: string; group: string | null; projectId: string | null;
+  active: boolean; running: boolean; waiting: boolean;
+  projects: SidebarProps['workspace']['projects'];
+  onSwitchConversation: SidebarProps['onSwitchConversation'];
+  onMenu: (key: string, id: string, name: string, active: boolean) => void;
+}) {
+  return (
+    <div className="conversation-row" data-active={active}>
+      <button className="conversation-open" title={group ? name + ' · ' + group : name}
+        aria-current={active ? 'page' : undefined}
+        onClick={() => onSwitchConversation(id)}>
+        {waiting ? <i className="state-dot waiting" /> :
+          running ? <i className="state-dot active" aria-label="执行中" /> : <MessageOutlined />}
+        <span className="conversation-label">{name}
+          {(group || waiting) && <small className="conversation-project">
+            {group && <span>{group}</span>}
+            {waiting && <span className="conversation-waiting">等待确认</span>}
+          </small>}
+        </span>
+      </button>
+      <Dropdown trigger={['click']} menu={{
+        items: [
+          { key: 'rename', label: '重命名', icon: <EditOutlined /> },
+          { key: 'move', disabled: !projects.length, label: '归入项目', icon: <FolderOutlined />, children: [
+            ...projects.map(p => ({ key: p.id, label: p.name, disabled: projectId === p.id || (p.isLocal ? !isAbsoluteDirectory(p.path) : !p.ssh) })),
+            { key: 'none', label: '移出项目', disabled: !projectId },
+          ] },
+          { key: 'delete', label: '删除对话', icon: <DeleteOutlined />, danger: true, disabled: running },
+        ],
+        onClick: ({ key }) => onMenu(key, id, name, active),
+      }}>
+        <Button type="text" size="small" className="row-menu" aria-label={name + '的更多操作'} icon={<MoreOutlined />} />
+      </Dropdown>
+    </div>
+  );
+});
+
 export const Sidebar = memo(function Sidebar({
   conversations, activeConversationId, onNewChat, onSwitchConversation, onRemoveConversation,
   onRename, onCleanupClick, onSearch, onSettings, workspace, onBrowse, onHistory, onSelectProject, historyReady,
@@ -105,6 +146,23 @@ export const Sidebar = memo(function Sidebar({
     else message.error('未能重命名对话');
   };
 
+  const onMenu = useCallback(async (key: string, id: string, name: string, active: boolean) => {
+    if (key === 'rename') {
+      setTitle(name);
+      setRenameId(id);
+    } else if (key !== 'delete') {
+      if (!await assign(id, key === 'none' ? '' : key)) return;
+      const follow = filter && active;
+      await selectHistory(follow ? key : filter);
+      if (follow) setRunningOnly(false);
+    } else {
+      modal.confirm({
+        title: '删除对话？', content: name, okText: '删除', cancelText: '取消',
+        okButtonProps: { danger: true }, onOk: () => onRemoveConversation(id),
+      });
+    }
+  }, [assign, filter, modal, onRemoveConversation, selectHistory]);
+
   const history = <>
       <div className="history-heading">
         {!project && <span>历史对话</span>}
@@ -122,55 +180,12 @@ export const Sidebar = memo(function Sidebar({
         {groups.map((items, index) => items.length > 0 && (
           <section key={groupNames[index]}>
             <h3>{groupNames[index]}</h3>
-            {items.map(item => {
-              const name = item.title?.trim() || '未命名对话';
-              const group = !filter && item.projectName;
-              const waiting = item.isRunning && item.awaitingAnswer;
-              return (
-                <div key={item.id} className="conversation-row" data-active={activeConversationId === item.id}>
-                  <button className="conversation-open" title={group ? name + ' · ' + group : name}
-                    aria-current={activeConversationId === item.id ? 'page' : undefined}
-                    onClick={() => onSwitchConversation(item.id)}>
-                    {waiting ? <i className="state-dot waiting" /> :
-                      item.isRunning ? <i className="state-dot active" aria-label="执行中" /> : <MessageOutlined />}
-                    <span className="conversation-label">{name}
-                      {(group || waiting) && <small className="conversation-project">
-                        {group && <span>{group}</span>}
-                        {waiting && <span className="conversation-waiting">等待确认</span>}
-                      </small>}
-                    </span>
-                  </button>
-                  <Dropdown trigger={['click']} menu={{
-                    items: [
-                      { key: 'rename', label: '重命名', icon: <EditOutlined /> },
-                      { key: 'move', disabled: !projects.length, label: '归入项目', icon: <FolderOutlined />, children: [
-                        ...projects.map(p => ({ key: p.id, label: p.name, disabled: item.projectId === p.id || (p.isLocal ? !isAbsoluteDirectory(p.path) : !p.ssh) })),
-                        { key: 'none', label: '移出项目', disabled: !item.projectId },
-                      ] },
-                      { key: 'delete', label: '删除对话', icon: <DeleteOutlined />, danger: true, disabled: item.isRunning },
-                    ],
-                    onClick: async ({ key }) => {
-                      if (key === 'rename') {
-                        setTitle(name);
-                        setRenameId(item.id);
-                      } else if (key !== 'delete') {
-                        if (!await assign(item.id, key === 'none' ? '' : key)) return;
-                        const follow = filter && item.id === activeConversationId;
-                        await selectHistory(follow ? key : filter);
-                        if (follow) setRunningOnly(false);
-                      } else {
-                        modal.confirm({
-                          title: '删除对话？', content: name, okText: '删除', cancelText: '取消',
-                          okButtonProps: { danger: true }, onOk: () => onRemoveConversation(item.id),
-                        });
-                      }
-                    },
-                  }}>
-                    <Button type="text" size="small" className="row-menu" aria-label={name + '的更多操作'} icon={<MoreOutlined />} />
-                  </Dropdown>
-                </div>
-              );
-            })}
+            {items.map(item => (
+              <ConversationRow key={item.id} id={item.id} name={item.title?.trim() || '未命名对话'}
+                group={filter ? null : item.projectName} projectId={item.projectId} active={activeConversationId === item.id}
+                running={item.isRunning} waiting={!!(item.isRunning && item.awaitingAnswer)}
+                projects={projects} onSwitchConversation={onSwitchConversation} onMenu={onMenu} />
+            ))}
           </section>
         ))}
         {more && <Button block type="text" onClick={() => setLimit(v => v + 50)}>显示更多对话</Button>}

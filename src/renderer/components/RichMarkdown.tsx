@@ -459,6 +459,17 @@ export const STREAMING_ACTIVE: MarkdownStreamingOption = { hasNextChunk: true };
 /** loading→false 切换时传入：hasNextChunk=false 触发 XMarkdown 刷新全部缓存并完成渲染(flush)，终态输出完整全文 */
 export const STREAMING_FLUSHED: MarkdownStreamingOption = { hasNextChunk: false };
 
+// XMarkdown 按配置引用缓存解析器和渲染器，增量内容变化时保持配置稳定。
+const dompurifyConfig = { ALLOWED_URI_REGEXP };
+const markdownComponents = {
+  pre: PreWrapper,
+  table: MarkdownTable,
+  code: CodeRenderer,
+  a: LinkRenderer,
+  img: ImageRenderer,
+  blockquote: BlockquoteRenderer,
+};
+
 export const RichMarkdown = memo(function RichMarkdown({
   content,
   streaming,
@@ -473,16 +484,9 @@ export const RichMarkdown = memo(function RichMarkdown({
       content={content}
       config={markdownConfig}
       openLinksInNewTab
-      dompurifyConfig={{ ALLOWED_URI_REGEXP }}
+      dompurifyConfig={dompurifyConfig}
       streaming={streaming}
-      components={{
-        pre: PreWrapper,
-        table: MarkdownTable,
-        code: CodeRenderer,
-        a: LinkRenderer,
-        img: ImageRenderer,
-        blockquote: BlockquoteRenderer,
-      }}
+      components={markdownComponents}
     />
   );
 });

@@ -1,5 +1,6 @@
 import { useId } from 'react';
-import { Input, Radio, Typography } from 'antd';
+import { GrowingTextArea } from './GrowingTextArea';
+import { Radio, Typography } from 'antd';
 import { RichMarkdown } from './RichMarkdown';
 import '../styles/question-choices.css';
 
@@ -31,8 +32,8 @@ export function QuestionChoices({ question, options, choice, customAnswer, disab
       {options.map((option, i) => <Radio key={i} value={i}>{option}</Radio>)}
       <Radio value="custom">自行填写</Radio>
     </Radio.Group>
-    {choice === 'custom' && <Input.TextArea autoFocus disabled={disabled} aria-label="自行填写答案"
-      placeholder="输入你的答案…" autoSize={{ minRows: 2, maxRows: 5 }} value={customAnswer}
+    {choice === 'custom' && <GrowingTextArea autoFocus disabled={disabled} aria-label="自行填写答案"
+      placeholder="输入你的答案…" minRows={2} maxRows={5} value={customAnswer}
       onChange={e => onChoose('custom', e.target.value)} />}
     {error && <Typography.Text type="danger" role="alert">{error}</Typography.Text>}
   </div>;

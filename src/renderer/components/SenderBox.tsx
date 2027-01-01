@@ -3,8 +3,8 @@ import type {
   DragEvent as ReactDragEvent,
   ClipboardEvent as ReactClipboardEvent,
 } from 'react';
-import { memo, useState, useCallback, useEffect, useImperativeHandle, useRef } from 'react';
-import { Button, Dropdown, Input, Modal, Upload, type UploadProps } from 'antd';
+import { memo, useState, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef } from 'react';
+import { Button, Dropdown, Modal, Upload, type UploadProps } from 'antd';
 import { PaperClipOutlined, CloseOutlined, FileOutlined, ArrowUpOutlined, FolderOpenOutlined,
   DownOutlined, CodeOutlined, CoffeeOutlined, FileWordOutlined, BarChartOutlined } from '@ant-design/icons';
 import { targetKey, targetLabel } from '@shared/project-ssh';
@@ -35,12 +35,12 @@ export interface PendingFileUploadState {
 export interface DraftActions {
   focus: () => void;
   append: (text: string) => void;
+  read: () => string;
+  write: (text: string) => void;
 }
 
 interface SenderBoxProps {
   ref?: React.Ref<DraftActions>;
-  value?: string | undefined;
-  onChange?: ((value: string) => void) | undefined;
   onSend?: ((text: string) => void) | undefined;
   onCancel?: (() => void) | undefined;
   welcome: boolean;
@@ -80,8 +80,6 @@ function collectFilesFromDataTransfer(
 }
 
 export const SenderBox = memo(function SenderBox({
-  value = '',
-  onChange,
   onSend,
   onCancel,
   ref, welcome, projectPath, execution, directoryOpen, onToggleDirectory,
@@ -190,6 +188,25 @@ export const SenderBox = memo(function SenderBox({
     },
   };
 
+  // 浏览器维护正在编辑的文本和输入法选区，只有按钮状态改变时才需要重新渲染。
+  const textRef = useRef<HTMLTextAreaElement>(null);
+  const [hasText, setHasText] = useState(false);
+  const [includesProject, setIncludesProject] = useState(false);
+  const localPath = execution.target?.kind === 'local' ? projectPath : '';
+  const read = useCallback(() => textRef.current?.value ?? '', []);
+  const syncControls = useCallback(() => {
+    const text = read();
+    setHasText(!!text.trim());
+    setIncludesProject(!!localPath && (text === localPath || text.startsWith(localPath + '\n') ||
+      text.endsWith('\n' + localPath) || text.includes('\n' + localPath + '\n')));
+  }, [read, localPath]);
+  useLayoutEffect(syncControls, [syncControls]);
+  const write = (text: string) => {
+    if (!textRef.current) return;
+    textRef.current.value = text;
+    syncControls();
+  };
+
   // ── Submit ─────────────────────────────────────────────────────
   const handleSubmit = useCallback(() => {
     // 守卫（仅两条规则）：
@@ -199,27 +216,34 @@ export const SenderBox = memo(function SenderBox({
       notifyBlocked('locked');
       return;
     }
-    const text = value.trim();
-    if (!text && pendingFiles.length === 0) {
+    const text = read();
+    if (!text.trim() && pendingFiles.length === 0) {
       notifyBlocked('empty');
       return;
     }
-    onSend?.(value);
-  }, [onSend, showCancel, value, pendingFiles.length, notifyBlocked]);
+    onSend?.(text);
+  }, [onSend, showCancel, read, pendingFiles.length, notifyBlocked]);
 
   // ── Enter key ──────────────────────────────────────────────────
-  const textRef = useRef<React.ComponentRef<typeof Input.TextArea>>(null);
   const [path, setPath] = useState<string | null>(null);
   const [tab, setTab] = useState(0);
   useEffect(() => { setPath(null); setDragActive(false); dragDepthRef.current = 0; }, [execution.draftKey]);
+  const focusEnd = (preventScroll = false) => {
+    const input = textRef.current;
+    if (!input) return;
+    input.focus({ preventScroll });
+    input.setSelectionRange(input.value.length, input.value.length);
+  };
   const insert = (text: string) => {
-    onChange?.(value + (value && !value.endsWith('\n') ? '\n' : '') + text);
+    const value = read();
+    write(value + (value && !value.endsWith('\n') ? '\n' : '') + text);
     setPath(null);
-    requestAnimationFrame(() => textRef.current?.focus({ cursor: 'end' }));
+    requestAnimationFrame(() => focusEnd());
   };
   useImperativeHandle(ref, () => ({
+    read, write,
     append: insert,
-    focus: () => textRef.current?.focus({ cursor: 'end', preventScroll: true }),
+    focus: () => focusEnd(true),
   }));
   const { target, local, remote, stale, select } = execution;
   const remoteLabel = remote && targetLabel(targetKey(remote));
@@ -227,7 +251,7 @@ export const SenderBox = memo(function SenderBox({
   const runningTarget = showCancel && execution.saved ? targetLabel(execution.saved) : undefined;
   const suggestions = suggestedDrafts(pendingFiles.map(f => f.file.name));
   const saving = pendingFiles.some(f => f.uploadStatus === 'saving');
-  const sendable = !directoryProblem && canSend && (!!value.trim() || pendingFiles.some(f => f.uploadStatus === 'ready'));
+  const sendable = !directoryProblem && canSend && (hasText || pendingFiles.some(f => f.uploadStatus === 'ready'));
   const cancelLabel = waiting ? '取消本轮' : runningTask ? '停止当前对话' : '停止回复';
   const hint = showCancel ? cancelLabel : saving ? '正在保存附件' :
     directoryProblem || (!target ? '请选择执行环境' : sendable ? '发送 (Enter)' : '输入内容或添加可用附件后发送');
@@ -254,10 +278,8 @@ export const SenderBox = memo(function SenderBox({
                 onClick={() => onRemoveFile?.(f.localKey)} />
             </div>)}
           </div>}
-          <Input.TextArea ref={textRef} aria-label="任务内容" value={value} variant="borderless"
-            onChange={event => onChange?.(event.target.value)} onPaste={handlePaste}
+          <textarea ref={textRef} aria-label="任务内容" onChange={syncControls} onPaste={handlePaste}
             placeholder={waiting ? '请先回答上方的问题' : showCancel ? '可先写下下一条消息…' : welcome ? '描述任务，或粘贴、拖入文件…' : '继续对话…'}
-            autoSize={{ minRows: welcome ? 3 : 2, maxRows: 7 }}
             onKeyDown={e => {
               if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return;
               e.preventDefault();
@@ -285,7 +307,7 @@ export const SenderBox = memo(function SenderBox({
               </Button>
             </Dropdown>}
             {ssh ? <Button type="text" aria-pressed={directoryOpen} onClick={onToggleDirectory}>远端目录</Button>
-              : !directoryProblem && target && projectPath && !value.split('\n').includes(projectPath) &&
+              : !directoryProblem && target && projectPath && !includesProject &&
                 <Button className="insert-project" type="text" title={`插入本机目录 ${projectPath}`}
                   onClick={() => insert(projectPath)}>引用项目目录</Button>}
             <span className="compose-tip">{saving ? '正在保存附件' : 'Shift + Enter 换行'}</span>
@@ -296,7 +318,7 @@ export const SenderBox = memo(function SenderBox({
           </div>
           {dragActive && <div className="drop-overlay">松开以添加文件</div>}
         </div>
-        {welcome && (!suggestions || !value.trim()) && <section className="examples" aria-label="任务示例">
+        {welcome && (!suggestions || !hasText) && <section className="examples" aria-label="任务示例">
           {!suggestions && <div className="example-tabs">
             {examples.map(({ label, icon }, i) => <button key={label} aria-pressed={tab === i}
               onClick={() => setTab(i)}>{icon}{label}</button>)}

@@ -31,6 +31,7 @@ export default function App() {
   const { 'row-selected': selected, 'row-hover': hover, blue: accent } = colors;
   const selectedHover = dark ? '#324966' : '#d2e5ff';
   const fieldBorder = { activeBorderColor: colors.focus, hoverBorderColor: dark ? '#8396b2' : '#6596d5' };
+  const inputStyle = { ...fieldBorder, activeShadow: 'none', errorActiveShadow: 'none', warningActiveShadow: 'none' };
   return (
     <Appearance.Provider value={appearance}>
     <ConfigProvider
@@ -57,16 +58,14 @@ export default function App() {
           boxShadowSecondary: dark ? '0 12px 36px #0006' : baseToken.boxShadowSecondary,
         },
         components: {
-          ...(dark && {
-            Drawer: { colorBgElevated: colors.surface },
-            InputNumber: fieldBorder,
-          }),
+          Drawer: { colorBgElevated: colors.surface },
           Checkbox: { colorBorder: dark ? '#858e9c' : '#8191a9' },
           Radio: { colorBorder: dark ? '#858e9c' : '#8191a9' },
-          Input: fieldBorder,
+          Input: inputStyle,
+          InputNumber: inputStyle,
           Tabs: { itemActiveColor: accent, itemSelectedColor: accent, inkBarColor: accent },
           Segmented: { itemSelectedBg: selected, itemSelectedColor: accent, itemHoverBg: hover },
-          Select: { optionActiveBg: hover, optionSelectedBg: selected, optionSelectedColor: accent, ...(dark && fieldBorder) },
+          Select: { optionActiveBg: hover, optionSelectedBg: selected, optionSelectedColor: accent, ...fieldBorder, activeOutlineColor: 'transparent' },
           Table: { rowHoverBg: hover, rowSelectedBg: selected, rowSelectedHoverBg: selectedHover },
           Dropdown: { colorPrimary: accent },
           Button: {

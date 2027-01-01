@@ -32,12 +32,12 @@
   margin: .4em .85em .65em; background: #fff; padding: .42em .6em .42em .8em;
   border-radius: .85em; border: 1px solid #d6dee9; box-shadow: 0 .1em .3em #243e5c08;
 }
-.editor-assistant .assistant-compose:focus-within { border-color: #9cacc1; }
-.editor-assistant .assistant-compose textarea.ant-input {
+.editor-assistant .assistant-compose .growing-textarea {
+  --field-inset: .2em;
   flex: 1; color: #192d48; font-size: inherit; min-width: 0;
   outline: none; border: 0; box-shadow: none; resize: none; padding: .1em 0; background: transparent;
 }
-.editor-assistant .assistant-compose textarea.ant-input::placeholder { color: #74839b; }
+.editor-assistant .assistant-compose .growing-textarea::placeholder { color: #74839b; }
 .assistant-stop { display: block; background: currentColor; width: .75em; aspect-ratio: 1; border-radius: .14em; }
 .assistant-history { display: flex; flex-direction: column; position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; }
 .assistant-log { flex: 1 1 auto; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;

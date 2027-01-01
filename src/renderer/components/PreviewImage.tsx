@@ -30,7 +30,7 @@ export function PreviewImage({ src, alt, size }: { src: string; alt: string; siz
   return <span className="preview-image" style={{ maxWidth: size || '100%' }}>
     <button type="button" className="preview-thumb" title="预览图片" aria-label={'预览图片 ' + alt}
       onClick={() => setZoom(1)}>
-      <img loading="lazy" ref={image} src={src} alt={alt}
+      <img loading="lazy" decoding="async" ref={image} src={src} alt={alt}
         onLoad={event => setRoomForCopy(event.currentTarget.clientWidth >= 100 && event.currentTarget.clientHeight >= 64)}
         onError={() => setFailed(src)}
         style={size ? { width: size, height: size, objectFit: size < 200 ? 'cover' : 'contain' } : undefined} />

@@ -85,7 +85,7 @@
   .project-uploads, .zoom-body, .cm-editor, .editor-file .file-loading, .diff-view) {
   background-color: var(--surface); color: var(--text); border-color: var(--line);
 }
-:root[data-theme=dark] :is(.workspace .example-list button, .terminal-heading, .editor-tabs, .editor-bar,
+:root[data-theme=dark] :is(.terminal-heading, .editor-tabs, .editor-bar,
   .editor-find-host, .cm-panels, .cm-tooltip.cm-tooltip-autocomplete, .cm-gutters, .upload-heading, .file-pages,
   .project-connection, .workspace-frame .background-uploads, .file-preview .word-find, .version-comparison, .diff-labels,
   .diff-view .diff-file-nav, .diff-file-nav .ant-select, .cell-bar, .sheet-scroll th, .chat-question, .chat-answer-options,
@@ -93,7 +93,6 @@
   background-color: var(--layer); color: var(--text); border-color: var(--line);
 }
 :root[data-theme=dark] :is(.quick-list, .project-option, .assistant-process .ant-collapse-body) { border-color: var(--line); }
-:root[data-theme=dark] .workspace .example-list button:hover { border-color: var(--border); }
 :root[data-theme=dark] .workspace .project-filter .ant-btn:enabled:hover { background: var(--row-hover); color: var(--blue); }
 :root[data-theme=dark] .drop-overlay { background: var(--elevated); border-color: var(--focus); }
 :root[data-theme=dark] .workspace-sidebar .brand img { filter: brightness(1.2) saturate(.92); }
@@ -164,26 +163,12 @@
   outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
-.workspace .compose-box:focus-within, .project-search :is(.ant-input-affix-wrapper-focused, input.ant-input:focus:not(.ant-input-borderless)),
-.quick-open .ant-input-affix-wrapper:focus-within {
-  border-color: var(--focus);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 20%, transparent);
-}
-.project-search .ant-input-affix-wrapper input.ant-input:focus { box-shadow: none; }
-.workspace .project-search .ant-btn[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--blue); }
-/* 聚焦只点亮现有边框，避免输入框与外层容器同时描边。 */
+/* 焦点移到附件或发送按钮时，由按钮自身指示焦点。 */
 :root[data-theme=dark] :is(.workspace .compose-box, .editor-assistant .assistant-compose) {
   background: var(--layer); border-color: var(--border);
 }
-:root[data-theme=dark] :is(.workspace .compose-box, .editor-assistant .assistant-compose):has(textarea:focus) {
+:root :is(.workspace .compose-box, .editor-assistant .assistant-compose):has(textarea:focus) {
   border-color: var(--focus);
-}
-:root[data-theme=dark] .workspace .compose-box:focus-within,
-:root[data-theme=dark] :is(.quick-open, .project-search) .ant-input-affix-wrapper:focus-within,
-:root[data-theme=dark] .project-search input.ant-input:focus,
-:root[data-theme=dark] .workspace .project-search .ant-btn[aria-pressed=true],
-:root[data-theme=dark] .sheet-scroll button[aria-pressed=true]:focus-visible,
-:root[data-theme=dark] .project-changes .ant-segmented-item:has(input:focus-visible) .ant-segmented-item-label {
   box-shadow: none;
 }
 .project-search .ant-segmented-item-selected { font-weight: 600; }
@@ -221,9 +206,9 @@
 :root[data-theme=dark] .merge-marker {
   color: var(--text); background: var(--layer); border-color: var(--line);
 }
-:root[data-theme=dark] :is(.editor-assistant .assistant-compose textarea.ant-input, .assistant-log .chat-rich-markdown,
+:root[data-theme=dark] :is(.editor-assistant .assistant-compose .growing-textarea, .assistant-log .chat-rich-markdown,
   .merge-tools, .workspace .change-file) { color: var(--text); }
-:root[data-theme=dark] .assistant-compose textarea.ant-input::placeholder { color: var(--placeholder); }
+:root[data-theme=dark] .assistant-compose .growing-textarea::placeholder { color: var(--placeholder); }
 :root[data-theme=dark] :is(.assistant-actions .ant-btn:enabled, .assistant-welcome > span, .assistant-control span:last-child,
   .assistant-compression, .assistant-question small, .assistant-process.ant-collapse > .ant-collapse-item > .ant-collapse-header,
   .assistant-process .chat-rich-markdown, .assistant-copy, .git-merge-state, .git-restore-paths, .change-file small,
@@ -241,8 +226,21 @@
 
 /* 表单内容单独滚动，长页面仍能切换设置分区。 */
 .config-sections.ant-tabs { min-height: 0; flex: 1; }
-.config-sections > .ant-tabs-body-holder { overflow: auto; scrollbar-width: thin; }
-.config-sections > .ant-tabs-body-holder > .ant-tabs-body { padding: 3px; }
+.config-sections > .ant-tabs-nav .ant-tabs-tab:not(.ant-tabs-tab-active) { color: var(--secondary); }
+.config-sections > .ant-tabs-nav .ant-tabs-tab:hover { color: var(--blue); }
+.config-sections > .ant-tabs-nav .ant-tabs-tab-active { font-weight: 600; }
+.config-sections > .ant-tabs-body-holder { overflow: auto; scrollbar-width: thin; margin-inline: -4px; }
+.config-sections > .ant-tabs-body-holder > .ant-tabs-body { padding: 4px; }
+.config-sections .ant-select:not(.ant-select-disabled) .ant-select-suffix { color: var(--muted); }
+:is(.ant-drawer, .ant-modal) .ant-input-password:has(.ant-input-password-icon:focus-visible):not(.ant-input-status-error, .ant-input-status-warning) {
+  border-color: var(--border);
+}
+:is(.ant-drawer, .ant-modal) .ant-input-password-icon:focus-visible {
+  outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 3px;
+}
+:root[data-theme=dark] .config-sections :is(.growing-textarea:enabled, .ant-input-outlined, .ant-input-number-outlined, .ant-select-outlined):not(
+  .ant-input-disabled, .ant-input-affix-wrapper-disabled, .ant-input-number-disabled, .ant-select-disabled
+) { background-color: var(--layer); }
 .config-sections .ant-segmented-item-selected { font-weight: 600; }
 :root[data-theme=dark] :is(.profile-note, .memory-summary small, .memory-scope, .screen-lock-settings p,
   .role-tools .role-users, .role-delivery > span, .role-tool-row p, .role-empty p, .role-footnote,

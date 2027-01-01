@@ -7,8 +7,8 @@
  * - 切换会话时 useChat.switchConversation 已重置 stickToBottomRef=true
  */
 
-import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { ReactElement, ReactNode } from 'react';
+import { createContext, memo, use, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { ComponentProps, ReactElement, ReactNode } from 'react';
 import { Actions, Bubble } from '@ant-design/x';
 import type { BubbleItemType } from '@ant-design/x';
 import { Button, Input, message, Spin, theme } from 'antd';
@@ -226,6 +226,24 @@ interface ChatAreaProps {
   toolSummaries?: ToolSummary[];
 }
 
+// Bubble.List 在 items 变化时为整页重建上下文。流式正文和任务卡按 ID 取当前值，
+// 同一条消息的角色、状态和样式未变时可以复用外层气泡。
+const StreamingMessages = createContext<readonly TimelineMessage[]>([]);
+
+function LiveMessage(props: ComponentProps<typeof ChatMessageContent>) {
+  const message: TimelineMessage = props.message;
+  const current = message.status === 'loading' || message.batch
+    ? use(StreamingMessages).find(row => row.id === message.id) ?? message
+    : message;
+  return current.batch
+    ? <DelegateBatch items={current.batch} executorPanel={props.executorPanel} />
+    : <ChatMessageContent {...props} message={current} />;
+}
+
+const MessageList = memo(Bubble.List, (prev, next) =>
+  prev.role === next.role && prev.autoScroll === next.autoScroll &&
+  prev.items.length === next.items.length && prev.items.every((item, i) => item === next.items[i]));
+
 export const ChatArea = memo(function ChatArea({
   messages: mergedMessages,
   activeQuestionId,
@@ -380,7 +398,7 @@ export const ChatArea = memo(function ChatArea({
           _content: unknown,
           info: { extraInfo?: { message?: ChatMessage } },
         ) => (
-          <ChatMessageContent
+          <LiveMessage
             message={info.extraInfo?.message as ChatMessage}
             toolSummaries={toolSummaries}
             conversationId={conversationId ?? null}
@@ -459,9 +477,7 @@ export const ChatArea = memo(function ChatArea({
           _content: unknown,
           info: { extraInfo?: { message?: TimelineMessage } },
         ) => (
-          info.extraInfo?.message?.batch ?
-          <DelegateBatch items={info.extraInfo.message.batch} executorPanel={executorPanel} /> :
-          <ChatMessageContent
+          <LiveMessage
             message={info.extraInfo?.message as ChatMessage}
             toolSummaries={toolSummaries}
             conversationId={conversationId ?? null}
@@ -528,6 +544,11 @@ export const ChatArea = memo(function ChatArea({
           status: msg.status,
           streaming: msg.role === 'assistant' && msg.status === 'loading',
         };
+        if ((item.role === 'ai' || item.role === 'delegate') &&
+            (item.status === 'loading' || (msg as TimelineMessage).batch) &&
+            cached?.role === item.role && cached.status === item.status && cached.className === item.className) {
+          return cached;
+        }
         cache.set(unit.key, item);
         return item;
       }
@@ -641,11 +662,9 @@ export const ChatArea = memo(function ChatArea({
               <Spin />
             </div>
           ) : showEmpty ? emptyState ?? null : (
-            <Bubble.List
-              items={bubbleItems}
-              role={roleConfig}
-              autoScroll={false}
-            />
+            <StreamingMessages.Provider value={visibleMessages}>
+              <MessageList items={bubbleItems} role={roleConfig} autoScroll={false} />
+            </StreamingMessages.Provider>
           )}
           <div ref={endRef} className="timeline-end" aria-hidden />
         </div>

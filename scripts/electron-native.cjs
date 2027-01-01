@@ -2,25 +2,16 @@
 
 const path = require('node:path');
 const fs = require('node:fs');
-const { execFileSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { digest, readCache } = require('./package-files.cjs');
 
 // electron-builder 会整目录复制 electronDist，只交给它运行文件，避免混入开发时生成的 data。
-async function installedElectron({ packager, platformName, version, arch }) {
+async function installedElectron({ packager, platformName }) {
   if (platformName !== process.platform) return;
   const dist = path.join(packager.projectDir, 'node_modules', 'electron', 'dist');
   const binary = { win32: 'electron.exe', darwin: 'Electron.app/Contents/MacOS/Electron', linux: 'electron' };
   const exe = path.join(dist, binary[platformName]);
   if (!fs.existsSync(exe)) return;
-  const actual = execFileSync(exe, ['-p', 'process.versions.electron + "/" + process.arch'], {
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', NODE_OPTIONS: '' },
-    encoding: 'utf8', windowsHide: true, timeout: 10000,
-  }).trim();
-  if (actual !== version + '/' + arch) {
-    console.log(`[electron] 已安装 ${actual}，目标 ${version}/${arch}，改用打包器缓存`);
-    return;
-  }
   // macOS 的打包器只复制 Electron.app。Linux 会复制整个目录，不能带上开发数据。
   if (platformName === 'darwin') return dist;
   if (platformName === 'linux') {
@@ -33,7 +24,6 @@ async function installedElectron({ packager, platformName, version, arch }) {
     'vk_swiftshader.dll', 'vk_swiftshader_icd.json', 'vulkan-1.dll',
   ];
   const locales = fs.readdirSync(path.join(dist, 'locales')).filter(name => name.endsWith('.pak'));
-  if (!locales.includes('en-US.pak')) return;
   const runtime = await packager.info.tempDirManager.createTempDir({ prefix: 'electron' });
   fs.mkdirSync(path.join(runtime, 'locales'));
   for (const file of [...files, ...locales.map(name => path.join('locales', name))]) {
@@ -46,7 +36,7 @@ async function installedElectron({ packager, platformName, version, arch }) {
       fs.copyFileSync(source, dest);
     }
   }
-  console.log(`[electron] 复用已安装的 Electron ${actual}`);
+  console.log(`[electron] 复用本地 Electron 运行文件`);
   return runtime;
 }
 
@@ -68,7 +58,7 @@ function nativeInputs(buildPath, electronVersion, platform, arch) {
   return createHash('sha256').update(JSON.stringify([platform, arch, electronVersion, lock, binaries])).digest('hex');
 }
 
-// npm 安装与打包共用。ssh2 在没有 cpu-features 时会自动回退。
+// 仅 npm 安装时使用缓存。打包时直接让 @electron/rebuild 构建目标平台的模块。
 async function rebuildNative(buildPath, electronVersion, platform, arch) {
   const file = path.join(buildPath, 'node_modules', '.cache', 'delepi-native.json');
   const previous = readCache(file);
@@ -76,13 +66,7 @@ async function rebuildNative(buildPath, electronVersion, platform, arch) {
     console.log('[native] 依赖、平台和 Electron 未变，复用原生模块');
     return;
   }
-  const { rebuild } = await import('@electron/rebuild');
-  console.log(`[native] Electron ${electronVersion} ${platform}-${arch}，跳过可选的 cpu-features`);
-  await rebuild({
-    buildPath, projectRootPath: buildPath, electronVersion, platform, arch,
-    ignoreModules: ['cpu-features'],
-    disablePreGypCopy: true,
-  });
+  await buildNative(buildPath, electronVersion, platform, arch);
   const inputs = nativeInputs(buildPath, electronVersion, platform, arch);
   if (inputs) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -90,11 +74,21 @@ async function rebuildNative(buildPath, electronVersion, platform, arch) {
   }
 }
 
+async function buildNative(buildPath, electronVersion, platform, arch) {
+  const { rebuild } = await import('@electron/rebuild');
+  console.log(`[native] Electron ${electronVersion} ${platform}-${arch}，跳过可选的 cpu-features`);
+  await rebuild({
+    buildPath, projectRootPath: buildPath, electronVersion, platform, arch,
+    ignoreModules: ['cpu-features'],
+    disablePreGypCopy: true,
+  });
+}
+
 exports.beforePack = async ({ packager, arch, electronPlatformName }) => {
   const { Arch } = require('electron-builder');
   packager.config.electronDist ??= installedElectron;
   if (electronPlatformName !== 'win32' && electronPlatformName !== 'darwin') return;
-  await rebuildNative(packager.info.appDir, packager.info.framework.version, electronPlatformName, Arch[arch]);
+  await buildNative(packager.info.appDir, packager.info.framework.version, electronPlatformName, Arch[arch]);
   packager.config.npmRebuild = false;
 };
 

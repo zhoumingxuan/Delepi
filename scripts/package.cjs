@@ -49,17 +49,16 @@ function buildLocal(target, channel) {
   // Windows 渠道脚本调用 pack:win10 时已经选好了地址。其他平台共用同一份私有渠道表。
   if (channel !== 'local' || !env.DELEPI_UPDATE_BASE_URL?.trim()) {
     const config = path.join(__dirname, 'release-win10.cjs');
-    if (!fs.existsSync(config)) throw Error('构建机缺少私有渠道配置 scripts/release-win10.cjs');
     const key = channel === 'local' ? 'internet' : channel;
-    const address = require(config).TARGETS?.[key]?.url;
-    if (!address || !/^https?:\/\//.test(address)) throw Error('请检查私有发布配置中的 ' + key + ' 更新地址');
-    env.DELEPI_UPDATE_BASE_URL = address;
+    env.DELEPI_UPDATE_BASE_URL = require(config).TARGETS[key].url;
   }
   if (channel !== 'local') env.DELEPI_RELEASE_CHANNEL = channel;
   const run = (...args) => execFileSync(process.execPath, args, { cwd: root, env, windowsHide: true, stdio: 'inherit' });
   const output = path.join(root, 'release' + target.variant);
   if (!env.npm_execpath) throw Error('请通过 npm run 执行构建');
   run(env.npm_execpath, 'run', 'build');
+  const git = target.platform === 'win10' ? 'cmd/git.exe' : 'bin/git';
+  execFileSync(path.join(root, 'node_modules/dugite/git', git), ['--version'], { windowsHide: true, stdio: 'inherit' });
   run('scripts/build-preset-python.ts', ...(target.variant ? ['--' + target.platform] : []));
   fs.rmSync(output, { recursive: true, force: true });
   // 系统文件版本使用数字，应用、安装包和更新清单保留完整的 RC 版本。
@@ -80,8 +79,8 @@ async function main(args) {
   const adapter = target.platform === 'win10'
     ? require('./package-windows.cjs') : require('./package-native.cjs').createRelease(target);
   for (const channel of target.channels) {
-    const full = target.mode === 'update' ? undefined : adapter.makeFull(channel, name => buildLocal(target, name));
-    if (target.mode !== 'full') await adapter.makeUpdate(channel, target.updateType, full);
+    const setupHash = target.mode === 'update' ? undefined : adapter.makeFull(channel, name => buildLocal(target, name));
+    if (target.mode !== 'full') await adapter.makeUpdate(channel, target.updateType, setupHash);
   }
 }
 

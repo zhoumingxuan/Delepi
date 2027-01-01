@@ -371,13 +371,14 @@ function UserAttachments({ attachments, conversationId }: {
 }) {
   const view = useFileViewer();
   const [previews, setPreviews] = useState<Record<string, string>>({});
+  const group = useRef<HTMLDivElement>(null);
   const urls = useRef(new Map<string, string>());
   const pending = useRef(new Map<string, Promise<Blob>>());
   useEffect(() => {
     if (!conversationId || !window.electronAPI?.file?.read) return;
     let cancelled = false;
     // 缓存消息和数据库回读可能先后到达。同一附件共用在途读取，图片按顺序加载。
-    void (async () => {
+    const loadImages = async () => {
       for (const { storageKey, contentType, previewUrl } of attachments) {
         if (cancelled) return;
         if (previewUrl || !isImageContentType(contentType) || urls.current.has(storageKey)) continue;
@@ -398,8 +399,18 @@ function UserAttachments({ attachments, conversationId }: {
           console.warn('[ChatMessageContent] preview read failed:', err);
         }
       }
-    })();
-    return () => { cancelled = true; };
+    };
+    if (!group.current || !attachments.some(a =>
+      !a.previewUrl && isImageContentType(a.contentType) && !urls.current.has(a.storageKey))) return;
+    // 原生图片懒加载发生在生成 Blob 之后。接近消息视口时再读附件。
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        observer.disconnect();
+        void loadImages();
+      }
+    }, { root: group.current.closest('.timeline-scroll'), rootMargin: '300px 0px' });
+    observer.observe(group.current);
+    return () => { cancelled = true; observer.disconnect(); };
   }, [conversationId, attachments]);
   useEffect(() => {
     const owned = urls.current;
@@ -409,16 +420,19 @@ function UserAttachments({ attachments, conversationId }: {
     };
   }, []);
   const imageSize = attachments.filter(a => isImageContentType(a.contentType)).length <= 1 ? 300 : 144;
-  return <Flex wrap gap={8} justify="flex-end">
+  return <Flex ref={group} wrap gap={8} justify="flex-end">
     {attachments.map(a => {
       const key = a.id || a.storageKey;
       const src = a.previewUrl || previews[a.storageKey];
-      return isImageContentType(a.contentType) && src ?
-        <PreviewImage key={key} src={src} alt={a.name} size={imageSize} /> :
-        <button key={key} className="file-chip" title={a.name}
+      const image = isImageContentType(a.contentType);
+      if (image && src) return <PreviewImage key={key} src={src} alt={a.name} size={imageSize} />;
+      const chip = <button key={key} className="file-chip" title={a.name}
           onClick={() => view({ target: a.storageKey, name: a.name, size: a.size, uploaded: true })}>
           <FileOutlined /><span>{a.name}</span><small>{formatFileSize(a.size)}</small>
         </button>;
+      // 预留缩略图尺寸，避免上方图片加载后把正在阅读的消息推离视口。
+      return image ? <span key={key} style={{ width: imageSize, maxWidth: '100%', height: imageSize,
+        maxHeight: '54vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{chip}</span> : chip;
     })}
   </Flex>;
 }

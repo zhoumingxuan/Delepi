@@ -83,6 +83,30 @@ export interface ChatMessage {
   createdAt: string;
 }
 
+// IPC 回读会复制消息及其子项。只复用内容完全相同的普通数据，其他类型直接采用新快照。
+function sameMessageData(a: unknown, b: unknown, depth = 0): boolean {
+  if (Object.is(a, b)) return true;
+  if (depth >= 20 || !a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a)) {
+    return Array.isArray(b) && a.length === b.length &&
+      a.every((item, i) => sameMessageData(item, b[i], depth + 1));
+  }
+  if (Object.getPrototypeOf(a) !== Object.prototype || Object.getPrototypeOf(b) !== Object.prototype) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every(key =>
+    Object.hasOwn(b, key) && sameMessageData(Reflect.get(a, key), Reflect.get(b, key), depth + 1));
+}
+
+function reuseMessages(previous: ChatMessage[], incoming: ChatMessage[]) {
+  let changed = previous.length !== incoming.length;
+  const messages = incoming.map((message, i) => {
+    if (sameMessageData(previous[i], message)) return previous[i];
+    changed = true;
+    return message;
+  });
+  return changed ? messages : previous;
+}
+
 /**
  * 文件上传发送附件参数（useChat.sendMessage 第二参数）
  * ）
@@ -965,6 +989,7 @@ const scheduleProjection = useCallback(() => {
    */
   const setConversationStreaming = useCallback((id: string, streaming: boolean) => {
     setStreamingConversationIds((prev) => {
+      if (prev.has(id) === streaming) return prev;
       const next = new Set(prev);
       if (streaming) {
         next.add(id);
@@ -1018,6 +1043,7 @@ const scheduleProjection = useCallback(() => {
    */
   const setConversationSending = useCallback((id: string, sending: boolean) => {
     setSendingConversationIds((prev) => {
+      if (prev.has(id) === sending) return prev;
       const next = new Set(prev);
       if (sending) {
         next.add(id);
@@ -1095,7 +1121,7 @@ const scheduleProjection = useCallback(() => {
           //  store 化：结果总是写入 store[id]（messages 基座=DB 权威，
           //   conv:get-messages 已附加 runningAssistantMessages 运行态）
           const storeEntry = conversationRuntimeStoreRef.current.get(id) ?? createRuntimeState(id);
-          storeEntry.messages = finalMsgs;
+          storeEntry.messages = options?.silent ? reuseMessages(storeEntry.messages, finalMsgs) : finalMsgs;
           storeEntry.completedToolCallIds = completedToolCallIds;
           storeEntry.assistantMessageId = resolveActiveAssistantMessageId(finalMsgs);
           storeEntry.conversationRunning = resumeActiveRun;
@@ -1105,9 +1131,9 @@ const scheduleProjection = useCallback(() => {
 
           // ：仅当仍活跃时镜像投影
           if (conversationIdRef.current === id) {
-            setMessages(finalMsgs);
+            setMessages(storeEntry.messages);
             completedToolCallIdsRef.current = completedToolCallIds;
-            assistantMessageIdRef.current = resolveActiveAssistantMessageId(finalMsgs);
+            assistantMessageIdRef.current = storeEntry.assistantMessageId;
           }
         }
       } catch (err) {

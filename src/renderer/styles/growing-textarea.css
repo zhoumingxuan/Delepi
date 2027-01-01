@@ -1,0 +1,28 @@
+.growing-textarea {
+  --field-inset: 14px;
+  field-sizing: content;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 6px 11px;
+  vertical-align: bottom;
+  resize: none;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--ant-border-radius);
+  outline: none;
+  font-size: var(--ant-font-size);
+  line-height: var(--ant-line-height);
+  transition: border-color .2s, background-color .2s;
+}
+.growing-textarea::placeholder { color: var(--placeholder); }
+.growing-textarea:enabled:hover { border-color: light-dark(#6596d5, #8396b2); }
+.growing-textarea:enabled:focus { border-color: var(--focus); }
+.growing-textarea:disabled {
+  color: var(--disabled);
+  background-color: var(--disabled-bg);
+  border-color: var(--ant-color-border-disabled);
+  cursor: not-allowed;
+}

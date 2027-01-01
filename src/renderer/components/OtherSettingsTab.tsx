@@ -39,7 +39,7 @@ import { useUpdateState } from '../hooks/useUpdateState';
 import { ThemeSetting } from './Appearance';
 import { ScreenLockSettings } from './ScreenLock';
 
-const { Title, Text, Paragraph } = Typography;
+const { Text, Paragraph } = Typography;
 
 /** 邮箱格式校验正则（与 v3 方案 定义一致） */
 const EMAIL_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
@@ -768,36 +768,13 @@ export function OtherSettingsTab() {
   // ===== 主渲染 =====
   return (
     <div style={{ padding: 0 }}>
-      <Title
-        level={5}
-        style={{
-          marginTop: 0,
-          marginBottom: 0,
-          fontSize: 16,
-          fontWeight: 500,
-          color: token.colorText,
-        }}
-      >
-        其他设置
-      </Title>
-
-      <Divider style={{ margin: '8px 0 16px' }} />
-
       <ThemeSetting />
-      <Divider style={{ margin: '12px 0 16px' }} />
+      <Divider style={{ margin: '16px 0' }} />
       <ScreenLockSettings />
-      <Divider style={{ margin: '8px 0 16px' }} />
+      <Divider style={{ margin: '16px 0' }} />
       {/* ===== 总开关（真实启停 watch:start / watch:stop） ===== */}
       <div style={fieldGap}>
         <div style={{ display: 'flex', alignItems: 'center', gap: token.paddingSM }}>
-          <Switch
-            checked={runtimeStatus === 'running' || runtimeStatus === 'starting'}
-            loading={switchBusy || runtimeStatus === 'starting'}
-            disabled={switchBusy}
-            onChange={() => {
-              void handleWatchSwitchChange(runtimeStatus !== 'running' && runtimeStatus !== 'starting');
-            }}
-          />
           <Text strong style={{ fontSize: 14 }}>
             值守模式
           </Text>
@@ -829,6 +806,16 @@ export function OtherSettingsTab() {
               }}
             />
           </Popover>
+          <Switch
+            aria-label="值守模式"
+            style={{ marginInlineStart: 'auto' }}
+            checked={runtimeStatus === 'running' || runtimeStatus === 'starting'}
+            loading={switchBusy || runtimeStatus === 'starting'}
+            disabled={switchBusy}
+            onChange={() => {
+              void handleWatchSwitchChange(runtimeStatus !== 'running' && runtimeStatus !== 'starting');
+            }}
+          />
         </div>
         <Text type="secondary" style={hintStyle}>
           开启后由值守邮箱接收指令邮件，无需重启。
@@ -1000,7 +987,7 @@ export function OtherSettingsTab() {
       <Divider style={{ margin: '8px 0 16px' }} />
       <div style={fieldGap}>
         <div style={{ display: 'flex', alignItems: 'center', gap: token.paddingSM }}>
-          <Text strong style={{ fontSize: 13 }}>自动更新</Text>
+          <Text strong style={{ fontSize: 14 }}>自动更新</Text>
           <Text
             type={
               updatePhase === 'network-failed' || updatePhase === 'verify-failed' || updatePhase === 'unauthorized'
@@ -1035,11 +1022,8 @@ export function OtherSettingsTab() {
               }}
             />
           </Popover>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: token.paddingSM, marginTop: token.paddingXS }}>
-          <Switch checked={updateAutoCheckEnabled} onChange={handleUpdateAutoCheckChange} />
-          <Text style={{ fontSize: 13 }}>自动更新</Text>
+          <Switch aria-label="自动更新" style={{ marginInlineStart: 'auto' }}
+            checked={updateAutoCheckEnabled} onChange={handleUpdateAutoCheckChange} />
         </div>
         <Text type="secondary" style={hintStyle}>
           {updateAutoCheckEnabled ? '启动后自动检查，发现新版本会提示你。' : '已关闭自动检查，仍可手动检查。'}

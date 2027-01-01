@@ -1145,7 +1145,7 @@ export const ConfigDrawer = memo(function ConfigDrawer({
   const differentProtocols = unified && displayConfig.mainModelProtocol !== displayConfig.executorModelProtocol;
   const connectionDisabled = fieldsDisabled || (currentSection === 'vision' && !config.visionEnabled);
   const visionToggle = (
-    <Form.Item className={unified ? undefined : 'model-wide'} label="启用视觉识别（全局）" name="visionEnabled" valuePropName="checked"
+    <Form.Item className={unified ? 'model-toggle' : 'model-wide model-toggle'} label="启用视觉识别（全局）" name="visionEnabled" valuePropName="checked"
       extra={!unified && config.visionEnabled && visionLlmUnconfigured ? '请填写下方的视觉模型配置' : undefined}>
       <Switch onChange={value => handleSave('visionEnabled', value)} />
     </Form.Item>
@@ -1156,7 +1156,7 @@ export const ConfigDrawer = memo(function ConfigDrawer({
       title="设置"
       placement="right"
       closable={profileActionLoading ? false : { placement: "end" }}
-      width={drawerWidth}
+      size={drawerWidth}
       open={open}
       footer={activeKey === 'model' && modelSource && selectedProfile && !listFailed ? (
         <Flex justify="end" gap={8}>
@@ -1170,8 +1170,10 @@ export const ConfigDrawer = memo(function ConfigDrawer({
         void pending.current.then(onClose);
       }}
       styles={{
+        header: { borderBottom: 0, paddingBottom: token.paddingXXS },
+        mask: { background: 'light-dark(#101b303d, #05070b85)' },
         body: {
-          padding: `${token.paddingMD}px ${token.paddingLG}px`,
+          padding: `0 ${token.paddingLG}px ${token.paddingLG}px`,
           background: token.colorBgContainer,
         },
       }}
@@ -1227,7 +1229,7 @@ export const ConfigDrawer = memo(function ConfigDrawer({
                           onChange={value => handleSave('executorContextCompressionThreshold', value)} />
                       </Form.Item>}
                       {unified && visionToggle}
-                      {showMain && <Form.Item label={unified ? '启用多模态（图片输入）' : '支持图片输入（多模态）'} name="mainModelMultimodal"
+                      {showMain && <Form.Item className="model-toggle" label={unified ? '启用多模态（图片输入）' : '支持图片输入（多模态）'} name="mainModelMultimodal"
                         valuePropName="checked" extra={!config.visionEnabled && '视觉识别已关闭，此开关暂不生效'}>
                         <Switch disabled={fieldsDisabled || !config.visionEnabled} onChange={value => handleSave('mainModelMultimodal', value)} />
                       </Form.Item>}

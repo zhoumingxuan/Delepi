@@ -56,10 +56,6 @@
 .project-changes[data-expanded=true]:has(.git-timeline) { flex: 1; max-height: none; }
 .remote-panel:has(.project-changes[data-expanded=true] .git-timeline) .directory-tree { display: none; }
 .project-changes > .ant-segmented { flex: none; margin: 1px 0 3px; }
-.project-changes .ant-segmented-item:has(input:focus-visible) .ant-segmented-item-label {
-  border-radius: inherit;
-  box-shadow: inset 0 0 0 2px light-dark(#1c65c4, #91c2ff);
-}
 .project-changes .ant-segmented-item-selected {
   color: light-dark(#1258b4, #b9d8ff); background: light-dark(#fff, #234671); font-weight: 600;
 }

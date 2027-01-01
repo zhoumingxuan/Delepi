@@ -22,9 +22,9 @@
  * 全部色值经 theme.useToken() 引用（禁硬编码）；底部含任务级输入区（停止/发送均已接线：停止经 onStopTask → 任务级 IPC 精确停止，发送经 onSendTaskMessage → 任务级消息入队；草稿按 delegateCallId 键控隔离）。
  */
 
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactElement } from 'react';
-import { App, Button, Input, Tag, Typography, theme } from 'antd';
+import { App, Button, Tag, Typography, theme } from 'antd';
 import { DockClose, DockTitle } from './DockLayout';
 import {
   ArrowUpOutlined,
@@ -47,6 +47,7 @@ import type {
 } from '@shared/types/executor-record';
 import type { ExecutorTaskView } from '../lib/executor-record-messages';
 import { useFollowBottom } from '../hooks/useFollowBottom';
+import { GrowingTextArea } from './GrowingTextArea';
 import { RichMarkdown } from './RichMarkdown';
 
 /** 思考正文折叠态可视高度上限（px）：completed 折叠判定阈值与折叠态 maxHeight 同源（132px hidden） */
@@ -590,7 +591,7 @@ function AssistantReplyRecordItem(options: {
   );
 }
 
-export function ExecutorRecordDrawer(options: {
+interface DrawerProps {
   taskView: ExecutorTaskView;
   drafts: Map<string, string>;
   onClose: () => void;
@@ -601,32 +602,104 @@ export function ExecutorRecordDrawer(options: {
     delegateCallId: string,
     message: string,
   ) => Promise<ExecutorTaskMessageSendResult> | undefined;
-}): ReactElement {
-  const { taskView, onClose, onStopTask, onSendTaskMessage } = options;
-  const { token } = theme.useToken();
+}
 
-/* 任务级草稿键控隔离（模式同 ChatShell 主输入草稿 draftsRef：Map<会话ID,草稿>）：
+// 增量对账只替换有变化的记录。保持其他条目的展开状态，避免重复渲染。
+const RecordItem = memo(function RecordItem({ entry }: { entry: ExecutorRecordEntry }) {
+  const { token } = theme.useToken();
+  const dotColor =
+    entry.kind === 'thinking'
+      ? entry.status === 'running'
+        ? token.colorPrimary
+        : token.colorTextQuaternary
+      : entry.kind === 'tool'
+        ? entry.status === 'running'
+          ? token.colorPrimary
+          : entry.status === 'completed'
+            ? token.colorSuccess
+            : token.colorError
+        : entry.kind === 'user-message'
+          ? entry.state === 'queued'
+            ? token.colorPrimary
+            : entry.state === 'delivered'
+              ? token.colorSuccess
+              : token.colorWarning
+          : entry.kind === 'assistant-reply'
+            ? entry.state === 'loading'
+              ? token.colorPrimary
+              : entry.state === 'completed'
+                ? token.colorSuccess
+                : token.colorWarning
+          : entry.kind === 'notice'
+              ? entry.type === 'context-compression' && entry.status === 'in-progress'
+                ? token.colorPrimary
+                : token.colorTextQuaternary
+            : token.colorTextQuaternary;
+  return (
+    <div
+      style={{
+        position: 'relative',
+        animation: 'executor-record-entry-in 160ms cubic-bezier(0.4, 0, 0.2, 1)',
+      }}
+    >
+      {/* 8px 状态圆点 */}
+      <span
+        aria-hidden
+        style={{
+          position: 'absolute',
+          left: -16,
+          top: 5,
+          width: 8,
+          height: 8,
+          borderRadius: '50%',
+          background: dotColor,
+        }}
+      />
+      {entry.kind === 'thinking' ? (
+        <ThinkingRecordItem record={entry} />
+      ) : entry.kind === 'tool' ? (
+        <ToolRecordItem record={entry} />
+      ) : entry.kind === 'user-message' ? (
+        <UserMessageRecordItem record={entry} />
+      ) : entry.kind === 'assistant-reply' ? (
+        <AssistantReplyRecordItem record={entry} />
+      ) : (
+        <NoticeRecordItem record={entry} />
+      )}
+    </div>
+  );
+});
+
+type ComposerProps = Pick<DrawerProps, 'drafts' | 'onStopTask' | 'onSendTaskMessage'> & {
+  delegateCallId: string;
+  taskRunning: boolean;
+  queued: boolean;
+};
+
+const TaskComposer = memo(function TaskComposer(options: ComposerProps): ReactElement {
+  const { delegateCallId, taskRunning, queued, onStopTask, onSendTaskMessage } = options;
+  const { token } = theme.useToken();
+  /* 任务级草稿键控隔离（模式同 ChatShell 主输入草稿 draftsRef：Map<会话ID,草稿>）：
      按 delegateCallId 键控，openTask 切换 taskView 时恢复目标任务草稿，并发任务互不串扰；
      useLayoutEffect 在 paint 前完成恢复，避免切换瞬间闪现上一任务草稿 */
-  const [taskDraft, setTaskDraft] = useState(() => options.drafts.get(taskView.delegateCallId) ?? '');
-  const taskDraftKeyRef = useRef<string>(taskView.delegateCallId);
+  const [taskDraft, setTaskDraft] = useState(() => options.drafts.get(delegateCallId) ?? '');
+  const taskDraftKeyRef = useRef<string>(delegateCallId);
   useLayoutEffect(() => {
-    const nextKey = taskView.delegateCallId;
+    const nextKey = delegateCallId;
     if (taskDraftKeyRef.current === nextKey) return;
     taskDraftKeyRef.current = nextKey;
     setTaskDraft(options.drafts.get(nextKey) ?? '');
-  }, [taskView.delegateCallId]);
+  }, [delegateCallId]);
 
   /** 任务级轻提示上下文（App.useApp() message；UI-only 占位反馈，不接任何 IPC） */
   const { message } = App.useApp();
-  const taskRunning = taskView.hasRecords && taskView.status === 'running';
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
 
   const handleTaskDraftChange = (value: string): void => {
     setTaskDraft(value);
-    if (value) options.drafts.set(taskView.delegateCallId, value);
-    else options.drafts.delete(taskView.delegateCallId);
+    if (value) options.drafts.set(delegateCallId, value);
+    else options.drafts.delete(delegateCallId);
   };
 
   /** 任务级交互消息发送：仅 running 可发；受理成功清草稿（条目由 record-signal 链路出现于时间线），
@@ -636,12 +709,12 @@ export function ExecutorRecordDrawer(options: {
     if (!taskRunning || text.length === 0 || submittingRef.current) return;
     submittingRef.current = true;
     setSubmitting(true);
-    void Promise.resolve(onSendTaskMessage?.(taskView.delegateCallId, text))
+    void Promise.resolve(onSendTaskMessage?.(delegateCallId, text))
       .then((result) => {
         if (result?.accepted) {
-          if (options.drafts.get(taskView.delegateCallId) === taskDraft) {
-            options.drafts.delete(taskView.delegateCallId);
-            if (taskDraftKeyRef.current === taskView.delegateCallId) setTaskDraft('');
+          if (options.drafts.get(delegateCallId) === taskDraft) {
+            options.drafts.delete(delegateCallId);
+            if (taskDraftKeyRef.current === delegateCallId) setTaskDraft('');
           }
           return;
         }
@@ -657,9 +730,61 @@ export function ExecutorRecordDrawer(options: {
 
   /** 停止当前任务（running 恒可点）：调用 onStopTask → 任务级 IPC 精确停止；任务终态与整体收尾由主进程收敛 */
   const handleTaskStop = (): void => {
-    onStopTask?.(taskView.delegateCallId);
+    onStopTask?.(delegateCallId);
   };
 
+  return (
+    <div
+      style={{
+        flexShrink: 0,
+        width: '100%',
+        padding: '12px 16px',
+        borderTop: `1px solid ${token.colorBorderSecondary}`,
+      }}
+    >
+      {taskRunning && <div className="task-composer-heading">
+        <span>向此任务补充消息</span>
+        <Button danger type="text" size="small" onClick={handleTaskStop}>停止此任务</Button>
+      </div>}
+      {taskRunning && queued ? (
+        <div
+          style={{
+            fontSize: 12,
+            lineHeight: '18px',
+            color: token.colorTextTertiary,
+            padding: '0 0 6px',
+          }}
+        >
+          消息排队中，将在当前思考段或工具批次结束后送达
+        </div>
+      ) : null}
+      <div style={{ display: 'flex', alignItems: 'flex-end', gap: token.marginSM }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <GrowingTextArea
+            value={taskDraft}
+            onChange={(event) => handleTaskDraftChange(event.target.value)}
+            onKeyDown={(event) => {
+              /* Enter（无 Shift）触发发送；Shift+Enter 换行；中文输入法组合期 Enter 不触发 */
+              if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229 || event.repeat) return;
+              event.preventDefault();
+              handleTaskSend();
+            }}
+            minRows={1} maxRows={4}
+            placeholder={taskRunning ? '向此任务发送消息' : '任务已结束'}
+            disabled={!taskRunning}
+          />
+        </div>
+        <Button type="primary" shape="circle" aria-label="发送任务消息" title="发送任务消息"
+          loading={submitting} disabled={!taskRunning || !taskDraft.trim()}
+          icon={<ArrowUpOutlined />} onClick={handleTaskSend} />
+      </div>
+    </div>
+  );
+});
+
+export function ExecutorRecordDrawer(options: DrawerProps): ReactElement {
+  const { taskView, onClose } = options;
+  const { token } = theme.useToken();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const followingRef = useRef(true);
   const [showBackToLatest, setShowBackToLatest] = useState(false);
@@ -726,70 +851,7 @@ export function ExecutorRecordDrawer(options: {
                   }}
                 />
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {entries.map((entry) => {
-                    const dotColor =
-                      entry.kind === 'thinking'
-                        ? entry.status === 'running'
-                          ? token.colorPrimary
-                          : token.colorTextQuaternary
-                        : entry.kind === 'tool'
-                          ? entry.status === 'running'
-                            ? token.colorPrimary
-                            : entry.status === 'completed'
-                              ? token.colorSuccess
-                              : token.colorError
-                          : entry.kind === 'user-message'
-                            ? entry.state === 'queued'
-                              ? token.colorPrimary
-                              : entry.state === 'delivered'
-                                ? token.colorSuccess
-                                : token.colorWarning
-                            : entry.kind === 'assistant-reply'
-                              ? entry.state === 'loading'
-                                ? token.colorPrimary
-                                : entry.state === 'completed'
-                                  ? token.colorSuccess
-                                  : token.colorWarning
-                            : entry.kind === 'notice'
-                                ? entry.type === 'context-compression' && entry.status === 'in-progress'
-                                  ? token.colorPrimary
-                                  : token.colorTextQuaternary
-                              : token.colorTextQuaternary;
-                    return (
-                      <div
-                        key={entry.seq}
-                        style={{
-                          position: 'relative',
-                          animation: 'executor-record-entry-in 160ms cubic-bezier(0.4, 0, 0.2, 1)',
-                        }}
-                      >
-                        {/* 8px 状态圆点 */}
-                        <span
-                          aria-hidden
-                          style={{
-                            position: 'absolute',
-                            left: -16,
-                            top: 5,
-                            width: 8,
-                            height: 8,
-                            borderRadius: '50%',
-                            background: dotColor,
-                          }}
-                        />
-                        {entry.kind === 'thinking' ? (
-                          <ThinkingRecordItem record={entry} />
-                        ) : entry.kind === 'tool' ? (
-                          <ToolRecordItem record={entry} />
-                        ) : entry.kind === 'user-message' ? (
-                          <UserMessageRecordItem record={entry} />
-                        ) : entry.kind === 'assistant-reply' ? (
-                          <AssistantReplyRecordItem record={entry} />
-                        ) : (
-                          <NoticeRecordItem record={entry} />
-                        )}
-                      </div>
-                    );
-                  })}
+                  {entries.map(entry => <RecordItem key={entry.seq} entry={entry} />)}
                 </div>
               </div>
             )}
@@ -824,54 +886,10 @@ export function ExecutorRecordDrawer(options: {
         ) : null}
       </div>
 
-      {/* 消息与停止始终为独立操作 */}
-      <div
-        style={{
-          flexShrink: 0,
-          width: '100%',
-          padding: '12px 16px',
-          borderTop: `1px solid ${token.colorBorderSecondary}`,
-        }}
-      >
-        {taskRunning && <div className="task-composer-heading">
-          <span>向此任务补充消息</span>
-          <Button danger type="text" size="small" onClick={handleTaskStop}>停止此任务</Button>
-        </div>}
-        {taskRunning &&
-        entries.some((entry) => entry.kind === 'user-message' && entry.state === 'queued') ? (
-          <div
-            style={{
-              fontSize: 12,
-              lineHeight: '18px',
-              color: token.colorTextTertiary,
-              padding: '0 0 6px',
-            }}
-          >
-            消息排队中，将在当前思考段或工具批次结束后送达
-          </div>
-        ) : null}
-        <div style={{ display: 'flex', alignItems: 'flex-end', gap: token.marginSM }}>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <Input.TextArea
-              value={taskDraft}
-              onChange={(event) => handleTaskDraftChange(event.target.value)}
-              onKeyDown={(event) => {
-                /* Enter（无 Shift）触发发送；Shift+Enter 换行；中文输入法组合期 Enter 不触发 */
-                if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229 || event.repeat) return;
-                event.preventDefault();
-                handleTaskSend();
-              }}
-              autoSize={{ minRows: 1, maxRows: 4 }}
-              placeholder={taskRunning ? '向此任务发送消息' : '任务已结束'}
-              disabled={!taskRunning}
-              style={{ width: '100%', fontSize: token.fontSize }}
-            />
-          </div>
-          <Button type="primary" shape="circle" aria-label="发送任务消息" title="发送任务消息"
-            loading={submitting} disabled={!taskRunning || !taskDraft.trim()}
-            icon={<ArrowUpOutlined />} onClick={handleTaskSend} />
-        </div>
-      </div>
+      <TaskComposer delegateCallId={taskView.delegateCallId} drafts={options.drafts}
+        taskRunning={taskView.hasRecords && taskView.status === 'running'}
+        queued={entries.some(entry => entry.kind === 'user-message' && entry.state === 'queued')}
+        onStopTask={options.onStopTask} onSendTaskMessage={options.onSendTaskMessage} />
     </div>
   );
 }

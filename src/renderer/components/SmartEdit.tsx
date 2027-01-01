@@ -1,5 +1,5 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Badge, Button, Collapse, Flex, Input, Popconfirm, Typography, type InputRef } from 'antd';
+import { Badge, Button, Collapse, Flex, Popconfirm, Typography } from 'antd';
 import { ArrowUpOutlined, ArrowDownOutlined, ClearOutlined, SettingOutlined, DesktopOutlined,
   CopyOutlined, CheckOutlined, LoadingOutlined } from '@ant-design/icons';
 import { fileLocation } from '@shared/project-location';
@@ -7,6 +7,7 @@ import type { ProjectPath } from '@shared/project-files';
 import { selectedAnswer, type AssistantRow, type AssistantSession, type PendingQuestion } from '../lib/smart-edit-origin';
 import { DockClose, DockTitle } from './DockLayout';
 import { ChatMessageContent } from './ChatMessageContent';
+import { GrowingTextArea } from './GrowingTextArea';
 import { QuestionChoices } from './QuestionChoices';
 import { RichMarkdown, STREAMING_ACTIVE, STREAMING_FLUSHED } from './RichMarkdown';
 import { ThinkingBlock } from './ThinkingBlock';
@@ -207,7 +208,7 @@ export const AssistantPanel = memo(function AssistantPanel({ session, onClose, o
   session: AssistantSession; onClose: () => void; onSettings: () => void;
 }) {
   const { input, rows, busy, pending, shortcut } = useSyncExternalStore(session.subscribe, session.snapshot);
-  const field = useRef<InputRef>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
   const [multimodal, setMultimodal] = useState<boolean>();
   const [unconfigured, setUnconfigured] = useState(false);
   useEffect(() => {
@@ -260,10 +261,10 @@ export const AssistantPanel = memo(function AssistantPanel({ session, onClose, o
         <Button type="primary" loading={!!pending.submitted} disabled={!selectedAnswer(pending).trim()}
           onClick={() => session.answer(pending.questionId)}>提交答案</Button>
       </Flex> : <div className="assistant-compose">
-        <Input.TextArea ref={field} variant="borderless" autoSize={{ minRows: 1, maxRows: 4 }} aria-label="向智能助手提问"
+        <GrowingTextArea ref={field} minRows={1} maxRows={4} aria-label="向智能助手提问"
           placeholder={rows.length ? '继续提问…' : '向智能助手提问…'} value={input} onChange={e => session.setInput(e.target.value)}
-          onPressEnter={e => {
-            if (e.shiftKey || e.nativeEvent.isComposing) return;
+          onKeyDown={e => {
+            if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
             e.preventDefault();
             send();
           }} />
