@@ -29,6 +29,8 @@ export default function App() {
   const dark = appearance.theme === 'dark';
   const colors = themeColors[appearance.theme];
   const { 'row-selected': selected, 'row-hover': hover, blue: accent } = colors;
+  const selectedHover = dark ? '#324966' : '#d2e5ff';
+  const fieldBorder = { activeBorderColor: colors.focus, hoverBorderColor: dark ? '#8396b2' : '#6596d5' };
   return (
     <Appearance.Provider value={appearance}>
     <ConfigProvider
@@ -37,7 +39,7 @@ export default function App() {
         algorithm: dark ? theme.darkAlgorithm : theme.defaultAlgorithm,
         token: {
           ...baseToken, colorPrimary: colors.primary, colorInfo: colors.primary, colorSuccess: dark ? '#45c9a6' : '#09836c',
-          colorBgLayout: dark ? '#111720' : colors.layer, colorBgContainer: dark ? colors.layer : colors.surface,
+          colorBgLayout: colors.layer, colorBgContainer: colors.surface,
           colorBgElevated: colors.elevated, colorBorder: colors.border, colorBorderSecondary: colors.line,
           colorText: colors.text, colorTextSecondary: colors.secondary, colorTextTertiary: colors.muted,
           colorTextDescription: colors.secondary, colorTextPlaceholder: colors.placeholder,
@@ -46,21 +48,34 @@ export default function App() {
           colorErrorText: colors.danger, colorWarningText: colors.warning,
           colorLink: accent, colorLinkHover: dark ? '#c3ddff' : colors.primary,
           colorPrimaryBorder: colors.focus, controlItemBgHover: hover, controlItemBgActive: selected,
-          controlItemBgActiveHover: dark ? '#2b517d' : '#d2e5ff',
+          controlItemBgActiveHover: selectedHover,
+          ...(dark && {
+            colorSplit: colors.line, colorPrimaryBg: selected, colorPrimaryBgHover: selectedHover,
+            colorIcon: colors.muted, colorIconHover: colors.text,
+            controlOutline: 'transparent', colorErrorOutline: 'transparent', colorWarningOutline: 'transparent',
+          }),
           boxShadowSecondary: dark ? '0 12px 36px #0006' : baseToken.boxShadowSecondary,
         },
         components: {
-          Checkbox: { colorBorder: dark ? '#788da9' : '#8191a9' },
-          Radio: { colorBorder: dark ? '#788da9' : '#8191a9' },
-          Input: { activeBorderColor: colors.focus, hoverBorderColor: dark ? '#7091b9' : '#6596d5' },
+          ...(dark && {
+            Drawer: { colorBgElevated: colors.surface },
+            InputNumber: fieldBorder,
+          }),
+          Checkbox: { colorBorder: dark ? '#858e9c' : '#8191a9' },
+          Radio: { colorBorder: dark ? '#858e9c' : '#8191a9' },
+          Input: fieldBorder,
           Tabs: { itemActiveColor: accent, itemSelectedColor: accent, inkBarColor: accent },
           Segmented: { itemSelectedBg: selected, itemSelectedColor: accent, itemHoverBg: hover },
-          Select: { optionActiveBg: hover, optionSelectedBg: selected, optionSelectedColor: accent },
-          Table: { rowHoverBg: hover, rowSelectedBg: selected, rowSelectedHoverBg: dark ? '#2b517d' : '#d2e5ff' },
+          Select: { optionActiveBg: hover, optionSelectedBg: selected, optionSelectedColor: accent, ...(dark && fieldBorder) },
+          Table: { rowHoverBg: hover, rowSelectedBg: selected, rowSelectedHoverBg: selectedHover },
           Dropdown: { colorPrimary: accent },
           Button: {
             contentFontSize: 14,
             primaryShadow: 'none',
+            ...(dark && {
+              defaultShadow: 'none', defaultBorderColor: '#4b505a',
+              colorPrimary: '#3167b8', colorPrimaryHover: '#2b6cca', colorPrimaryActive: '#24559b',
+            }),
           },
         },
       }}

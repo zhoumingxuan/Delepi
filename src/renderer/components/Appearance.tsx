@@ -14,11 +14,11 @@ export const themeColors = {
     disabled: '#818da0', 'disabled-bg': '#eef1f5',
   },
   dark: {
-    text: '#e1e8f3', secondary: '#adbbd0', muted: '#9eafc8', placeholder: '#9caec6',
-    surface: '#151c27', layer: '#1c2635', elevated: '#202b3b', line: '#303e52', border: '#536681',
-    primary: '#629cff', blue: '#9bc5ff', success: '#69d6c4', danger: '#ff999c', warning: '#ffce90',
-    focus: '#91c2ff', 'row-hover': '#29374b', 'row-selected': '#23466d',
-    disabled: '#8292aa', 'disabled-bg': '#283343',
+    text: '#e1e4ea', secondary: '#b6bdc9', muted: '#9ca5b3', placeholder: '#929caa',
+    surface: '#1b1d21', layer: '#24272d', elevated: '#26292f', line: '#32353c', border: '#666c76',
+    primary: '#689df2', blue: '#9bc1ff', success: '#74ceba', danger: '#ff989c', warning: '#f1bf80',
+    focus: '#86b3f5', 'row-hover': '#2c3037', 'row-selected': '#283c57',
+    disabled: '#808895', 'disabled-bg': '#2a2d33',
   },
 };
 

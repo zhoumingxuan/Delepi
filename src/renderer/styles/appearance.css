@@ -74,29 +74,38 @@
 /* 原始文档、图片和终端调色板保留自身的前景与背景。 */
 :root[data-theme=dark] {
   color-scheme: dark;
-  --dpl-color-tool-text: #69d6c4; --dpl-color-assistant: #77acff; --dpl-color-delegate: #c49cff;
+  --rail: #16181c;
+  --message-bg: #293649;
+  --dpl-color-tool-text: var(--success); --dpl-color-assistant: var(--blue); --dpl-color-delegate: #c5aff5;
   color: var(--text); background: var(--surface);
 }
-:root[data-theme=dark] .workspace {
-  --sidebar-bg: #101722;
-}
+/* 标题、对话与回复区共用画布，辅助区沿用浅色主题的分区。 */
+:root[data-theme=dark] .workspace { --sidebar-bg: var(--rail); }
 :root[data-theme=dark] :is(body, .workspace, .workspace-main, .workspace-inspector, .editor-workspace, .text-editor,
-  .project-uploads, .zoom-body, .cm-editor, .editor-file .file-loading, .diff-view, .quick-list) {
+  .project-uploads, .zoom-body, .cm-editor, .editor-file .file-loading, .diff-view) {
   background-color: var(--surface); color: var(--text); border-color: var(--line);
 }
-:root[data-theme=dark] :is(.compose-box, .workspace .example-list button, .terminal-heading, .editor-tabs, .editor-bar,
+:root[data-theme=dark] :is(.workspace .example-list button, .terminal-heading, .editor-tabs, .editor-bar,
   .editor-find-host, .cm-panels, .cm-tooltip.cm-tooltip-autocomplete, .cm-gutters, .upload-heading, .file-pages,
   .project-connection, .workspace-frame .background-uploads, .file-preview .word-find, .version-comparison, .diff-labels,
   .diff-view .diff-file-nav, .diff-file-nav .ant-select, .cell-bar, .sheet-scroll th, .chat-question, .chat-answer-options,
-  .chat-answer, .result-info pre, .workspace .file-chip, .nav-item kbd, .workspace .workspace-inspector) {
+  .result-info pre, .workspace .file-chip, .nav-item kbd, .chat-rich-markdown table th) {
   background-color: var(--layer); color: var(--text); border-color: var(--line);
 }
+:root[data-theme=dark] :is(.quick-list, .project-option, .assistant-process .ant-collapse-body) { border-color: var(--line); }
+:root[data-theme=dark] .workspace .example-list button:hover { border-color: var(--border); }
+:root[data-theme=dark] .workspace .project-filter .ant-btn:enabled:hover { background: var(--row-hover); color: var(--blue); }
+:root[data-theme=dark] .drop-overlay { background: var(--elevated); border-color: var(--focus); }
 :root[data-theme=dark] .workspace-sidebar .brand img { filter: brightness(1.2) saturate(.92); }
 :root[data-theme=dark] :is(.workspace-sidebar .brand, .start-heading h1, .remote-row, .remote-root, .history-heading,
-  .conversation-row, .workspace .nav-item, .project-filter, .workspace-title, .task-heading, .task-row,
+  .project-filter, .workspace-title, .task-heading, .task-row,
   .changes-scroll, .editor-tab, .project-versions, .git-toggle, .git-line, .git-section, .upload-row,
   .editor-mount .cm-activeLineGutter, .chat-rich-markdown, .chat-rich-markdown table th) {
   color: var(--text);
+}
+:root[data-theme=dark] :is(.workspace .nav-item, .conversation-row:not([data-active=true]), .history-list h3,
+  .workspace .history-heading button:not([aria-pressed=true]), .conversation-row:not([data-active=true]) .conversation-open > :first-child) {
+  color: var(--secondary);
 }
 :root[data-theme=dark] :is(.workspace-header .project-link,
   .remote-name > .anticon, .remote-panel .ant-btn-text:enabled, .remote-panel .root-actions .ant-btn:enabled, .editor-language,
@@ -111,7 +120,7 @@
   .project-connection button, .chat-rich-markdown a, .workspace .conversation-row[data-active=true]) { color: var(--blue); }
 :root[data-theme=dark] :is(.workspace .example-list button:hover, .remote-panel .ant-btn-text:enabled:hover, .editor-tab:hover,
   .dock-title .dock-grip:hover, .editor-mount .cm-focused .cm-activeLineGutter,
-  .editor-mount .cm-tooltip-autocomplete li:hover, .chat-rich-markdown table th, .sheet-scroll tr:hover,
+  .editor-mount .cm-tooltip-autocomplete li:hover, .sheet-scroll tr:hover,
   .terminal-tab:hover) { background: var(--row-hover); }
 :root[data-theme=dark] :is(.editor-tab[data-active=true], .terminal-tab:has([aria-selected=true]),
   .terminal-actions .ant-btn:enabled[aria-pressed=true], .workspace .panel-actions button:enabled[aria-pressed=true],
@@ -130,7 +139,7 @@
 }
 :root[data-theme=dark] :is(.find-actions output[data-empty=true], .tree-form small) { color: var(--danger); }
 :root[data-theme=dark] .project-connection[data-state=connected] > .anticon { color: var(--success); }
-:root[data-theme=dark] .workspace * { scrollbar-color: #43546b transparent; }
+:root[data-theme=dark] .workspace * { scrollbar-color: #505660 transparent; }
 :root[data-theme=dark] .cm-editor .cm-cursor { border-left-color: #eaf1ff; }
 /* CodeMirror 将选区绘在正文后面，活动行用半透明底色，不能盖住选区。 */
 .editor-mount .cm-focused .cm-content .cm-activeLine { background: light-dark(#528dd812, #84adf31a); }
@@ -162,16 +171,31 @@
 }
 .project-search .ant-input-affix-wrapper input.ant-input:focus { box-shadow: none; }
 .workspace .project-search .ant-btn[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--blue); }
+/* 聚焦只点亮现有边框，避免输入框与外层容器同时描边。 */
+:root[data-theme=dark] :is(.workspace .compose-box, .editor-assistant .assistant-compose) {
+  background: var(--layer); border-color: var(--border);
+}
+:root[data-theme=dark] :is(.workspace .compose-box, .editor-assistant .assistant-compose):has(textarea:focus) {
+  border-color: var(--focus);
+}
+:root[data-theme=dark] .workspace .compose-box:focus-within,
+:root[data-theme=dark] :is(.quick-open, .project-search) .ant-input-affix-wrapper:focus-within,
+:root[data-theme=dark] .project-search input.ant-input:focus,
+:root[data-theme=dark] .workspace .project-search .ant-btn[aria-pressed=true],
+:root[data-theme=dark] .sheet-scroll button[aria-pressed=true]:focus-visible,
+:root[data-theme=dark] .project-changes .ant-segmented-item:has(input:focus-visible) .ant-segmented-item-label {
+  box-shadow: none;
+}
 .project-search .ant-segmented-item-selected { font-weight: 600; }
 :root[data-theme=dark] :is(.chat-rich-markdown, .chat-rich-markdown :is(h1,h2,h3,h4,h5,h6,strong)) {
   color: var(--text);
 }
 :root[data-theme=dark] .chat-rich-markdown {
   --text-color: var(--text); --heading-color: var(--text); --line-color: var(--line); --border-color: var(--line);
-  --table-head-bg: var(--row-hover); --table-body-bg: transparent; --primary-color: var(--blue);
+  --table-head-bg: var(--layer); --table-body-bg: transparent; --primary-color: var(--blue);
 }
 :root[data-theme=dark] .message-avatar, :root[data-theme=dark] .chat-rich-markdown a.patch-link {
-  color: #a9cdff; background: #243a59;
+  color: var(--blue); background: var(--message-bg);
 }
 :root[data-theme=dark] .message-avatar.tool { color: #79e2cb; background: #153e3d; }
 :root[data-theme=dark] .message-avatar.delegate { color: #c9b5ff; background: #392f56; }
@@ -182,7 +206,7 @@
   .quick-list .ant-btn:hover, .workspace .nav-item:hover, .workspace .remote-row:hover) { background: var(--row-hover); }
 :root[data-theme=dark] :is(.workspace .nav-item:hover, .workspace .remote-row:hover) { color: var(--text); }
 :root[data-theme=dark] .workspace .remote-row:focus-within { background: var(--row-selected); }
-:root[data-theme=dark] :is(.assistant-choices .ant-radio-wrapper, .chat-question) { background: var(--layer); border-color: var(--line); }
+:root[data-theme=dark] .assistant-choices .ant-radio-wrapper { background: var(--surface); border-color: var(--line); }
 :root[data-theme=dark] :is(.quick-list .ant-btn[aria-current=true], .assistant-choices .ant-radio-wrapper-checked,
   .workspace .panel-actions .ant-btn:enabled[aria-pressed=true], .workspace .compose-bar .ant-btn:enabled[aria-pressed=true]) {
   color: var(--blue); background-color: var(--row-selected);
@@ -190,13 +214,13 @@
 :root[data-theme=dark] :is(.memory-action small, .chat-rich-markdown a) { color: var(--blue); }
 :root[data-theme=dark] .file-chip small[role=alert] { color: var(--danger); }
 
-:root[data-theme=dark] :is(.editor-assistant, .assistant-panel .task-heading, .project-versions .preview-actions) {
+:root[data-theme=dark] :is(.assistant-panel .task-heading, .project-versions .preview-actions) {
   color: var(--text); background: var(--surface);
 }
-:root[data-theme=dark] :is(.editor-assistant .assistant-compose, .merge-marker) {
+:root[data-theme=dark] .editor-assistant { color: var(--text); background: var(--rail); }
+:root[data-theme=dark] .merge-marker {
   color: var(--text); background: var(--layer); border-color: var(--line);
 }
-:root[data-theme=dark] .editor-assistant .assistant-compose:focus-within { border-color: var(--focus); }
 :root[data-theme=dark] :is(.editor-assistant .assistant-compose textarea.ant-input, .assistant-log .chat-rich-markdown,
   .merge-tools, .workspace .change-file) { color: var(--text); }
 :root[data-theme=dark] .assistant-compose textarea.ant-input::placeholder { color: var(--placeholder); }
@@ -205,7 +229,8 @@
   .assistant-process .chat-rich-markdown, .assistant-copy, .git-merge-state, .git-restore-paths, .change-file small,
   .batch-commit small, .version-toolbar, .version-footer > span) { color: var(--secondary); }
 :root[data-theme=dark] :is(.git-branch-list .ant-radio-wrapper:hover, .batch-files .ant-checkbox-wrapper:hover) { background: var(--row-hover); }
-:root[data-theme=dark] :is(.assistant-question, .assistant-control, .git-branch-list .ant-radio-wrapper-checked,
+:root[data-theme=dark] :is(.assistant-question, .chat-answer) { color: var(--text); background: var(--message-bg); }
+:root[data-theme=dark] :is(.assistant-control, .git-branch-list .ant-radio-wrapper-checked,
   .merge-side[data-incoming=true] .merge-tools, .merge-marker.merge-incoming) { color: #cfe5ff; background: var(--row-selected); }
 :root[data-theme=dark] :is(.assistant-latest.ant-btn, .assistant-process.ant-collapse .ant-collapse-header:hover) { color: var(--blue); }
 :root[data-theme=dark] :is(.merge-side:not([data-incoming=true]) .merge-tools, .merge-marker.merge-current) { color: #ade8ce; background: #173b32; }
@@ -246,15 +271,6 @@
 }
 :root[data-theme=dark] .nav-actions .ant-btn-primary:enabled:active {
   background: color-mix(in srgb, var(--primary) 10%, transparent);
-}
-:root[data-theme=dark] :is(.ant-drawer, .ant-modal, .start-workspace) .ant-btn-color-primary.ant-btn-variant-solid:enabled {
-  background: #2562b7; color: white;
-}
-:root[data-theme=dark] :is(.ant-drawer, .ant-modal, .start-workspace) .ant-btn-color-primary.ant-btn-variant-solid:enabled:hover {
-  background: #2b6cca;
-}
-:root[data-theme=dark] :is(.ant-drawer, .ant-modal, .start-workspace) .ant-btn-color-primary.ant-btn-variant-solid:enabled:active {
-  background: #1b4e97;
 }
 
 /* 选择状态在失去焦点后保留。键盘焦点单独标记，避免与选中或悬停混淆。 */

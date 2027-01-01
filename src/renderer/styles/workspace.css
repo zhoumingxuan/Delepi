@@ -464,7 +464,7 @@
 .chat-message-list .ant-bubble-content .chat-rich-markdown { font-size: 15px; line-height: 1.8; }
 .chat-message-list .ant-bubble-content .chat-rich-markdown p,
 .assistant-log > .chat-rich-markdown p { margin-block: .55em; }
-:is(.chat-message-list .ant-bubble-content, .assistant-log) .chat-rich-markdown table :is(td,th) { padding: 8px 12px; border-bottom: 1px solid light-dark(#dce4ef, #35455a); }
+:is(.chat-message-list .ant-bubble-content, .assistant-log) .chat-rich-markdown table :is(td,th) { padding: 8px 12px; border-bottom: 1px solid light-dark(#dce4ef, var(--line)); }
 :is(.chat-message-list .ant-bubble-content, .assistant-log) .chat-rich-markdown table th { background: #f5f8fc; }
 @media (forced-colors: active) {
   .conversation-open[aria-current], .workspace button[aria-pressed=true] { outline: 1px solid Highlight; }

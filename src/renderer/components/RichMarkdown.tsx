@@ -72,10 +72,10 @@ const codeBlockBorder = 'rgba(255, 255, 255, 0.08)';
 
 const inlineCodeStyle: CSSProperties = {
   padding: '0.1rem 0.35rem',
-  border: '1px solid light-dark(#dce5f0, #3d526e)',
+  border: '1px solid light-dark(#dce5f0, var(--line))',
   borderRadius: 4,
-  background: 'light-dark(#f1f5f9, #25364b)',
-  color: 'light-dark(#1b426b, #c6e1ff)',
+  background: 'light-dark(#f1f5f9, var(--row-hover))',
+  color: 'light-dark(#1b426b, #c6d9f7)',
   whiteSpace: 'pre-wrap',
   overflowWrap: 'anywhere',
   boxDecorationBreak: 'clone',
@@ -221,7 +221,7 @@ function CodeRenderer({
 
   if (chartPayload) {
     return (
-      <Suspense fallback={<div style={{ height: chartPayload.height ?? 320, background: '#f5f5f5', borderRadius: 8 }} />}>
+      <Suspense fallback={<div style={{ height: chartPayload.height ?? 320, background: 'light-dark(#f5f5f5, var(--layer))', borderRadius: 8 }} />}>
         <EChartsBlock
           optionJson={chartPayload.optionJson}
           height={chartPayload.height}
