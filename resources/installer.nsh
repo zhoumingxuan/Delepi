@@ -1,5 +1,22 @@
 ﻿!include "${PROJECT_DIR}\resources\start-menu.nsh"
 
+; 旧版可能只登记了当前用户的安装目录。显式 /D 和已有的系统安装位置优先。
+!macro customInit
+  !insertmacro GetDParameter $R0
+  ${If} $R0 == ""
+    ReadRegStr $R0 HKLM "${INSTALL_REGISTRY_KEY}" "InstallLocation"
+    ${If} $R0 == ""
+      ReadRegStr $R0 HKCU "${INSTALL_REGISTRY_KEY}" "InstallLocation"
+      ${If} $R0 != ""
+      ${AndIf} ${FileExists} "$R0\${APP_EXECUTABLE_FILENAME}"
+      ${AndIf} ${FileExists} "$R0\resources\app.asar"
+        StrCpy $INSTDIR $R0
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+!macroend
+
 ; 首次安装没有旧程序。覆盖安装与卸载只处理目标目录中的进程。
 !macro customCheckAppRunning
   ${If} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
@@ -16,14 +33,13 @@
 delepi_check:
     nsExec::Exec /TIMEOUT=20000 '"$PowerShellPath" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$PLUGINSDIR\stop-installed.ps1" -InstallDir "$INSTDIR\." -InstallerPid $0'
     Pop $R0
-    ${If} $R0 != "0"
-      ${If} $R0 == "10"
-        MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "安装目录中仍有进程运行，请关闭后重试。$\r$\n$INSTDIR" /SD IDCANCEL IDRETRY delepi_check
-      ${Else}
-        MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "无法检查安装目录中的进程，请检查系统权限后重试。$\r$\n$INSTDIR" /SD IDCANCEL IDRETRY delepi_check
-      ${EndIf}
+    ${If} $R0 == "10"
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "安装目录中仍有进程运行，请关闭后重试。$\r$\n$INSTDIR" /SD IDCANCEL IDRETRY delepi_check
       SetErrorLevel 1
       Quit
+    ${ElseIf} $R0 != "0"
+      ; 超时或检测工具不可用不能证明目录被占用。实际文件冲突仍由安装器处理。
+      DetailPrint "进程检查未完成（$R0），继续安装。"
     ${EndIf}
     Pop $R0
     Pop $0

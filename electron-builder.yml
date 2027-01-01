@@ -36,7 +36,7 @@ win:
       arch:
         - x64
   icon: resources/icon.ico
-  # 显式声明 asInvoker：保持无管理员权限要求（electron-builder 默认即 asInvoker，显式声明防止默认变更）
+  # 日常运行使用当前用户权限，安装器单独请求管理员权限。
   requestedExecutionLevel: asInvoker
   signtoolOptions:
     certificateFile: cert/DelepiDev.pfx
@@ -46,4 +46,6 @@ win:
     publisherName: Delepi Dev
 nsis:
   oneClick: false
+  perMachine: true
   allowToChangeInstallationDirectory: true
+  include: installer.nsh

@@ -28,6 +28,7 @@ exports.afterSign = async ({ appOutDir, outDir, packager, targets, arch }) => {
     const resources = join(installer, 'Contents', 'Resources');
     const info = join(installer, 'Contents', 'Info.plist');
     run('osacompile', '-l', 'JavaScript', '-o', installer, join(__dirname, 'install.js'));
+    copyFileSync(join(__dirname, 'install-worker.js'), join(resources, 'install-worker.js'));
     run('plutil', '-replace', 'CFBundleIdentifier', '-string', slim ? 'com.delepi.updater' : 'com.delepi.installer', info);
     run('plutil', '-replace', 'CFBundleIconFile', '-string', 'applet.icns', info);
     copyFileSync(join(app, 'Contents', 'Resources', 'icon.icns'), join(resources, 'applet.icns'));

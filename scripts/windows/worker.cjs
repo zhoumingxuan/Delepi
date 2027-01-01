@@ -184,13 +184,13 @@ function stopInstalledProcesses(root) {
     '-File',path.join(__dirname,'stop-installed.ps1'),
     '-InstallDir',root,'-InstallerPid',String(process.ppid),'-WorkerPid',String(process.pid),
   ],{cwd:root,windowsHide:true,timeout:20000});
-  check(result.status===0,result.status===10
-    ? '安装目录中仍有进程运行，请关闭后重试。'
-    : '无法检查安装目录中的进程，请检查系统权限后重试。');
+  check(result.status!==10,'安装目录中仍有进程运行，请关闭后重试。');
+  if(result.status!==0) {
+    console.warn('进程检查未完成，继续更新。',result.error?.code ?? result.status ?? result.signal);
+  }
 }
-async function run(root,dir,version) {
+async function run(root,work,version) {
   const plan=read(path.join(__dirname,'plan.json'));
-  const work=__dirname;
   const auth=await connect();
   try {
     console.log('正在校验更新包内容');
@@ -205,8 +205,8 @@ async function run(root,dir,version) {
   } finally { auth?.socket.destroy(); }
 }
 if(require.main===module) {
-  const [root,dir,version]=process.argv.slice(2);
-  run(root,dir,version).catch(error=>{
+  const [root,work,version]=process.argv.slice(2);
+  run(root,work,version).catch(error=>{
     console.error(error.message);
     fs.writeFileSync(path.join(__dirname,'failure.txt'),'\uFEFF'+error.message,'utf16le');
     process.exitCode=1;

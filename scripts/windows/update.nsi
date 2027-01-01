@@ -1,5 +1,8 @@
 Unicode true
+; 兼容旧客户端通过 CreateProcess 启动。外层只负责 UAC 和原用户上下文，更新必须由管理员进程执行。
 RequestExecutionLevel user
+!addplugindir /x86-unicode "${PLUGINS}"
+!include "${UAC_HEADER}"
 Name "Delepi ${VERSION}"
 OutFile "${OUTPUT}"
 Icon "${ICON}"
@@ -25,12 +28,19 @@ Var installed
 Var reason
 
 Function LaunchDelepi
+  ${If} ${UAC_IsInnerInstance}
+    !insertmacro UAC_AsUser_Call Function LaunchAsOriginalUser ${UAC_SYNCINSTDIR}
+  ${Else}
+    Call LaunchAsOriginalUser
+  ${EndIf}
+FunctionEnd
+
+Function LaunchAsOriginalUser
   ; 新进程不能继承更新器的临时管道和 Electron 的 Node 运行模式。
   System::Call 'kernel32::SetEnvironmentVariableW(w "DELEPI_UPDATE_PIPE", p 0) i'
   System::Call 'kernel32::SetEnvironmentVariableW(w "DELEPI_UPDATE_NONCE", p 0) i'
   System::Call 'kernel32::SetEnvironmentVariableW(w "DELEPI_UPDATE_DIR", p 0) i'
-  System::Call 'kernel32::SetEnvironmentVariableW(w "ELECTRON_RUN_AS_NODE", p 0) i.r0'
-  StrCmp $0 0 launchFailed
+  System::Call 'kernel32::SetEnvironmentVariableW(w "ELECTRON_RUN_AS_NODE", p 0) i'
   ClearErrors
   Exec '"$INSTDIR\Delepi.exe"'
   IfErrors launchFailed
@@ -39,12 +49,40 @@ launchFailed:
   MessageBox MB_ICONEXCLAMATION "更新已完成，请手动启动 Delepi。"
 FunctionEnd
 
-Function .onInit
+Function ReadLaunchContext
   SetRegView 64
-  ; 从应用内更新时，仅在已注册的安装位置中匹配发起更新的副本。
+  ReadEnvStr $1 DELEPI_UPDATE_PIPE
+  ReadEnvStr $2 DELEPI_UPDATE_NONCE
   ReadEnvStr $3 DELEPI_UPDATE_DIR
+  ReadRegStr $4 HKCU "Software\${APP_GUID}" "InstallLocation"
+FunctionEnd
+
+Function .onInit
+  !insertmacro UAC_RunElevated
+  ${If} $0 == 1223
+    Quit
+  ${ElseIf} $0 != 0
+    MessageBox MB_ICONSTOP "未能取得管理员权限（$0），更新未开始。"
+    Abort
+  ${ElseIf} $1 == 1
+    Quit
+  ${ElseIf} $3 != 1
+    MessageBox MB_ICONSTOP "更新 Delepi 需要管理员权限。"
+    Abort
+  ${EndIf}
+
+  ; 提权可能切换账户，管道、一次性凭据及原用户安装位置从外层读取，不写入命令行。
+  SetRegView 64
+  ${If} ${UAC_IsInnerInstance}
+    !insertmacro UAC_AsUser_Call Function ReadLaunchContext ${UAC_SYNCREGISTERS}
+  ${Else}
+    Call ReadLaunchContext
+  ${EndIf}
+  System::Call 'kernel32::SetEnvironmentVariableW(w "DELEPI_UPDATE_PIPE", w r1) i'
+  System::Call 'kernel32::SetEnvironmentVariableW(w "DELEPI_UPDATE_NONCE", w r2) i'
+  ; 从应用内更新时，仅在已注册的安装位置中匹配发起更新的副本。
   SetShellVarContext current
-  ReadRegStr $INSTDIR HKCU "Software\${APP_GUID}" "InstallLocation"
+  StrCpy $INSTDIR $4
   ${If} $3 != ""
   ${AndIf} $INSTDIR != $3
     StrCpy $INSTDIR ""
@@ -84,28 +122,33 @@ Section
   Delete "$work"
   CreateDirectory "$work"
   IfErrors failed
-  SetOutPath "$work"
-  File /r "${PAYLOAD}\*.*"
+  SetOutPath "$work\new"
+  File /r "${PAYLOAD}\new\*.*"
   IfErrors cleanup
-  SetOutPath "$work\runtime"
-  CopyFiles /SILENT "$INSTDIR\Delepi.exe" "$OUTDIR"
-  CopyFiles /SILENT "$INSTDIR\*.dll" "$OUTDIR"
-  CopyFiles /SILENT "$INSTDIR\icudtl.dat" "$OUTDIR"
-  CopyFiles /SILENT "$INSTDIR\*.bin" "$OUTDIR"
+  ; 提权进程仅运行从本包解出的脚本和运行时，不从用户安装目录加载代码。
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR\updater"
+  File "${PAYLOAD}\worker.cjs"
+  File "${PAYLOAD}\plan.json"
+  File "${PAYLOAD}\stop-installed.ps1"
+  File "${PAYLOAD}\new\Delepi.exe"
+  File "${PAYLOAD}\new\*.dll"
+  File "${PAYLOAD}\new\icudtl.dat"
+  File /nonfatal "${PAYLOAD}\new\*.bin"
   IfErrors cleanup
   DetailPrint "正在校验并更新 Delepi $installed → ${VERSION}"
   System::Call 'kernel32::SetEnvironmentVariableW(w "ELECTRON_RUN_AS_NODE", w "1") i.r0'
   StrCmp $0 0 cleanup
   StrCpy $reason "更新未完成。请退出 Delepi 后重试。"
   ClearErrors
-  ExecWait '"$OUTDIR\Delepi.exe" "$work\worker.cjs" "$INSTDIR" "$EXEDIR" "$installed"' $0
+  ExecWait '"$OUTDIR\Delepi.exe" "$OUTDIR\worker.cjs" "$INSTDIR" "$work" "$installed"' $0
   IfErrors cleanup
   ${If} $0 == 0
     !insertmacro DelepiStartMenuIcon "$SMPROGRAMS\Delepi.lnk"
     WriteRegStr SHELL_CONTEXT "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_GUID}" "DisplayVersion" "${VERSION}"
     StrCpy $reason ""
-  ${ElseIf} ${FileExists} "$work\failure.txt"
-    FileOpen $1 "$work\failure.txt" r
+  ${ElseIf} ${FileExists} "$OUTDIR\failure.txt"
+    FileOpen $1 "$OUTDIR\failure.txt" r
     FileReadUTF16LE $1 $2
     FileClose $1
     ${If} $2 != ""

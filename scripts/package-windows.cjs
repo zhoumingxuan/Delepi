@@ -114,9 +114,13 @@ async function publishLocal(channel, unpacked, setupFile, packageType, lock, inv
     fs.copyFileSync(join(__dirname,'windows/stop-installed.ps1'),join(payloadDir,'stop-installed.ps1'));
     require('esbuild').buildSync({ entryPoints:[join(__dirname,'windows/worker.cjs')],
       bundle:true,platform:'node',target:'node22',format:'cjs',outfile:join(payloadDir,'worker.cjs') });
-    const nsis=await require('app-builder-lib/out/toolsets/windows').getMakeNsisPath();
+    const { getMakeNsisPath, getNsisPluginsPath }=require('app-builder-lib/out/toolsets/windows');
+    const nsis=await getMakeNsisPath();
+    const plugins=join(await getNsisPluginsPath(),'x86-unicode');
+    const uac=join(path.dirname(require.resolve('app-builder-lib/out/targets/nsis/NsisTarget')),
+      '../../../templates/nsis/include/UAC.nsh');
     run(nsis.path,['/INPUTCHARSET','UTF8','/DOUTPUT='+exe,'/DPAYLOAD='+payloadDir,
-      '/DICON='+join(root,'resources/icon.ico'),'/DVERSION='+version,installerScript],
+      '/DPLUGINS='+plugins,'/DUAC_HEADER='+uac,'/DICON='+join(root,'resources/icon.ico'),'/DVERSION='+version,installerScript],
       {env:{...process.env,...nsis.env}});
     const sign = join(root,'node_modules/@electron/windows-sign/vendor/signtool.exe');
     const stamp = process.env.ELECTRON_BUILDER_OFFLINE==='true' ? [] : ['/tr','http://timestamp.digicert.com','/td','sha256'];
