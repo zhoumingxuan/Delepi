@@ -451,24 +451,6 @@ type SkillInventoryPromptEntry = {
   适用条件: string;
 };
 
-/**
- * 基础技能适用条件取值：直接沿用既有技能注册表取值与回退链路
- * （userData 覆写 skill.yaml → 归属内置目录 skill.yaml → 注册表 description；该链路逐候选容错、永不抛错）。
- * 只按调用方传入的标签逐个查表，绝不扩大技能集合；链路完全取不到值时不出现在映射里（调用侧如实留空）。
- */
-async function resolveBaseSkillConditions(baseSkillNames: string[]): Promise<Map<string, string>> {
-  const conditions = new Map<string, string>();
-  if (!baseSkillNames.length) {
-    return conditions;
-  }
-  for (const entry of await buildSkillInventory('executor')) {
-    if (!conditions.has(entry.技能标签)) {
-      conditions.set(entry.技能标签, entry.适用条件);
-    }
-  }
-  return conditions;
-}
-
 /** 清单条目渲染文本：JSON 对象数组；空清单保持 `- 无` */
 function buildSkillInventoryEntriesText(entries: SkillInventoryPromptEntry[]): string {
   return entries.length ? JSON.stringify(entries) : '- 无';
@@ -476,13 +458,11 @@ function buildSkillInventoryEntriesText(entries: SkillInventoryPromptEntry[]): s
 
 /**
  * 构建技能清单注入文本：返回技能目录绝对路径 + 清单章节（基础技能清单与人员扩展技能清单同段，空清单也返回章节）。
- * 每个技能条目以 JSON 对象成对呈现「技能名称」「适用条件」两字段；基础技能适用条件取既有技能注册表真实元数据
- * （userData 覆写 skill.yaml → 归属内置目录 skill.yaml → 注册表 description），取不到值如实留空。
- * 任一异常按空清单降级（不阻断委派任务）。
+ * 基础技能与查询工具共用执行智能体的完整清单，人员优先级单独注入。
+ * 人员扩展技能仅列当前人员的技能，读取失败时按空清单降级。
  */
 export async function buildExecutorSkillInventorySection(
   nickname: unknown,
-  baseSkillNames: string[],
 ): Promise<{ dirText: string; sectionText: string }> {
   const trimmed = typeof nickname === 'string' ? nickname.trim() : '';
   let skills: RoleSkillSummary[] = [];
@@ -494,10 +474,9 @@ export async function buildExecutorSkillInventorySection(
       console.warn(`[role-skills] 读取人员专属技能清单失败（按空清单降级）: ${trimmed}, ${(error as Error).message}`);
     }
   }
-  const baseSkillConditions = await resolveBaseSkillConditions(baseSkillNames);
-  const baseSkillEntries: SkillInventoryPromptEntry[] = baseSkillNames.map((name) => ({
-    技能名称: name,
-    适用条件: baseSkillConditions.get(name) ?? '',
+  const baseSkillEntries: SkillInventoryPromptEntry[] = (await buildSkillInventory('executor')).map((entry) => ({
+    技能名称: entry.技能标签,
+    适用条件: entry.适用条件,
   }));
   const roleSkillEntries: SkillInventoryPromptEntry[] = skills.map((item) => ({
     技能名称: item.name,

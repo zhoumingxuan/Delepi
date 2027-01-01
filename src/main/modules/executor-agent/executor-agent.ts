@@ -784,7 +784,6 @@ function buildMemberInjectionText({ memberNickname: nickname, member }: ParsedDe
       member?.duty && `- 职责：${member.duty}`,
     ].filter(Boolean).join('\n'),
     skillSectionText: buildMemberSkillPrioritySection(skillTags),
-    skillTags,
   };
 }
 
@@ -844,10 +843,7 @@ export async function runDelegatedTask(
   const hasMcp = roleTools.length > 0;
   // 系统提示词仅注入技能清单，维护规则和本机技能库路径由工具按需提供。
   // 读取失败按空清单降级，绝不阻断委派任务（role-skills 层内部已 try/catch）。
-  const memberRoleSkillsInjection = await buildExecutorSkillInventorySection(
-    parsedInput.memberNickname,
-    memberInjection.skillTags,
-  );
+  const memberRoleSkillsInjection = await buildExecutorSkillInventorySection(parsedInput.memberNickname);
 
   // 构建工具上下文
   if (options.toolContext?.executionTarget?.kind === 'ssh') sshShell = new RunShellWithSsh();
