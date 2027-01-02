@@ -374,7 +374,7 @@ const TEAM_MEMBER_SEEDS: ReadonlyArray<TeamMemberSeed> = [
   {
     nickname: '鲸鲨潮音',
     roleType: 4,
-    duty: '负责执行任何类型的实验，包括自动化的实验；负责执行任何类型的实验验证；负责对推论进行实验证明。',
+    duty: '负责开展实验、验证推论及执行自动化交互，提供实测结果与依据。',
     skillTags: ['问题诊断', '自动化交互', '调查研究'],
   },
   {
@@ -599,6 +599,43 @@ function saveAppVersion(db: Database.Database, version: string): void {
   `).run(JSON.stringify(version), nowIso());
 }
 
+const DEFAULT_ADVISOR = {
+  role: '专业顾问',
+  nickname: '海獭知微',
+  duty: '负责提供专业解答与咨询建议，限于依据已有材料或核实个别事实即可直接答复的单一问题。',
+};
+
+// 兼容 availableBuiltinName 在旧库中为重名的内置项添加的后缀。
+function builtinBaseName(name: string): string {
+  return name.replace(/（内置(?: \d+)?）$/, '');
+}
+
+// 仅升级时覆盖本次调整的默认人员职责，保留同角色的其他人员。
+function syncDefaultMemberDuties(db: Database.Database): void {
+  const experimenter = TEAM_MEMBER_SEEDS.find(member => member.roleType === 4);
+  const members = db.prepare(`
+    SELECT m.rowid AS id, m.nickname, m.role_type, r.name AS role
+    FROM team_members m JOIN team_roles r ON r.id = m.role_type
+    WHERE r.builtin = 1 AND (m.nickname = ? OR m.nickname LIKE ?)
+    ORDER BY m.rowid
+  `).all(experimenter?.nickname ?? null, DEFAULT_ADVISOR.nickname + '%') as {
+    id: number; nickname: string; role_type: number; role: string;
+  }[];
+  const update = db.prepare(`
+    UPDATE team_members SET duty = @duty, updated_at = datetime('now','localtime')
+    WHERE rowid = @id AND duty IS NOT @duty
+  `);
+  if (experimenter) {
+    const member = members.find(m => m.role_type === experimenter.roleType && m.nickname === experimenter.nickname);
+    if (member) update.run({ id: member.id, duty: experimenter.duty });
+  }
+
+  // 顾问与其内置角色同时创建，后续新增的同岗人员即使使用内置后缀也不重复更新。
+  const advisor = members.find(m => builtinBaseName(m.role) === DEFAULT_ADVISOR.role
+    && builtinBaseName(m.nickname) === DEFAULT_ADVISOR.nickname);
+  if (advisor) update.run({ id: advisor.id, duty: DEFAULT_ADVISOR.duty });
+}
+
 function syncRolePrompts(db: Database.Database, currentVersion: string): void {
   db.transaction(() => {
     const previousVersion = readAppVersion(db);
@@ -606,6 +643,7 @@ function syncRolePrompts(db: Database.Database, currentVersion: string): void {
     if (!sameVersion) {
       saveAppVersion(db, currentVersion);
       if (previousVersion && compareUpdateVersion(previousVersion, currentVersion) >= 0) return;
+      if (previousVersion) syncDefaultMemberDuties(db);
     }
 
     // 同版本只核对内置角色，首次初始化和升级仍按原逻辑重置全部角色。
@@ -621,7 +659,7 @@ function syncRolePrompts(db: Database.Database, currentVersion: string): void {
     `);
     for (const role of roles) {
       // 同名时 availableBuiltinName 会为内置角色添加后缀，自建角色始终沿用执行者模板。
-      const name = role.builtin ? role.name.replace(/（内置(?: \d+)?）$/, '') : '执行者';
+      const name = role.builtin ? builtinBaseName(role.name) : '执行者';
       const defaults = defaultRolePrompt(name);
       // 比较默认章节的实际内容，忽略 JSON 排版和键顺序。
       if (sameVersion && isDeepStrictEqual(JSON.parse(role.default_prompt_json), defaults)) continue;
@@ -671,15 +709,15 @@ function migrateRolePrompts(db: Database.Database): void {
     }
 
     // 存量角色可能已占用第 6 号或同名。仅对新建内置项消歧，人员关联使用实际分配的 ID。
-    const advisor = availableBuiltinName('专业顾问', db.prepare('SELECT 1 FROM team_roles WHERE name = ?'));
+    const advisor = availableBuiltinName(DEFAULT_ADVISOR.role, db.prepare('SELECT 1 FROM team_roles WHERE name = ?'));
     const { lastInsertRowid } = db.prepare(`
       INSERT INTO team_roles (name, builtin, delivery_type_id, default_prompt_json) VALUES (?, 1, ?, ?)
-    `).run(advisor, directId, JSON.stringify(defaultRolePrompt('专业顾问')));
-    const nickname = availableBuiltinName('海獭知微', db.prepare('SELECT 1 FROM team_members WHERE nickname = ?'));
+    `).run(advisor, directId, JSON.stringify(defaultRolePrompt(DEFAULT_ADVISOR.role)));
+    const nickname = availableBuiltinName(DEFAULT_ADVISOR.nickname, db.prepare('SELECT 1 FROM team_members WHERE nickname = ?'));
     db.prepare(`
       INSERT INTO team_members (nickname, role_type, duty, is_multi_task_parallel, status)
       VALUES (?, ?, ?, 1, 1)
-    `).run(nickname, lastInsertRowid, '负责信息查询、材料解读、专业解答及咨询建议等工作。适用于依据已有信息或针对性查询即可形成可靠答复的任务。');
+    `).run(nickname, lastInsertRowid, DEFAULT_ADVISOR.duty);
   }).immediate();
 }
 

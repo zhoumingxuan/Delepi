@@ -8,6 +8,7 @@ export function listEnabledTeamMembers(): Array<{
   '职业': string;
   '职责': string | null;
   '是否支持多任务并行': boolean;
+  '推荐适用的基础技能': string[];
 }> {
   const db = getDb();
   const rows = db.prepare(`
@@ -22,12 +23,14 @@ export function listEnabledTeamMembers(): Array<{
     duty: string | null;
     is_multi_task_parallel: number | null;
   }>;
+  const skillMap = readMemberSkillTags(db);
   return rows.map((row) => ({
     '人员昵称': row.nickname,
     '角色类型': row.role_label ?? '',
     '职业': row.profession && row.profession.trim().length > 0 ? row.profession : PROFESSION_FALLBACK_TEXT,
     '职责': row.duty,
     '是否支持多任务并行': row.is_multi_task_parallel === 1,
+    '推荐适用的基础技能': skillMap.get(row.nickname ?? '') ?? [],
   }));
 }
 
@@ -175,6 +178,29 @@ function escapeLikePattern(keyword: string): string {
   return keyword.replace(/[\\%_]/g, (char) => `\\${char}`);
 }
 
+function readMemberSkillTags(db: SqliteDatabase): Map<string, string[]> {
+  const skillRows = db.prepare(`
+    SELECT nickname, skill_tag
+    FROM team_member_skills
+    ORDER BY created_at ASC, rowid ASC
+  `).all() as Array<{ nickname: string | null; skill_tag: string | null }>;
+  const skillMap = new Map<string, string[]>();
+  for (const skillRow of skillRows) {
+    const owner = typeof skillRow.nickname === 'string' ? skillRow.nickname : '';
+    const tag = typeof skillRow.skill_tag === 'string' ? skillRow.skill_tag : '';
+    if (!owner || !tag) {
+      continue;
+    }
+    const bucket = skillMap.get(owner);
+    if (bucket) {
+      bucket.push(tag);
+    } else {
+      skillMap.set(owner, [tag]);
+    }
+  }
+  return skillMap;
+}
+
 /** 读取指定昵称当前绑定的技能标签（按写入顺序稳定排序） */
 function readSkillTagsByNickname(db: SqliteDatabase, nickname: string): string[] {
   const rows = db.prepare(`
@@ -235,26 +261,7 @@ export function listTeamMembers(keyword?: string): TeamMemberListItem[] {
     ORDER BY created_at ASC, rowid ASC
   `).all(...params) as TeamMemberRow[];
 
-  const skillRows = db.prepare(`
-    SELECT nickname, skill_tag
-    FROM team_member_skills
-    ORDER BY created_at ASC, rowid ASC
-  `).all() as Array<{ nickname: string | null; skill_tag: string | null }>;
-  const skillMap = new Map<string, string[]>();
-  for (const skillRow of skillRows) {
-    const owner = typeof skillRow.nickname === 'string' ? skillRow.nickname : '';
-    const tag = typeof skillRow.skill_tag === 'string' ? skillRow.skill_tag : '';
-    if (!owner || !tag) {
-      continue;
-    }
-    const bucket = skillMap.get(owner);
-    if (bucket) {
-      bucket.push(tag);
-    } else {
-      skillMap.set(owner, [tag]);
-    }
-  }
-
+  const skillMap = readMemberSkillTags(db);
   return rows.map((row) => {
     const nickname = typeof row.nickname === 'string' ? row.nickname : '';
     return toTeamMemberListItem(row, skillMap.get(nickname) ?? []);
