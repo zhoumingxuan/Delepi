@@ -20,12 +20,14 @@ function getShellLabel(): string {
     return 'Linux shell';
 }
 
+const callTimeDescription = '**注意**：回执中顶层的 `startAt` 字段和 `finishedAt` 字段均为【本机环境】时间。';
 
 function buildRunShellDescription(): string {
     const shellLabel = getShellLabel();
     return `
     - 【最低优先级】
     - 在 ${shellLabel} 中执行单条操作系统命令：命令含换行即拒绝，复杂或多步逻辑请改用 run_with_python。
+    - ${callTimeDescription}
     - 传入的指令若被代码块或引号包裹会自动剥离；无法识别包裹时按原样执行。
     - 任意命令输出超过 16384 字符会触发截断。
     - 创建文件时，文件主名只能用纯中文或纯英文，禁止空格和 '\\u' 转义片段。
@@ -42,6 +44,7 @@ function buildRunShellWithSshDescription(): string {
     - 【低优先级】
     - 此工具仅在【目标环境】有效，【本机环境】无效。
     - 在【目标环境】中执行单条操作系统命令，命令含换行即拒绝。
+    - ${callTimeDescription}
     - 任意命令输出超过 16384 字符会触发截断。
     - 创建文件时，文件主名只能用纯中文或纯英文，禁止空格和 '\\u' 转义片段。
     - 注意：输出会包含 data.current_connect_id,实际是执行当前命令的【连接ID】，此【连接ID】可被复用，原则上能复用则复用，不能复用则【新建连接】。
@@ -58,6 +61,7 @@ function buildRunWithPythonDescription(): string {
     return `
     - 【低优先级】
     - **用【本机环境】自身预制的Python3.14环境**，执行 Python 代码工具，返回结构化结果。
+    - ${callTimeDescription}
     - 【新增/修改】文本文件，检索文件【关键信息】，则【最优先】使用的工具。
     - 同时适合较长逻辑、批处理逻辑、复杂解析以及稳定的文件改写任务。
     - **若需要执行Python代码，则【最优先】使用此工具；若此工具确定无法执行，则可考虑选择系统的Python环境**。

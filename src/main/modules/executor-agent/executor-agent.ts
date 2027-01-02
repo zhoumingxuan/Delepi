@@ -1108,11 +1108,6 @@ export async function runDelegatedTask(
       toolCallLogById.set(toolCall.id, logToolCall);
 
       const invalidToolCallResult = invalidToolCallResultById.get(toolCall.id);
-      if (invalidToolCallResult) {
-        threads.push(Promise.resolve(invalidToolCallResult));
-        continue;
-      }
-
       const execute = () => executeToolCall(
         toolCall.function.name,
         toolCall.function.arguments,
@@ -1120,7 +1115,17 @@ export async function runDelegatedTask(
         toolContext,
       );
       const name = toolCall.function.name;
-      if (name === 'write_task_log') {
+      if (name === 'run_with_python' || name === 'run_shell' || name === 'run_shell_with_project') {
+        // 在本次调用返回时取本机时间，挂起模式只计至启动回执返回。
+        const startAt = formatCurrentDateTime();
+        const call = invalidToolCallResult ? Promise.resolve(invalidToolCallResult) : execute();
+        threads.push(call.then(({ id, result }) => ({
+          id,
+          result: { ...result, startAt, finishedAt: formatCurrentDateTime() },
+        })));
+      } else if (invalidToolCallResult) {
+        threads.push(Promise.resolve(invalidToolCallResult));
+      } else if (name === 'write_task_log') {
         const write = lastLogWrite ? lastLogWrite.then(execute) : execute();
         lastLogWrite = write;
         threads.push(write);

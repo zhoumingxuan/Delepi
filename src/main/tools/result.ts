@@ -9,6 +9,10 @@ export interface ToolResult {
   success: boolean;
   code: string;
   message: string;
+  /** 工具调用开始的本机时间，格式 YYYY-MM-DD HH:mm:ss。 */
+  startAt?: string;
+  /** 工具调用结束的本机时间，格式 YYYY-MM-DD HH:mm:ss。 */
+  finishedAt?: string;
   data?: Record<string, unknown> | string;
 }
 
@@ -147,12 +151,14 @@ export function truncateFsResultJson(result: ToolResult): ToolResult {
   };
 }
 
-/** 返回给模型的结构化输出：仅 success/message/data 三字段（code 等内部字段不外泄） */
+/** 仅序列化模型可见的回执字段。 */
 export function stringifyToolResult(result: ToolResult): string {
   return JSON.stringify(
     {
       success: result.success,
       message: result.message,
+      startAt: result.startAt,
+      finishedAt: result.finishedAt,
       ...(result.data !== undefined ? { data: result.data } : {}),
     },
     null,
